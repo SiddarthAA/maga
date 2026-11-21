@@ -876,7 +876,76 @@ def households():
     shutil.rmtree(root, ignore_errors=True)
 
 
+def medicine():
+    """Medicine retrieval stress set (DECISIONS 57): does the production pack hold the exact facts the answer needs
+    (right medicine, today's / yesterday's / a named day's status, the next dose, the current dose after a change)?"""
+    d = json.load(open(HERE / "data/medicine.json"))
+    root = WORK / f"medicine_{EMB}"
+    shutil.rmtree(root, ignore_errors=True)
+    eng = Engine(root)
+    eng.extract = False
+    eng.log = False
+    T = d["tenant"]
+    eng.set_household(T, d["household"], d["members"])
+    for w in d["writes"]:
+        eng.write_sync(T, w["user"], w.get("text", ""), w["kind"], dict(w.get("meta") or {}))
+    now = datetime.fromisoformat(d["now"]).timestamp()
+    mon = datetime.fromisoformat(d["now"]).replace(hour=0, minute=0, second=0, microsecond=0).timestamp() - 6 * DAY_S
+    times = {w["meta"]["name"]: w["meta"]["times"][0] for w in d["writes"] if w["kind"] == "medication"}
+    n_logs = 0
+    for user, meds in d["log"].items():
+        for med, days in meds.items():
+            hh, mm = map(int, times[med].split(":"))
+            for i, c in enumerate(days):
+                due = mon + i * DAY_S + hh * 3600 + mm * 60
+                ts = due + {"T": 300, "L": 5400, "M": 1800}.get(c, 0)
+                if c in "TLM" and ts <= now:
+                    eng.write_sync(T, user, "", "dose_event", {"medication": med, "ts": ts,
+                                                               "status": "missed" if c == "M" else "taken"})
+                    n_logs += 1
+    meds_of = {u: [m for m in d["log"][u]] for u in d["log"]}
+    rows, lat = [], []
+    for rep in range(3):
+        for q in d["questions"]:
+            for u in ("amma", "appa", "siddarth"):
+                eng.ns(T, u).memo.clear()
+            embedder().query.cache_clear()
+            p = eng.retrieve_sync(T, q["user"], q["q"], 800, now=now)
+            lat.append(p.ms)
+            if rep:
+                continue
+            text = p.render()
+            lines = text.splitlines()
+            missing = [x for x in q["expect"] if x not in text]
+            # an old dose may appear only marked as old, and only as a medicine/status line (a doctor's note that says
+            # "increased from 250 mg to 500 mg" is history, not a stale fact)
+            stale = [a for a in q.get("absent", []) for ln in lines if a in ln and "valid until" not in ln
+                     and "outdated" not in ln and ln.startswith(("- [medication]", "- [dose_status]"))]
+            if q["user"] == "siddarth":
+                other = "appa" if "amma" in q["q"].lower() else "amma"
+            else:
+                other = "appa" if q["user"] == "amma" else "amma"
+            leaks = [m for m in meds_of[other] if m.split()[0] in text]
+            rows.append({"user": q["user"], "q": q["q"], "cat": q["cat"], "ok": not missing and not stale and not leaks,
+                         "missing": missing, "stale": stale, "leaks": leaks, "intent": p.trace.get("intent"),
+                         "tokens": p.tokens})
+    cats = list(dict.fromkeys(r["cat"] for r in rows))
+    res = {"n": len(rows), "dose_logs": n_logs, "pass": st.mean(r["ok"] for r in rows),
+           "tokens": st.mean(r["tokens"] for r in rows), "p50": pct(lat, 50), "p95": pct(lat, 95),
+           "leaks": sum(len(r["leaks"]) for r in rows), "stale": sum(len(r["stale"]) for r in rows),
+           "by_cat": {c: {"n": sum(r["cat"] == c for r in rows), "pass": st.mean(r["ok"] for r in rows if r["cat"] == c),
+                          "tokens": st.mean(r["tokens"] for r in rows if r["cat"] == c)} for c in cats}, "rows": rows}
+    print(f"medicine: {res['pass']:.1%} of {res['n']} questions have every needed fact; tokens {res['tokens']:.0f}; "
+          f"p50 {res['p50']:.1f} / p95 {res['p95']:.1f} ms; leaks {res['leaks']}; stale {res['stale']}")
+    for c, v in res["by_cat"].items():
+        print(f"  {c:14s} {v['pass']:.2f} (n={v['n']}) tokens {v['tokens']:.0f}")
+    for r in rows:
+        if not r["ok"]:
+            print("  miss", r["user"], repr(r["q"]), r["intent"], "missing", r["missing"], "stale", r["stale"], "leaks", r["leaks"])
+    json.dump(res, open(OUT / f"medicine_{EMB}.json", "w"), ensure_ascii=False, indent=1)
+
+
 if __name__ == "__main__":
     {"keywords": gen_keywords, "maga": maga, "locomo": locomo, "qa": qa, "scale": scale, "episodic": episodic,
      "tenants": tenants, "household": household, "events": gen_events, "adversarial": adversarial,
-     "scale_recall": scale_recall, "households": households}[sys.argv[1]]()
+     "scale_recall": scale_recall, "households": households, "medicine": medicine}[sys.argv[1]]()

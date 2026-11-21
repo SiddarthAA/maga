@@ -1,0 +1,739 @@
+{
+ "n": 60,
+ "dose_logs": 55,
+ "pass": 1,
+ "tokens": 387.5833333333333,
+ "p50": 10.856115026399493,
+ "p95": 16.240303055383265,
+ "leaks": 0,
+ "stale": 0,
+ "by_cat": {
+  "today": {
+   "n": 5,
+   "pass": 1,
+   "tokens": 359.6
+  },
+  "this morning": {
+   "n": 4,
+   "pass": 1,
+   "tokens": 382
+  },
+  "tonight": {
+   "n": 2,
+   "pass": 1,
+   "tokens": 381.5
+  },
+  "yesterday": {
+   "n": 5,
+   "pass": 1,
+   "tokens": 325.2
+  },
+  "a named day": {
+   "n": 2,
+   "pass": 1,
+   "tokens": 328.5
+  },
+  "next dose": {
+   "n": 4,
+   "pass": 1,
+   "tokens": 439.5
+  },
+  "schedule": {
+   "n": 7,
+   "pass": 1,
+   "tokens": 433.7142857142857
+  },
+  "purpose": {
+   "n": 5,
+   "pass": 1,
+   "tokens": 368.8
+  },
+  "dose change": {
+   "n": 3,
+   "pass": 1,
+   "tokens": 397
+  },
+  "doctor": {
+   "n": 3,
+   "pass": 1,
+   "tokens": 361.3333333333333
+  },
+  "this week": {
+   "n": 3,
+   "pass": 1,
+   "tokens": 438
+  },
+  "son asks": {
+   "n": 7,
+   "pass": 1,
+   "tokens": 421.85714285714283
+  },
+  "unseen": {
+   "n": 10,
+   "pass": 1,
+   "tokens": 370.3
+  }
+ },
+ "rows": [
+  {
+   "user": "amma",
+   "q": "Did I take my medicine today?",
+   "cat": "today",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 423
+  },
+  {
+   "user": "amma",
+   "q": "aaj ki dawai li?",
+   "cat": "today",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 398
+  },
+  {
+   "user": "amma",
+   "q": "मैंने आज की दवाई ली?",
+   "cat": "today",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 382
+  },
+  {
+   "user": "amma",
+   "q": "subah wali goli li?",
+   "cat": "this morning",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 435
+  },
+  {
+   "user": "amma",
+   "q": "aaj subah ki dawai le li thi na?",
+   "cat": "this morning",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 320
+  },
+  {
+   "user": "amma",
+   "q": "सुबह वाली गोली ली क्या?",
+   "cat": "this morning",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 440
+  },
+  {
+   "user": "amma",
+   "q": "Did I take my BP tablet this morning?",
+   "cat": "this morning",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 333
+  },
+  {
+   "user": "amma",
+   "q": "raat ki dawai li?",
+   "cat": "tonight",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 438
+  },
+  {
+   "user": "amma",
+   "q": "Have I taken my night tablet?",
+   "cat": "tonight",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 325
+  },
+  {
+   "user": "amma",
+   "q": "kal raat wali li thi?",
+   "cat": "yesterday",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 336
+  },
+  {
+   "user": "amma",
+   "q": "Did I take my sugar tablet yesterday?",
+   "cat": "yesterday",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 366
+  },
+  {
+   "user": "amma",
+   "q": "कल BP की गोली ली थी?",
+   "cat": "yesterday",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 241
+  },
+  {
+   "user": "amma",
+   "q": "Did I miss any medicine yesterday?",
+   "cat": "yesterday",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 435
+  },
+  {
+   "user": "amma",
+   "q": "Did I take my sugar medicine on Wednesday?",
+   "cat": "a named day",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 368
+  },
+  {
+   "user": "amma",
+   "q": "Thursday ko BP ki goli li thi?",
+   "cat": "a named day",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 289
+  },
+  {
+   "user": "amma",
+   "q": "agli dawai kab hai?",
+   "cat": "next dose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 435
+  },
+  {
+   "user": "amma",
+   "q": "What's my next medicine?",
+   "cat": "next dose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 436
+  },
+  {
+   "user": "amma",
+   "q": "अगली दवाई कब लेनी है?",
+   "cat": "next dose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 442
+  },
+  {
+   "user": "amma",
+   "q": "BP ki goli kab leni hai?",
+   "cat": "schedule",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 428
+  },
+  {
+   "user": "amma",
+   "q": "When do I take my sugar tablet?",
+   "cat": "schedule",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 392
+  },
+  {
+   "user": "amma",
+   "q": "रात को कौन सी दवा लेनी है?",
+   "cat": "schedule",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 443
+  },
+  {
+   "user": "amma",
+   "q": "khali pet wali goli kaun si hai?",
+   "cat": "schedule",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 448
+  },
+  {
+   "user": "amma",
+   "q": "Vitamin D kab leni hai?",
+   "cat": "schedule",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 444
+  },
+  {
+   "user": "amma",
+   "q": "Which tablet is for sugar?",
+   "cat": "purpose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 450
+  },
+  {
+   "user": "amma",
+   "q": "thyroid ki dawai kaun si hai?",
+   "cat": "purpose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 335
+  },
+  {
+   "user": "amma",
+   "q": "ये आँखों वाली दवा किस लिए है?",
+   "cat": "purpose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 431
+  },
+  {
+   "user": "amma",
+   "q": "Amlodipine kis liye hai?",
+   "cat": "purpose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 356
+  },
+  {
+   "user": "amma",
+   "q": "How much Metformin do I take now?",
+   "cat": "dose change",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 440
+  },
+  {
+   "user": "amma",
+   "q": "Metformin kitne mg ki hai abhi?",
+   "cat": "dose change",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 403
+  },
+  {
+   "user": "amma",
+   "q": "Why did the doctor increase my sugar tablet?",
+   "cat": "dose change",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 348
+  },
+  {
+   "user": "amma",
+   "q": "Who prescribed my thyroid medicine?",
+   "cat": "doctor",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 346
+  },
+  {
+   "user": "amma",
+   "q": "sugar ki dawai kis doctor ne di?",
+   "cat": "doctor",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 371
+  },
+  {
+   "user": "amma",
+   "q": "Can I take Thyroxine with my tea?",
+   "cat": "doctor",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 367
+  },
+  {
+   "user": "amma",
+   "q": "How many doses did I miss this week?",
+   "cat": "this week",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 435
+  },
+  {
+   "user": "amma",
+   "q": "is hafte kitni dawai chhooti?",
+   "cat": "this week",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 442
+  },
+  {
+   "user": "appa",
+   "q": "Did I take my BP tablet today?",
+   "cat": "today",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 275
+  },
+  {
+   "user": "appa",
+   "q": "aaj ki dawai li?",
+   "cat": "today",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 320
+  },
+  {
+   "user": "appa",
+   "q": "kal raat ki goli li thi?",
+   "cat": "yesterday",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 248
+  },
+  {
+   "user": "appa",
+   "q": "Which tablet do I take at night?",
+   "cat": "schedule",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 444
+  },
+  {
+   "user": "appa",
+   "q": "khali pet wali goli kaun si hai?",
+   "cat": "schedule",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 437
+  },
+  {
+   "user": "appa",
+   "q": "What's my next medicine?",
+   "cat": "next dose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 445
+  },
+  {
+   "user": "appa",
+   "q": "Aspirin kis liye hai?",
+   "cat": "purpose",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 272
+  },
+  {
+   "user": "appa",
+   "q": "How many doses did I miss this week?",
+   "cat": "this week",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 437
+  },
+  {
+   "user": "siddarth",
+   "q": "Did Amma take her medicine today?",
+   "cat": "son asks",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 340
+  },
+  {
+   "user": "siddarth",
+   "q": "Did Amma take her night tablet?",
+   "cat": "son asks",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 449
+  },
+  {
+   "user": "siddarth",
+   "q": "How many doses did Amma miss this week?",
+   "cat": "son asks",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 430
+  },
+  {
+   "user": "siddarth",
+   "q": "Did Appa take his BP tablet this morning?",
+   "cat": "son asks",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 418
+  },
+  {
+   "user": "siddarth",
+   "q": "What dose of Metformin is Amma on now?",
+   "cat": "son asks",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 448
+  },
+  {
+   "user": "siddarth",
+   "q": "Did Appa miss any medicine yesterday?",
+   "cat": "son asks",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 443
+  },
+  {
+   "user": "siddarth",
+   "q": "Amma ki BP ki goli kab hai?",
+   "cat": "son asks",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 425
+  },
+  {
+   "user": "amma",
+   "q": "aaj sugar ki goli li kya?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 412
+  },
+  {
+   "user": "amma",
+   "q": "Did I put my eye drops this morning?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 348
+  },
+  {
+   "user": "amma",
+   "q": "परसों रात वाली दवाई ली थी?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 441
+  },
+  {
+   "user": "amma",
+   "q": "Friday ko raat ki goli chhooti thi kya?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 290
+  },
+  {
+   "user": "amma",
+   "q": "Thyroid ki goli kitne baje leni hai?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 335
+  },
+  {
+   "user": "amma",
+   "q": "Which medicine did Dr. Sharma change?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 320
+  },
+  {
+   "user": "appa",
+   "q": "dopahar wali goli li?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 433
+  },
+  {
+   "user": "appa",
+   "q": "cholesterol ki dawai kab leni hai?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 377
+  },
+  {
+   "user": "siddarth",
+   "q": "Has Appa taken his aspirin today?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 359
+  },
+  {
+   "user": "siddarth",
+   "q": "Is Amma taking her thyroid medicine regularly this week?",
+   "cat": "unseen",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 388
+  }
+ ]
+}

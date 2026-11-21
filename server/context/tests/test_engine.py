@@ -150,7 +150,7 @@ def test_household_shared_graph_personal_files_and_routing(tmp_path):
     p = eng.retrieve_sync("t", "amma", "मेरे बेटे सिद्धार्थ को फ़ोन लगाओ", 800)
     assert "90000 00001" in p.render()
     p = eng.retrieve_sync("t", "amma", "Did I take my medicine?", 800)
-    assert p.trace["intent"] == "medicine" and "Metformin 500 mg - taken at" in p.render()
+    assert p.trace["intent"] == "medicine" and "Metformin 500 mg - taken" in p.render()
     assert "Atorvastatin" not in p.render()  # appa's medicines stay in appa's file
     assert "Atorvastatin" in eng.retrieve_sync("t", "amma", "When does Appa take his tablet?", 800).render()
     assert eng.retrieve_sync("t", "amma", "How do I turn on WiFi?", 800).items == []

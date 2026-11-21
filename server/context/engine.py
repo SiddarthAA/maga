@@ -139,7 +139,7 @@ RELATION_ALIASES = {
 INTENTS = {
     "howto": dict(budget=0),  # "how do I turn on WiFi": the screen is the context, memory adds nothing
     "call": dict(budget=250, kinds={"person", "doctor", "relation"}, profile=("person", "doctor"), top_k=2),
-    "medicine": dict(budget=450, kinds={"medication", "dose_event", "condition", "doctor", "episode"},
+    "medicine": dict(budget=450, kinds={"medication", "dose_event", "condition", "doctor", "episode", "fact"},
                      profile=("medication",), doses=True),
     "health": dict(budget=550, kinds={"condition", "doctor", "medication", "dose_event", "episode", "event", "fact"},
                    profile=("condition", "doctor"), doses=True),
@@ -163,8 +163,11 @@ R_HOWTO_Q = _fset("how kaise kaisa tarika कैसे तरीका")
 R_DEVICE = _fset("""wifi vifi bluetooth settings setting volume brightness whatsapp camera torch flashlight screen font
  ringtone internet data app apps update photo photos video youtube button battery charge charging mobile phone""")
 R_CALL = _fset("call phone dial ring lagao lagaao milao number contact baat कॉल फ़ोन फोन नंबर मिलाओ लगाओ")
-R_MED = _fset("""medicine medicines medication tablet tablets pill pills dose dawai dawa davai goli capsule syrup drops
- metformin amlodipine atorvastatin telmisartan insulin दवा दवाई गोली टैबलेट खुराक""")
+R_MED = _fset("""medicine medicines medication medications tablet tablets pill pills dose doses dawai dawa davai dawaiyan
+ goli goliyan capsule syrup drops sachet vitamin leni lena metformin amlodipine atorvastatin telmisartan insulin thyroxine
+ दवा दवाई दवाइयाँ गोली गोलियाँ टैबलेट खुराक""")
+# "kal raat wali li thi?": a dose question with no medicine word (took + which one / when)
+R_TOOK = _fset("li liya lii le khayi khaai khai taken took लिया ली खाई")
 R_HEALTH = _fset("""doctor dr health pain dard sugar bp pressure diabetes cholesterol fever bukhar dizzy chakkar checkup
  hospital clinic appointment report test sick unwell bimar बीमार दर्द डॉक्टर शुगर बुखार चक्कर अस्पताल""")
 R_ROUTINE = _fset("routine schedule daily every usually habit roz rozana hamesha रोज़ रोज हमेशा")
@@ -199,7 +202,7 @@ def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
         return "howto"
     if is_reference(s) and not (s & (R_HEALTH | R_MED) and not s & R_REFTHING):  # "my knee hurts again" is health
         return "reference"
-    if s & R_MED:
+    if s & R_MED or (s & R_TOOK and s & (R_WALA | T_YESTERDAY | T_TODAY | set(PARTS))):
         return "medicine"
     episodic = bool(s & (EPISODIC | T_JUST | T_YESTERDAY | T_TODAY | set(WEEKDAYS))) and not s & T_HABIT
     if s & R_CALL and not episodic:
@@ -763,7 +766,7 @@ class Engine:
         if route and spec.get("doses"):  # "did I take my medicine?": today's status per medicine, no LLM
             for label, owner, ns in sources:
                 if label != "household" and ns.ids:
-                    for it, f in self._dose_status(ns, owner, now):
+                    for it, f in self._dose_status(ns, owner, now, toks, rng):
                         add(it, owner, f, budget)
         if recent and channels and (recency_cue or (rng and rng[1] >= now - DAY)) and (not route or spec.get("recent")):
             cap, got, ns = used + min(recent_tokens, budget // 4), 0, sources[0][2]
@@ -891,28 +894,75 @@ class Engine:
                 text += f" Also called: {', '.join(also)}." if also else ""
                 yield ContextItem(text, "contact", ns.src[f] or f"fact:{ns.ids[f]}", 1.0), owner, ns.ids[f]
 
-    def _dose_status(self, ns: NS, owner: str, now: float):
-        """One line per current medicine: taken/missed today (latest dose_event) or not yet, with its due time."""
-        day0 = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    def _dose_status(self, ns: NS, owner: str, now: float, toks: list[str] = (), rng=None):
+        """The dose log, read for the question (no LLM):
+        - which day: the day she names ('kal', 'yesterday', 'Wednesday', a date), else today;
+        - which doses: a part of the day ('subah wali', 'raat ki') keeps only the medicines due then;
+        - per medicine: taken (late if >60 min after its time) / missed / not logged yet, with the time;
+        - today: the next dose due; 'this week' / 'kitni chhooti': per-medicine counts over the last 7 days."""
+        d_now = datetime.fromtimestamp(now)
+        day0 = d_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        s = set(toks)
+        part = next((PARTS[t] for t in toks if t in PARTS), None)
+        a, b = (rng if rng and rng[1] - rng[0] <= 2 * DAY else (day0, day0 + DAY))
+        day_start = datetime.fromtimestamp(a).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        today = day_start == day0
+        label = "Today" if today else ("Yesterday" if day_start == day0 - DAY else f"{datetime.fromtimestamp(day_start):%a %d %b}")
+        week = bool(s & T_WEEK) or bool(s & _fset("miss missed missing chhooti chhuti chooti छूटी"))
+        meds = []
         for f in ns.profile_rows:
             if ns.kind[f] != "medication" or ns.until[f] <= now:
                 continue
             m = ns.meta[f]
             name = str(m.get("name") or m.get("title") or (m.get("entities") or [""])[0] or ns.text[f][:60])
-            key = fold(name)[:1]
-            evs = [e for e in ns.doses if day0 <= ns.when[e] <= now
-                   and (fold(str(ns.meta[e].get("medication") or ""))[:1] == key or (key and key[0] in fold(ns.text[e])))]
-            label = f"{name} {m.get('dose') or ''}".strip()
+            times = m.get("times") or m.get("schedule") or []
+            times = times if isinstance(times, list) else [times]
+            hours = [h for h in (_hour_of(str(t)) for t in times) if h is not None]
+            days = {WEEKDAYS[t] for t in fold(" ".join(map(str, [m.get("days") or "", *times]))) if t in WEEKDAYS}
+            if part and hours and not any(part[0] <= h < part[1] or part[0] <= h + 24 < part[1] for h in hours):
+                continue
+            meds.append((f, m, name, fold(name)[:1], hours, days, f"{name} {m.get('dose') or ''}".strip()))
+        def events(key, lo, hi):
+            return sorted((e for e in ns.doses if lo <= ns.when[e] < hi and
+                           fold(str(ns.meta[e].get("medication") or ""))[:1] == key), key=lambda e: ns.when[e])
+        nxt = []
+        for f, m, name, key, hours, days, lab in meds:
+            if days and datetime.fromtimestamp(day_start).weekday() not in days:
+                continue  # a weekly medicine on another day
+            evs = events(key, a if part else day_start, min(b, now + 1) if today else b)
+            due = ", ".join(f"{int(h):02d}:{int(h % 1 * 60):02d}" for h in hours) or (", ".join(map(str, m.get("times") or [])) or "")
             if evs:
-                e = max(evs, key=lambda e: ns.when[e])
+                e = evs[-1]
                 st = ns.meta[e].get("status") or "taken"
-                text = f"Today ({owner}): {label} - {st} at {datetime.fromtimestamp(ns.when[e]):%I:%M %p}."
+                t = datetime.fromtimestamp(ns.when[e])
+                late = st == "taken" and hours and min(abs(t.hour + t.minute / 60 - h) for h in hours) > 1.0
+                text = f"{label} ({owner}): {lab} - {st}{' late' if late else ''} at {t:%I:%M %p}" + (f" (due {due})." if due else ".")
                 yield ContextItem(text, "dose_status", ns.src[e] or f"fact:{ns.ids[e]}", 1.0), ns.ids[e]
             else:
-                due = m.get("times") or m.get("schedule")
-                due = ", ".join(due) if isinstance(due, list) else due
-                text = f"Today ({owner}): {label} - not taken yet" + (f" (due {due})." if due else ".")
+                if today:
+                    overdue = hours and any(h <= d_now.hour + d_now.minute / 60 for h in hours)
+                    word = "not logged yet, was due" if overdue else "not taken yet, due"
+                else:
+                    word = "no dose logged, was due"
+                text = f"{label} ({owner}): {lab} - {word} {due}." if due else f"{label} ({owner}): {lab} - {word.split(',')[0]}."
                 yield ContextItem(text, "dose_status", ns.src[f] or f"fact:{ns.ids[f]}", 1.0), None
+            if today:
+                taken_today = {int(round(datetime.fromtimestamp(ns.when[e]).hour)) for e in evs}
+                for h in hours:
+                    if h > d_now.hour + d_now.minute / 60:
+                        nxt.append((h, lab))
+        if today and nxt:
+            h, lab = min(nxt)
+            yield ContextItem(f"Next dose ({owner}): {lab} at {int(h):02d}:{int(h % 1 * 60):02d}.", "dose_status",
+                              "next-dose", 1.0), None
+        if week:
+            for f, m, name, key, hours, days, lab in meds:
+                evs = events(key, day0 - 6 * DAY, now + 1)
+                st = [ns.meta[e].get("status") or "taken" for e in evs]
+                missed_days = [f"{datetime.fromtimestamp(ns.when[e]):%a}" for e in evs if (ns.meta[e].get("status") or "") == "missed"]
+                yield ContextItem(f"Last 7 days ({owner}): {lab} - taken {st.count('taken')}, missed {st.count('missed')}"
+                                  + (f" ({', '.join(missed_days)})" if missed_days else "") + ".", "dose_status",
+                                  "week-doses", 1.0), None
 
     @staticmethod
     def _item(ns: NS, f: int, score: float, compact: bool = False) -> ContextItem:
@@ -1333,6 +1383,7 @@ def _describe(user: str, kind: str, meta: dict) -> str:
     if kind == "medication" and g("name"):
         s = f"{user} takes {meta['name']} {g('dose')}".rstrip()
         s += f" at {lst(g('times'))}" if g("times") else ""
+        s += f" on {lst(g('days'))}" if g("days") else ""
         s += f", {g('food')}" if g("food") else ""
         s += f", for {g('purpose')}" if g("purpose") else ""
         return s + (f"; prescribed by {meta['prescribed_by']}." if g("prescribed_by") else ".")
