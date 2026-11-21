@@ -1,5 +1,5 @@
-// Server-side data for the control dashboard: the board (GitHub issue), the session
-// worktrees on this machine, and recent commits on main. Read-only except post().
+// Server-side data for the control dashboard: the board (GitHub issue) and which
+// sessions are running on this machine. Read-only except post().
 import { execFile } from "node:child_process";
 import { readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
@@ -11,11 +11,7 @@ const COMMENTS = `repos/{owner}/{repo}/issues/${ISSUE}/comments`; // gh fills ow
 export const HANDLES = ["lead", "voice", "memory", "android", "web", "bench"] as const;
 
 export type Post = { id: number; at: string; body: string; handle: string; tags: string[] };
-export type Agent = {
-  handle: string; started: boolean; running: boolean; lastPost: Post | null;
-  status: string | null; lastCommit: string | null; dirty: number;
-};
-export type Commit = { hash: string; subject: string; when: string; files: string[]; handle: string };
+export type Agent = { handle: string; started: boolean; running: boolean };
 
 let rootDir: string | undefined;
 async function root() {
@@ -59,7 +55,7 @@ async function claudeCwds() {
   return cwds;
 }
 
-export async function agents(posts: Post[]): Promise<Agent[]> {
+export async function agents(): Promise<Agent[]> {
   const trees = new Map<string, string>();
   for (const block of (await sh("git", ["worktree", "list", "--porcelain"])).trim().split("\n\n")) {
     const p = block.match(/^worktree (.+)$/m)?.[1];
@@ -67,41 +63,8 @@ export async function agents(posts: Post[]): Promise<Agent[]> {
     if (p && b) trees.set(b === "main" ? "lead" : b, p);
   }
   const cwds = await claudeCwds();
-  return Promise.all(HANDLES.map(async (handle) => {
-    const lastPost = posts.findLast((x) => x.handle === handle) ?? null;
+  return HANDLES.map((handle) => {
     const p = trees.get(handle);
-    if (!p) return { handle, started: false, running: false, lastPost, status: null, lastCommit: null, dirty: 0 };
-    const [status, lastCommit, porcelain] = await Promise.all([
-      readFile(path.join(p, ".board/status.md"), "utf8").catch(() => null),
-      sh("git", ["log", "-1", "--format=%h %s (%cr)"], p).then((s) => s.trim()).catch(() => null),
-      sh("git", ["status", "--porcelain"], p).catch(() => ""),
-    ]);
-    return {
-      handle, started: true, lastPost, status, lastCommit,
-      running: cwds.some((c) => c === p || c.startsWith(p + "/")),
-      dirty: porcelain.split("\n").filter(Boolean).length,
-    };
-  }));
-}
-
-const OWNERS: [string, string][] = [
-  ["server/voice/", "voice"], ["server/memory/", "memory"], ["server/family/", "web"],
-  ["android/", "android"], ["web/", "web"], ["bench/", "bench"],
-];
-const ownerOf = (f: string) =>
-  f.match(/^context\/research\/([a-z]+)\.md$/)?.[1] ?? OWNERS.find(([p]) => f.startsWith(p))?.[1] ?? "lead";
-
-let fetchedAt = 0;
-export async function commits(n = 25): Promise<Commit[]> {
-  if (Date.now() - fetchedAt > 60_000) { // ponytail: fetch at most once a minute; webhooks if this ever lags
-    fetchedAt = Date.now();
-    await sh("git", ["fetch", "-q", "origin", "main"]).catch(() => {});
-  }
-  const out = await sh("git", ["log", "origin/main", `-${n}`, "--format=%x1e%h%x1f%s%x1f%cr", "--name-only"]);
-  return out.split("\x1e").filter(Boolean).map((chunk) => {
-    const [head, ...rest] = chunk.split("\n");
-    const [hash, subject, when] = head.split("\x1f");
-    const files = rest.filter(Boolean);
-    return { hash, subject, when, files, handle: ownerOf(files[0] ?? "") };
+    return { handle, started: !!p, running: !!p && cwds.some((c) => c === p || c.startsWith(p + "/")) };
   });
 }
