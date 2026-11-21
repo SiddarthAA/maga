@@ -2,7 +2,7 @@
 
 ## Live status (updated by lead at every check-in)
 
-**Last update:** 2026-11-21 ~10:35 PM IST. **e2e pass 3: 43/47 (91%)**, re-runs after fixes 23/23 (bench/e2e/RESULTS.md). Fixed tonight: mild-fever false emergency (brain ec9f76c), confirm_done closes voice-answered cards (backend 8086baf + android 5b605e7), STT name bias, Telegram scoped to tenant maga. Open: Rides places (profile section `places`, per tenant; backend/experts/web), English call once not dialled + Latin 'Amma' (brain), scam line address, Health masculine voice (experts). Context locked (DECISIONS 53). Landing live at :10001 (DECISIONS 52). Waiting on Sid: the Pixel run, the ElevenLabs upgrade, slides + video later.
+**Last update:** 2026-11-21 ~10:35 PM IST. **e2e pass 3: 43/47 (91%); after the fixes every beat passes** (re-runs 23/23, English call 6/6, scam 'माँ' 3/3, Rides 3/3; bench/e2e/RESULTS.md, bcc4d80). Fixed tonight: mild-fever false emergency (brain ec9f76c), confirm_done closes voice-answered cards (backend 8086baf + android 5b605e7), STT name bias, Telegram scoped to tenant maga. Done: places per tenant (backend 3503b64, experts 3420a52, web eec50b7; demo places added for amma/appa as placeholders, Sid to put real ones in 'Places she goes'), call rule route + safety net (brain ba0d9a3), address everywhere, masculine voice. Polish open: Devanagari names in Hindi replies (brain), Rides spoken line (experts). Context locked (DECISIONS 53). Landing live at :10001 (DECISIONS 52). Waiting on Sid: the Pixel run, the ElevenLabs upgrade, slides + video later.
 
 | Vertical | Worktree | State | Next |
 |---|---|---|---|
