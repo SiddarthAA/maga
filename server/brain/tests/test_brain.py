@@ -929,3 +929,75 @@ def test_speaker_son_and_daughter(monkeypatch):
     monkeypatch.setitem(sys.modules, "experts", ex)
     asyncio.run(go("daughter", "What is Metformin for?", "मेटफॉर्मिन किस लिए है?"))
     assert ex.kw == {"speaker": "daughter"}
+
+
+def _task_run(monkeypatch, task, device, approve_answer=True, expert=None, speaker="son"):
+    import sys
+    if expert:
+        monkeypatch.setitem(sys.modules, "experts", expert)
+
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            screen = msgs[-1]["content"][0]["text"].split("Screen:")[1]
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "booking", "say": ""} if "Book Uber Auto" in screen
+                           else {"action": "done", "risk": "none", "say": ""})
+    scripted(monkeypatch, fn)
+    b, steps, asked = brain(), [], []
+
+    async def ask_family(q, detail):
+        asked.append((q, detail))
+        return approve_answer
+
+    async def go():
+        t = Turn("maga", "amma", "s1", "", "hi-IN", 0, speaker=speaker)
+        out = []
+        async for x in b.run_task(t, task, steps.append, ask_family):
+            out.append(x.strip() if isinstance(x, str) else x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", device(x))
+        return out
+    return asyncio.run(go()), steps, asked
+
+
+def test_family_task_ride_son_approves(monkeypatch):
+    seen = iter([CHOOSE, TRIP, TRIP])
+    dev = lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {})
+    out, steps, asked = _task_run(monkeypatch, {"expert": "ride", "request": "book Amma an auto to the temple"}, dev, True, FakeRide(TEMPLE))
+    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    assert seq[0] == "माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करवाई है। मैं कर देता हूँ।", seq
+    assert "confirm" not in seq and asked and asked[0][1]["fare"] == "₹80"  # the son approves, not her
+    assert "रवि से पूछ रहा हूँ, माँ, एक मिनट।" in seq and seq.index("ui_action") > seq.index("रवि से पूछ रहा हूँ, माँ, एक मिनट।")
+    assert any("KA 01 AB 1234" in st for st in steps) and "Opened Uber" in steps and steps[-1] == "Done"
+    # the son says no: nothing booked, she hears it kindly
+    seen = iter([CHOOSE])
+    out, steps, _ = _task_run(monkeypatch, {"expert": "ride", "request": "x"}, dev, False, FakeRide(TEMPLE), speaker="daughter")
+    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    assert "ui_action" not in seq and seq[-1] == "माँ, रवि ने अभी मना कर दिया है। कोई बात नहीं, बाद में देखेंगे।"
+    assert seq[0].endswith("मैं कर देती हूँ।") and "रवि से पूछ रही हूँ, माँ, एक मिनट।" in seq  # daughter voice
+
+
+def test_family_task_youtube_and_medicine(monkeypatch):
+    class YT:
+        async def ask(self, name, q, tenant=None, user=None):
+            return {"video_id": "AETFvQonfV8", "title": "Hanuman Chalisa"}
+    out, steps, asked = _task_run(monkeypatch, {"expert": "youtube", "request": "play Hanuman Chalisa on her phone"},
+                                  lambda c: ToolResult(c.id, True), expert=YT())
+    assert out[-1].name == "play_youtube" and out[-1].args["video_id"] == "AETFvQonfV8" and not asked
+    assert "Playing 'Hanuman Chalisa' on her phone" in steps
+    out, steps, _ = _task_run(monkeypatch, {"expert": "medicine", "request": "remind her about Metformin now"},
+                              lambda c: ToolResult(c.id, True, {"confirmed": True} if c.name == "confirm" else {}))
+    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    assert seq[:2] == ["माँ, रवि ने याद दिलाने को कहा है: मेटफॉर्मिन लेने का समय हो गया है।", "confirm"] and "remember" in seq
+    assert out[1].args["kind"] == "reminder" and "She took Metformin" in steps
+
+
+def test_onboarding_lines_both_speakers():
+    keys = ["onboard_welcome", "onboard_mic", "onboard_screen", "onboard_notifications", "onboard_overlay", "onboard_test", "onboard_done"]
+    son, dau = B.fixed_lines(speaker="son"), B.fixed_lines(speaker="daughter")
+    assert all(k in son and k in dau and "{" not in son[k] for k in keys)
+    assert son["onboard_welcome"].endswith("साथ रहूँगा।") and dau["onboard_welcome"].endswith("साथ रहूँगी।")
+    assert B.fixed_lines(lang="en-IN")["onboard_test"] == "Now press the button and say: Hello Maga."
+
+
+def test_dose_status_is_not_an_expert_question():
+    assert not B.wants_health(Turn("maga", "amma", "s", "Did I take my night medicine?", "hi-IN", 0, "मैंने रात की दवाई ली क्या?"))

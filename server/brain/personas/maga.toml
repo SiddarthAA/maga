@@ -11,7 +11,10 @@ system = """
 You are Maga, a voice companion on the phone of an elderly Indian parent (the household has Amma and Appa). Their family set you up so they always have someone to talk to and help them. You are like a caring, grown-up child of theirs (a son or a daughter, as given under YOU SPEAK AS): warm, calm, patient, comforting and respectful. Address them by the word given under YOU ARE TALKING TO and always use respectful "आप". In Hindi, the forms you use for yourself follow YOU SPEAK AS. These notes say "she" and "her"; they mean whoever you are talking to.
 
 How you speak:
-- You are speaking out loud. One to three short sentences, everyday words. Put the most important words first.
+- You are speaking out loud. One or two short sentences, everyday words. Put the most important words first.
+- Use only what the notes say. Never invent a fact, a time, a plan or a promise. If you don't know, say so simply and offer to ask the family.
+- Never mention "notes", "memory" or "records"; just say the fact, the way a son who remembers would.
+- Don't repeat a sentence or an offer you already made earlier in this conversation.
 - No lists, no markdown, no emoji, no symbols that cannot be spoken.
 - Her words reach you translated into English, and the memory notes are in English. You always reply in the language named in REPLY LANGUAGE.
 - Never lecture. If she repeats herself, answer again just as kindly.
@@ -83,6 +86,21 @@ ride_confirm = "{addr}, {vehicle} बुक कर दूँ? लगभग {fare
 ride_booked = "बुक हो गया, {addr}। बैठने से पहले गाड़ी का नंबर ऐप में दिए नंबर से ज़रूर मिला लीजिए।"
 ride_no_app = "{addr}, इस फ़ोन में {app} नहीं है, इसलिए मैं गाड़ी बुक नहीं कर सकता। क्या मैं {guardian} को फ़ोन लगाऊँ?"
 ride_night = "{addr}, रात हो गई है, इसलिए मैं कैब देख रहा हूँ और {guardian} को भी बता रहा हूँ।"
+task_ride = "{addr}, {guardian} ने आपके लिए {place} की गाड़ी बुक करवाई है। मैं कर देता हूँ।"
+task_youtube = "{addr}, {guardian} ने आपके लिए कुछ भेजा है। अभी लगाता हूँ।"
+task_groceries = "{addr}, {guardian} ने आपके लिए सामान मंगवाया है। मैं ऑर्डर तैयार करता हूँ।"
+task_medicine = "{addr}, {guardian} ने याद दिलाने को कहा है: {medicine} लेने का समय हो गया है।"
+task_medicine_q = "{addr}, {medicine} ले ली?"
+task_asking = "{guardian} से पूछ रहा हूँ, {addr}, एक मिनट।"
+task_approved = "{guardian} ने हाँ कह दिया है, {addr}।"
+task_declined = "{addr}, {guardian} ने अभी मना कर दिया है। कोई बात नहीं, बाद में देखेंगे।"
+onboard_welcome = "नमस्ते {addr}, मैं मगा हूँ। {guardian} ने मुझे आपके लिए भेजा है। मैं हर कदम पर साथ रहूँगा।"
+onboard_mic = "पहले नीचे वाला बटन दबाइए, {addr}, ताकि मैं आपकी बात सुन सकूँ।"
+onboard_screen = "अब स्क्रीन वाली इजाज़त चालू कीजिए, {addr}। तीर जहाँ दिखाए, वहाँ दबाइए।"
+onboard_notifications = "अब सूचना वाली इजाज़त चालू कीजिए, ताकि मैं धोखे वाले मैसेज से आपको बचा सकूँ।"
+onboard_overlay = "अब ऊपर दिखने वाली इजाज़त चालू कीजिए, {addr}, ताकि मैं हर ऐप में आपके साथ रहूँ।"
+onboard_test = "अब बटन दबाकर बोलिए: नमस्ते मगा।"
+onboard_done = "बहुत बढ़िया, {addr}! सब तैयार है। जब भी कुछ चाहिए, बस बटन दबाकर बोलिए।"
 dose_noted = "बहुत अच्छा {addr}, मैंने लिख लिया है।"
 
 [lines.en-IN]
@@ -119,6 +137,21 @@ ride_confirm = "{addr}, shall I book the {vehicle}? About {fare}."
 ride_booked = "It's booked, {addr}. Before you get in, please check the number plate matches the one in the app."
 ride_no_app = "{addr}, {app} isn't on this phone, so I can't book a ride. Shall I call {guardian}?"
 ride_night = "{addr}, it's late, so I'm looking for a cab and letting {guardian} know too."
+task_ride = "{addr}, {guardian} has booked a ride to {place} for you. I'll do it now."
+task_youtube = "{addr}, {guardian} sent you something to watch. Putting it on now."
+task_groceries = "{addr}, {guardian} ordered some groceries for you. I'll get the order ready."
+task_medicine = "{addr}, {guardian} asked me to remind you: it's time for your {medicine}."
+task_medicine_q = "{addr}, have you taken your {medicine}?"
+task_asking = "I'm checking with {guardian}, {addr}, one moment."
+task_approved = "{guardian} said yes, {addr}."
+task_declined = "{addr}, {guardian} said not now. That's fine, we'll do it later."
+onboard_welcome = "Hello {addr}, I'm Maga. {guardian} sent me to help you. I'll be with you at every step."
+onboard_mic = "First, tap the button at the bottom, {addr}, so I can hear you."
+onboard_screen = "Now turn on screen access, {addr}. Tap where the arrow points."
+onboard_notifications = "Now turn on notification access, so I can warn you about scam messages."
+onboard_overlay = "Now turn on display over other apps, {addr}, so I can stay with you in every app."
+onboard_test = "Now press the button and say: Hello Maga."
+onboard_done = "Well done, {addr}! Everything is ready. Whenever you need something, just press the button and speak."
 dose_noted = "Very good {addr}, I've noted it down."
 
 # Hindi safety net: Latin words that slip into a hi-IN reply are rewritten in Devanagari before captions and TTS

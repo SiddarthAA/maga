@@ -405,9 +405,13 @@ DOSE_TAKEN = re.compile(r"(ले|खा) (ली|लिया|ली है|ल
                         r"\b(medicines?|tablets?|pills?) (taken|done)\b", re.I)
 
 
+DOSE_STATUS = re.compile(r"\bdid i (take|have)\b|\bhave i taken\b|ली क्या|ले ली क्या|खा ली क्या|ली थी|ली है क्या|\b(li|le li|kha li) kya\b", re.I)
+
+
 def wants_health(turn: Turn) -> bool:
+    """A medicine/health question for the expert. 'Did I take my night medicine?' is her own dose log (in the context)."""
     text = f"{turn.text}\n{turn.native}"
-    return bool(HEALTH_WORDS.search(text) and HEALTH_ASK.search(text)) and not DOSE_TAKEN.search(text)
+    return bool(HEALTH_WORDS.search(text) and HEALTH_ASK.search(text)) and not DOSE_TAKEN.search(text) and not DOSE_STATUS.search(text)
 
 
 def took_dose(turn: Turn, context: ContextPack | None = None) -> bool:
@@ -659,6 +663,14 @@ def _doing_line(c: ToolCall, lines: dict) -> str | None:
     return None
 
 
+async def _call(fn, *args):
+    """Call an optional callback that may be sync or async (on_step from backend)."""
+    if fn:
+        r = fn(*args)
+        if inspect.isawaitable(r):
+            await r
+
+
 def _spaced(prev: str, out: str) -> str:
     """Backend joins say chunks as-is: keep a space between spoken segments ('…माँ। माँ, मैप्स…', not '…माँ।माँ')."""
     return " " + out if prev and not prev[-1].isspace() and not out[:1].isspace() else out
@@ -798,7 +810,7 @@ class LLMBrain:
             return None
         return experts if callable(getattr(experts, "ask", None)) else None
 
-    async def _ask_expert(self, experts, name: str, turn: Turn, timeout: float = 12.0) -> dict | None:
+    async def _ask_expert(self, experts, name: str, turn: Turn, timeout: float = 7.0) -> dict | None:
         """experts.ask(name, question, tenant, user) -> {answer, citations, risk}; sync or async; None on error/timeout."""
         q = turn.native or turn.text
         if turn.native and turn.text and turn.native != turn.text:
@@ -822,6 +834,73 @@ class LLMBrain:
         out = {k: get(k) for k in ("video_id", "title", "url", "videos", "plan", "spoken", "package", "app", "items") if get(k) is not None}
         return {**out, "answer": str(get("answer", "") or ""), "citations": list(get("citations", []) or []),
                 "risk": str(get("risk", "safe") or "safe")}
+
+    async def run_task(self, turn: Turn, task: dict, on_step=None, ask_family=None):
+        """A family task (DECISIONS 55, origin='family'): the son asked; Maga tells her in one line, then does it on her
+        phone. Iterate it exactly like respond() in her live session (run each ToolCall, tool_result before the next).
+        task = {id?, expert: ride|youtube|groceries|medicine, request, asker?}; on_step(text) gets plain-English progress
+        (sync or async); await ask_family(question, detail) -> bool is the son's approval at Book/Pay."""
+        p = persona(turn.tenant)
+        lines, req = lines_for(p, turn), task.get("request") or turn.text
+        expert = str(task.get("expert") or "").lower()
+        hindi = lang_key(turn.lang) == "hi-IN"
+        t = Turn(turn.tenant, turn.user, turn.session, req, turn.lang, time.time(), "", speaker=speaker(turn))
+        async for x in self._mark_hindi(self._task(t, expert, task, p, lines, on_step, ask_family), p, t, {}):
+            if isinstance(x, ToolCall) and x.name in ACTION_TOOLS:
+                self._pending_actions[x.id] = ((t.tenant, t.user), x)
+            yield x
+        await _call(on_step, "Done")
+
+    async def _task(self, t: Turn, expert: str, task: dict, p: dict, lines: dict, on_step, ask_family):
+        ex = await self._expert_ready()
+        if expert == "ride":
+            r = await self._ask_expert(ex, "ride", t) if ex else None
+            plan = (r or {}).get("plan") or {}
+            if not r or not plan.get("drop"):
+                await _call(on_step, "Couldn't work out the place: please name one of her saved places")
+                return
+            yield lines["task_ride"].format(place=plan.get("place") or plan.get("drop"))
+            async for x in self._ride(t, r, p, lines, approve=ask_family, on_step=on_step, intro=False):
+                yield x
+        elif expert == "youtube":
+            yield lines["task_youtube"]
+            r = await self._ask_expert(ex, "youtube", t) if ex else None
+            vid, title = youtube_pick(r)
+            call = ToolCall(_id(), "play_youtube", {"video_id": vid, "title": title, "query": title or task.get("request", "")} if vid
+                            else {"query": task.get("request", "")})
+            yield call
+            res = await self._wait(call)
+            await _call(on_step, f"Playing '{title or call.args.get('query')}' on her phone" if res.ok else "Couldn't play it on her phone")
+        elif expert == "groceries":
+            yield lines["task_groceries"]
+            r = await self._ask_expert(ex, "groceries", t) if ex else None
+            goals = [st.get("args", {}).get("goal", "") for st in (r or {}).get("plan") or [] if isinstance(st, dict)]
+            plan = "; ".join(g for g in goals if g) or (r or {}).get("answer", "")
+            await _call(on_step, f"Plan: {plan[:160]}" if plan else "No plan from the groceries expert; trying the request as is")
+            out: dict = {}
+            async for x in self._auto(t, f"{t.text}. Plan: {plan}. Stop at payment." if plan else t.text, p, out,
+                                      (r or {}).get("package"), approve=ask_family, on_step=on_step):
+                yield x
+            if out.get("confirmed"):
+                await _call(on_step, "Order placed")
+        elif expert == "medicine":
+            med = re.sub(r"^(remind (her|amma|appa|him) (about|to take)|remind)\s+|\s+now$", "", task.get("request", ""), flags=re.I) or "दवाई"
+            med_hi = deva(med, p) if lang_key(t.lang) == "hi-IN" else med
+            yield lines["task_medicine"].format(medicine=med_hi)
+            q = ToolCall(_id(), "confirm", {"question": lines["task_medicine_q"].format(medicine=med_hi), "kind": "reminder"})
+            yield q
+            r = await self._wait(q)
+            if r.ok and r.data.get("confirmed"):
+                yield lines["dose_noted"]
+                c = ToolCall(_id(), "remember", {"fact": f"{t.user} took {med} at {time.strftime('%H:%M')} (family reminder)",
+                                                 "kind": "dose_event", "taken": True})
+                yield c
+                await self._wait(c)
+                await _call(on_step, f"She took {med}")
+            else:
+                await _call(on_step, f"Reminded her about {med}; not taken yet")
+        else:
+            await _call(on_step, f"Unknown task type '{expert}'")
 
     def set_experts(self, session: str, names: list[str]) -> None:
         """Backend tells us which experts the son enabled for this parent (also sent as a settings item)."""
@@ -1208,7 +1287,7 @@ class LLMBrain:
             async for x in self._screen(steps, settle=True, want=t[0]):
                 yield x
 
-    async def _ride(self, turn: Turn, r: dict, p: dict, lines: dict):
+    async def _ride(self, turn: Turn, r: dict, p: dict, lines: dict, approve=None, on_step=None, intro: bool = True):
         """Rides (DECISIONS 50): the expert's plan -> one calm line -> auto mode on the ride app -> stop at Book for her yes
         -> only then book, tell the guardian the trip, remind her to check the number plate. Never fakes a booking."""
         plan, hindi = r.get("plan") or {}, lang_key(turn.lang) == "hi-IN"
@@ -1219,7 +1298,9 @@ class LLMBrain:
         fare = plan.get("est_fare") or ""
         place = plan.get("place") or plan.get("drop")
         night = r["risk"] == "caution" and any(re.search(r"siddarth|guardian|son|tell", st, re.I) for st in plan.get("steps") or [])
-        yield r.get("spoken") or lines["ride_plan"].format(place=place, vehicle=vehicle, fare=fare)
+        if intro:
+            yield r.get("spoken") or lines["ride_plan"].format(place=place, vehicle=vehicle, fare=fare)
+        await _call(on_step, f"Plan: {vehicle} on {plan.get('app') or 'Uber'} to {place}, about {fare}")
         if night:  # late: the guardian hears before anything is booked
             yield lines["ride_night"]
             call = ToolCall(_id(), "alert_family", {"severity": "attention", "summary": f"{turn.user} wants {vehicle} to {place} "
@@ -1232,6 +1313,10 @@ class LLMBrain:
         call = ToolCall(_id(), "open_app", {"package": pkg})
         yield call
         res = await self._wait(call)
+        await _call(on_step, f"Opened {app_name}" if res.ok else f"Couldn't open {app_name}: {res.data.get('error', 'not available')}")
+        if not res.ok and approve:  # a family task on a phone without the app: tell both plainly, book nothing
+            yield lines["app_failed"].format(app=app_name)
+            return
         if not res.ok:  # not installed (the emulator) or blocked by the family: say so plainly, offer the guardian
             err = str(res.data.get("error", ""))
             if re.search(r"block|family|allow", err, re.I):
@@ -1250,7 +1335,9 @@ class LLMBrain:
         goal = (f"Book {vehicle} on {app_name} from {plan.get('pickup') or 'current location'} to {plan.get('drop')} ({place}). "
                 f"Steps: {steps_}. Stop before the final Book/Confirm tap.")
         out: dict = {}
-        async for x in self._auto(turn, goal, p, out, pkg, confirm_line=lines["ride_confirm"].format(vehicle=vehicle, fare=fare)):
+        async for x in self._auto(turn, goal, p, out, pkg, confirm_line=lines["ride_confirm"].format(vehicle=vehicle, fare=fare),
+                                  approve=(lambda q, d: approve(q, {**d, "fare": fare, "vehicle": vehicle, "place": place})) if approve else None,
+                                  on_step=on_step):
             yield x
         if not out.get("confirmed"):
             return  # she said no, or it never reached Book: nothing was booked
@@ -1262,9 +1349,11 @@ class LLMBrain:
                                                 + (f", car {plate}" if plate else "; driver and car number are in the app") + "."})
         yield call
         await self._wait(call)
+        await _call(on_step, f"Booked {vehicle} to {place}" + (f", car {plate}" if plate else "") + (f", driver {driver}" if driver else ""))
         yield lines["ride_booked"]
 
-    async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: str | None = None):
+    async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: str | None = None,
+                    approve=None, on_step=None):
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why, confirmed?, screen}.
         confirm_line replaces the gate's question (rides: 'बुक कर दूँ? ₹80')."""
         lines = lines_for(p, turn)
@@ -1321,13 +1410,23 @@ class LLMBrain:
                 # the model's own question when it saw the risk; else ours, naming the button
                 q = confirm_line or (say if act.get("risk") not in (None, "", "none") and say else
                                      lines["confirm"].format(target=target or "the button"))
-                call = ToolCall(_id(), "confirm", {"question": q})
-                yield call
-                r = await self._wait(call)
-                if not (r.ok and r.data.get("confirmed")):
-                    yield lines["cancelled"]
-                    out.update(ok=False, why="she said no")
-                    return
+                if approve:  # a family task: the son approves at the critical point, not her
+                    yield lines["task_asking"]
+                    await _call(on_step, f"Waiting for your OK: {target or 'the final button'}")
+                    yes = bool(await approve(q, {"button": target, "screen": [scr.label(n)[:60] for n in s.get("nodes", [])][:12]}))
+                    if not yes:
+                        yield lines["task_declined"]
+                        out.update(ok=False, why="the family said no")
+                        return
+                    yield lines["task_approved"]
+                else:
+                    call = ToolCall(_id(), "confirm", {"question": q})
+                    yield call
+                    r = await self._wait(call)
+                    if not (r.ok and r.data.get("confirmed")):
+                        yield lines["cancelled"]
+                        out.update(ok=False, why="she said no")
+                        return
                 out["confirmed"] = True
             if a == "open_app":
                 call = ToolCall(_id(), "open_app", {"package": act.get("package", "")})
@@ -1337,6 +1436,8 @@ class LLMBrain:
             r = await self._wait(call)
             n = scr.node(s, act.get("node_id")) or {}
             done.append(f"{a} {scr.label(n)[:40] or act.get('package', '')} -> {'ok' if r.ok else 'failed'}")
+            await _call(on_step, {"tap": "Tapped", "type": "Typed", "scroll": "Scrolled", "open_app": "Opened"}.get(a, a.capitalize())
+                        + f" {act.get('text') or scr.label(n)[:40] or act.get('package', '')}".rstrip() + ("" if r.ok else " (failed)"))
         yield lines["abort"]
         call = ToolCall(_id(), "alert_family", {"severity": "attention", "summary": f"Maga couldn't finish '{goal}' on her phone: {out['why']}"})
         yield call

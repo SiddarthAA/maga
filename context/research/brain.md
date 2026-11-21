@@ -126,3 +126,15 @@ Changes: known contacts (`known`, `sender`, `app` kwargs from backend) are `safe
 | **After** | **22/22** | **0/14** |
 
 Notifications unchanged: benign FPR 0.0% (187), scam-only precision 0.99 / recall 0.96 on `holdout2` (400). Caveat: the red-flag rules were written alongside this set, so 22/22 is an upper bound.
+
+## Reply quality pass (2026-11-22 02:20, DECISIONS 55)
+
+Same context pack (son Siddarth in Seattle, Metformin at 9 PM not taken yet, Hanuman Chalisa played at 7:05 AM), gpt-5.4-mini, Hindi.
+
+| She said | Before | After |
+|---|---|---|
+| सिद्धार्थ कब आएगा? और मैंने रात की दवाई ली क्या? | Went to the health expert, which timed out after 12 s, then: "…आपकी रात की दवाई अभी नहीं ली गई है; यह नोट में ऐसा ही है।" | No expert detour (a dose-status question reads her own log): "सिद्धार्थ कब आएगा यह मुझे नहीं पता; चाहें तो मैं परिवार से पूछ सकता हूँ। आपकी रात की मेटफॉर्मिन आज अभी नहीं ली गई है।" |
+| सुबह हमने क्या सुना था? | "…हनुमान चालीसा सुना था…" | "…हनुमान चालीसा सुनी थी…" (same fact, from the situation) |
+| आज थोड़ा मन नहीं लग रहा | "माँ, मैं हूँ ना, मगा। थोड़ा बात करते हैं; अगर आप चाहें तो मैं कोई भजन चला दूँ या सिद्धार्थ को कॉल लगा दूँ।" | "माँ, समझ रहा हूँ, कभी-कभी ऐसा हो जाता है। आप चाहें तो मैं हनुमान चालीसा फिर से चला दूँ, या सिद्धार्थ को कॉल कर दूँ?" (uses this morning's bhajan) |
+
+Prompt changes: one or two short sentences; use only what the notes say, never invent a time, plan or promise, and say so simply when unknown; never mention "notes/memory"; don't repeat an earlier sentence or offer. Routing: "did I take my medicine?" is answered from her dose log, not the health expert; expert timeout 12 s → 7 s.
