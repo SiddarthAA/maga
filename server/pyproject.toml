@@ -7,7 +7,12 @@ dependencies = [
     "fastapi>=0.165.0",
     "httpx>=0.28.1",
     "openai>=3.57.0",
+    "huggingface-hub>=2.4.0",
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
     "pydantic>=2.14.4",
+    "scipy>=1.18.1",
+    "tokenizers>=0.23.3",
     "uvicorn[standard]>=0.54.0",
 ]
 

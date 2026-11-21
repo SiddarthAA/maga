@@ -1,0 +1,73 @@
+import asyncio
+import time
+
+from context.engine import Engine, fold, time_range
+
+
+def seeded(tmp_path):
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    w = eng.write_sync
+    w("t1", "amma", "", "person", {"id": 1, "name": "Ravi", "relation": "son", "phone": "+91 98450 11111"})
+    w("t1", "amma", "Amma takes Metformin 500 mg every night after dinner.", "medication",
+      {"id": "met", "entities": ["Metformin"], "keywords": "sugar ki dawai शुगर की दवा raat"})
+    w("t1", "amma", "Amma goes to the Ganesha temple every Tuesday morning.", "routine", {"entities": ["Ganesha temple"]})
+    w("t1", "amma", "Lakshmi is Amma's neighbour and helps with groceries.", "person",
+      {"name": "Lakshmi", "relation": "neighbour"})
+    w("t1", "amma", "Ravi called and said he will visit on Diwali with the kids.", "episode",
+      {"entities": ["Ravi"], "ts": time.time() - 86400})
+    w("t2", "amma", "This tenant's Amma is allergic to penicillin.", "fact")
+    return eng
+
+
+def test_fold_collides_spellings():
+    assert fold("dawai") == fold("davaai") == fold("Davai")
+    assert fold("मेटफॉर्मिन की") == ["मेटफॉर्मिन", "की"]  # matras stay inside the token
+
+
+def test_retrieve_hybrid_and_scoped(tmp_path):
+    eng = seeded(tmp_path)
+    p = eng.retrieve_sync("t1", "amma", "When do I take my sugar tablet?", 400, profile=False)
+    assert p.items and "Metformin" in p.items[0].text, p.items
+    # code-mixed query hits through the keyword aliases
+    p = eng.retrieve_sync("t1", "amma", "raat ko kaunsi davaai?", 400, profile=False)
+    assert "Metformin" in p.items[0].text
+    # relation alias links "my son" to Ravi's facts
+    p = eng.retrieve_sync("t1", "amma", "call my son", 400, profile=False)
+    assert "Ravi" in p.items[0].text and "Ravi" in p.trace["entities"]
+    # tenants never leak into each other
+    assert not any("penicillin" in i.text for i in eng.retrieve_sync("t1", "amma", "allergic penicillin", 800).items)
+    assert "penicillin" in eng.retrieve_sync("t2", "amma", "allergic penicillin", 800).items[0].text
+
+
+def test_budget_profile_and_ack(tmp_path):
+    eng = seeded(tmp_path)
+    p = eng.retrieve_sync("t1", "amma", "thank you Maga", 800)
+    assert p.trace["route"] == "none" and all(i.kind in ("medication", "person", "routine") for i in p.items)
+    p = eng.retrieve_sync("t1", "amma", "what did Ravi say yesterday", 40)
+    assert p.tokens <= 40
+
+
+def test_supersede_never_deletes(tmp_path):
+    eng = seeded(tmp_path)
+    eng.write_sync("t1", "amma", "Amma takes Metformin 1000 mg every night after dinner.", "medication", {"id": "met"})
+    p = eng.retrieve_sync("t1", "amma", "metformin dose", 400, profile=False)
+    assert "1000" in p.items[0].text
+    old = [i for i in p.items if "500" in i.text]
+    assert old and "valid until" in old[0].text and old[0].score < p.items[0].score
+
+
+def test_time_range_weekday():
+    now = time.mktime((2026, 11, 21, 9, 0, 0, 0, 0, -1))  # Saturday
+    a, b = time_range(fold("what did I do last tuesday"), now)
+    assert time.localtime(a).tm_mday == 17 and b - a == 86400
+
+
+def test_async_contract(tmp_path):
+    eng = seeded(tmp_path)
+
+    async def go():
+        await eng.write("t1", "amma", "Amma likes filter coffee.", "preference")
+        return await eng.retrieve("t1", "amma", "coffee", 200)
+    assert "coffee" in asyncio.run(go()).render()

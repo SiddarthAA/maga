@@ -1,0 +1,502 @@
+"""Multi-tenant context engine. Design: context/research/context-engines.md section 4.
+
+One SQLite file per (tenant, user): server/data/context/<tenant>/<user>.db. Hot namespaces stay
+in RAM (fact matrix, alias dict, entity-fact graph) in an LRU, so switching users costs a dict hit.
+
+Read path (no LLM, no network): fold the query -> keyword (FTS5 BM25) and entity/alias match run
+while the query embeds on another thread -> dense cosine + personalized PageRank over the
+entity-fact graph -> weighted reciprocal rank fusion x recency/importance/validity priors ->
+an always-on profile block + facts packed to the token budget, with an adaptive cut.
+
+Write path: the row (fact, FTS, entities, aliases, mentions, edges) is inserted at once so it is
+searchable immediately; a background Haiku call (extract.py) adds multi-script keywords and, for
+free text, extracted facts. Facts are added, never overwritten (supersede + valid_to).
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import sqlite3
+import threading
+import time
+import unicodedata
+from collections import OrderedDict, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import scipy.sparse as sp
+
+from core.contracts import ContextItem, ContextPack
+from core.latency import mark
+
+from .embed import embedder
+
+DATA = Path(os.environ.get("CONTEXT_DIR", Path(__file__).resolve().parents[1] / "data/context"))
+DAY = 86400.0
+READ_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ctx-read")
+WRITE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ctx-write")  # Haiku calls, off the read pool
+
+SCHEMA = """
+pragma journal_mode=wal; pragma synchronous=normal;
+create table if not exists fact(id integer primary key, text text not null, keywords text not null default '',
+  kind text not null, src text, importance real not null, observed real not null,
+  valid_from real, valid_to real, superseded_by integer, emb blob not null);
+create index if not exists fact_src on fact(src);
+create virtual table if not exists fact_fts using fts5(body, content='', contentless_delete=1,
+  tokenize="unicode61 remove_diacritics 2 categories 'L* N* Co Mn Mc'");
+create table if not exists entity(id integer primary key, name text not null, type text);
+create table if not exists alias(norm text not null, entity integer not null, primary key(norm, entity));
+create table if not exists mention(entity integer not null, fact integer not null, primary key(entity, fact));
+create table if not exists edge(src integer not null, rel text, dst integer not null, fact integer);
+"""
+
+IMPORTANCE = {"medication": 5, "person": 4, "routine": 4, "preference": 3, "fact": 3, "event": 3, "episode": 2}
+TAU = {"episode": 30 * DAY, "event": 14 * DAY, "turn": 7 * DAY}  # recency decay; other kinds don't decay
+PROFILE_KINDS = {"medication": 0, "person": 1, "routine": 2}
+CHANNELS = ("dense", "bm25", "entity", "graph", "time")
+DATED = {"episode", "event", "turn"}
+
+# --- text normalization -------------------------------------------------------
+_TOK = re.compile(r"[\wऀ-෿‌‍]+")
+# ponytail: heuristic romanization folding (dawai/davaai/davai collide); swap for a transliterator if recall suffers
+_FOLD = [(re.compile(p), r) for p, r in [("ph", "f"), ("w", "v"), ("aa", "a"), ("ee", "i"), ("oo", "u"),
+                                          (r"([b-df-hj-np-tv-z])\1", r"\1")]]
+
+
+def fold(s: str) -> list[str]:
+    out = []
+    for t in _TOK.findall(unicodedata.normalize("NFC", s).lower()):
+        if t.isascii():
+            for p, r in _FOLD:
+                t = p.sub(r, t)
+            if len(t) < 2 and not t.isdigit():
+                continue
+        out.append(t)
+    return out
+
+
+def _fset(words: str) -> set[str]:
+    return {t for w in words.split() for t in fold(w)}
+
+
+STOP = _fset("""the a an is are was were be what when where who whom which how do does did i my me mine to of in on at
+ for and or it its you your should can could will would please tell maga us we our this that there have has had am
+ any some about with from up get give let lets s hai ka ki ke ko kya kab kaun kahan kaise se mein mujhe mera meri mere
+ aur toh ho na nahi bhi yeh ye vo voh woh tha thi the ji
+ है का की के को क्या मेरी मेरा मेरे में से और तो भी""")
+ACK = _fset("""thank thanks you ok okay haan ha han hmm theek thik hai accha acha achha hello hi hey maga namaste bye good
+ morning night dhanyavad shukriya yes no nahi sure fine great nice ji जी हाँ हां ठीक है धन्यवाद नमस्ते शुक्रिया अच्छा""")
+WEEKDAYS = {t: i for i, ws in enumerate(["monday somvar", "tuesday mangalvar", "wednesday budhvar", "thursday guruvar",
+                                         "friday shukravar", "saturday shanivar", "sunday ravivar itvar"])
+            for t in _fset(ws)}
+MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
+# relation word -> extra aliases, so "call my son" / "beta ko phone" link to the person
+RELATION_ALIASES = {
+    "son": "beta बेटा", "daughter": "beti बेटी", "daughter-in-law": "bahu बहू", "son-in-law": "damad दामाद",
+    "granddaughter": "poti potI naatin पोती नातिन", "grandson": "pota naati पोता नाती", "husband": "pati पति",
+    "wife": "patni पत्नी", "brother": "bhai भाई", "sister": "behen बहन", "mother": "maa mummy माँ",
+    "father": "papa pitaji पिताजी", "doctor": "daktar डॉक्टर", "neighbour": "padosi neighbor पड़ोसी",
+    "neighbor": "padosi neighbour पड़ोसी", "friend": "dost saheli दोस्त सहेली", "maid": "bai kaamvali कामवाली",
+    "milkman": "doodhwala दूधवाला", "priest": "pujari पुजारी",
+}
+
+
+def _ts(v) -> float | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+
+
+def _safe(name: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", name or ""):
+        raise ValueError(f"bad tenant/user id: {name!r}")
+    return name
+
+
+def time_range(toks: list[str], now: float, raw: str = "") -> tuple[float, float] | None:
+    d = datetime.fromtimestamp(now)
+    day0 = d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    s = set(toks)
+    if s & _fset("yesterday kal कल ನಿನ್ನೆ"):
+        return day0 - DAY, day0
+    if s & _fset("today aaj tonight morning आज ಇವತ್ತು"):
+        return day0, day0 + DAY
+    if s & _fset("week hafte hafta हफ्ते सप्ताह"):
+        return day0 - 7 * DAY, now
+    for t in toks:
+        if t in WEEKDAYS:
+            back = (d.weekday() - WEEKDAYS[t]) % 7 or 7
+            return day0 - back * DAY, day0 - (back - 1) * DAY
+    m = re.search(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3})|([a-z]{3})[a-z]*\s+(\d{1,2})", raw.lower())
+    if m:
+        day, mon = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        if mon in MONTHS and 1 <= int(day) <= 31:
+            a = datetime(d.year, MONTHS[mon], int(day), tzinfo=d.astimezone().tzinfo).timestamp()
+            return a, a + DAY
+    return None
+
+
+@contextmanager
+def _tx(db: sqlite3.Connection):
+    db.execute("begin immediate")
+    try:
+        yield db
+        db.execute("commit")
+    except BaseException:
+        db.execute("rollback")
+        raise
+
+
+def _tokens(text: str) -> int:
+    return max(1, len(text) // 4)
+
+
+# --- one namespace (tenant, user) ----------------------------------------------
+class NS:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.db.executescript(SCHEMA)
+        self.lock = threading.RLock()
+        self.dirty, self.data_version, self.memo = True, None, OrderedDict()
+
+    def fresh(self):
+        """Reload the RAM view if we or another process wrote since the last load."""
+        dv = self.db.execute("pragma data_version").fetchone()[0]
+        if not self.dirty and dv == self.data_version:
+            return
+        with self.lock:
+            self.dirty, self.data_version = False, dv
+            self.memo.clear()
+            rows = self.db.execute("select id,text,kind,src,importance,observed,valid_from,valid_to,superseded_by,emb"
+                                   " from fact order by id").fetchall()
+            self.ids = [r[0] for r in rows]
+            self.row = {fid: i for i, fid in enumerate(self.ids)}
+            self.text = [r[1] for r in rows]
+            self.kind = [r[2] for r in rows]
+            self.src = [r[3] for r in rows]
+            self.imp = np.array([r[4] for r in rows], np.float32)
+            self.when = np.array([r[6] if r[6] is not None else r[5] for r in rows], np.float64)
+            self.until = np.array([r[7] if r[7] is not None else np.inf for r in rows], np.float64)
+            self.old = np.array([r[8] is not None for r in rows], bool)
+            self.E = (np.vstack([np.frombuffer(r[9], np.float32) for r in rows]) if rows
+                      else np.zeros((0, embedder().dim), np.float32))
+            ents = self.db.execute("select id, name from entity order by id").fetchall()
+            erow = {e: i for i, (e, _) in enumerate(ents)}
+            self.ent_name = [n for _, n in ents]
+            self.alias = defaultdict(set)
+            for norm, e in self.db.execute("select norm, entity from alias"):
+                self.alias[norm].add(erow[e])
+            men = [(erow[e], self.row[f]) for e, f in self.db.execute("select entity, fact from mention")]
+            self.ent_facts = defaultdict(list)
+            for e, f in men:
+                self.ent_facts[e].append(f)
+            edges = [(erow[s], erow[d]) for s, d in self.db.execute("select src, dst from edge")]
+            ne, nf = len(ents), len(rows)
+            self.ne = ne
+            r = [e for e, _ in men] + [ne + f for _, f in men] + [a for a, _ in edges] + [b for _, b in edges]
+            c = [ne + f for _, f in men] + [e for e, _ in men] + [b for _, b in edges] + [a for a, _ in edges]
+            A = sp.csr_matrix((np.ones(len(r), np.float32), (r, c)), shape=(ne + nf, ne + nf))
+            deg = np.asarray(A.sum(1)).ravel()
+            deg[deg == 0] = 1
+            self.PT = (sp.diags((1 / deg).astype(np.float32)) @ A).T.tocsr()
+
+    # each channel returns fact rows, best first
+    def dense(self, q: np.ndarray, k: int = 50) -> list[int]:
+        s = self.E @ q
+        top = np.argpartition(-s, k)[:k] if len(s) > k else np.arange(len(s))
+        return top[np.argsort(-s[top])].tolist()
+
+    def bm25(self, toks: list[str], k: int = 50) -> list[int]:
+        toks = [t for t in dict.fromkeys(toks) if t not in STOP]
+        if not toks:
+            return []
+        rows = self.db.execute("select rowid from fact_fts where fact_fts match ? order by rank limit ?",
+                               (" OR ".join(f'"{t}"' for t in toks), k)).fetchall()
+        return [self.row[r[0]] for r in rows if r[0] in self.row]
+
+    def link(self, toks: list[str]) -> list[int]:
+        """Entity rows whose alias matches a 1-3 token span of the query."""
+        hits: dict[int, int] = {}
+        for n in (3, 2, 1):
+            for i in range(len(toks) - n + 1):
+                span = toks[i:i + n]
+                if n == 1 and span[0] in STOP:
+                    continue
+                for e in self.alias.get(" ".join(span), ()):
+                    hits[e] = max(hits.get(e, 0), n)
+        return sorted(hits, key=lambda e: -hits[e])
+
+    def entity_facts(self, ents: list[int], k: int = 50) -> list[int]:
+        count: dict[int, int] = defaultdict(int)
+        for e in ents:
+            for f in self.ent_facts.get(e, ()):
+                count[f] += 1
+        return sorted(count, key=lambda f: (-count[f], -self.imp[f], -self.when[f]))[:k]
+
+    def ppr(self, ents: list[int], dense_seeds: list[int], k: int = 50, alpha: float = 0.5, iters: int = 20) -> list[int]:
+        """HippoRAG-2 style personalized PageRank: reset on linked entities (1) and dense top facts (0.05)."""
+        if self.PT.nnz == 0:
+            return []
+        s = np.zeros(self.PT.shape[0], np.float32)
+        s[ents] = 1.0
+        s[[self.ne + f for f in dense_seeds]] += 0.05
+        if s.sum() == 0:
+            return []
+        s /= s.sum()
+        x = s.copy()
+        for _ in range(iters):
+            x = (1 - alpha) * s + alpha * (self.PT @ x)
+        f = x[self.ne:]
+        top = np.argpartition(-f, k)[:k] if len(f) > k else np.arange(len(f))
+        return [int(i) for i in top[np.argsort(-f[top])] if f[i] > 0]
+
+    def in_window(self, rng: tuple[float, float], k: int = 50) -> list[int]:
+        a, b = rng
+        rows = np.nonzero((self.when >= a) & (self.when < b))[0]
+        return sorted(rows.tolist(), key=lambda f: (self.kind[f] not in DATED, -self.imp[f]))[:k]
+
+
+# --- the engine -------------------------------------------------------------------
+class Engine:
+    def __init__(self, root: Path | str = DATA, cache_size: int = 50):
+        self.root = Path(root)
+        self.cache: OrderedDict[tuple[str, str], NS] = OrderedDict()
+        self.cache_size = cache_size
+        self.lock = threading.Lock()
+        self.log = True
+        self.extract = os.environ.get("CONTEXT_EXTRACT", "0") == "1"
+
+    def ns(self, tenant: str, user: str) -> NS:
+        key = (_safe(tenant), _safe(user))
+        with self.lock:
+            ns = self.cache.get(key)
+            if ns is None:
+                ns = self.cache[key] = NS(self.root / tenant / f"{user}.db")
+                if len(self.cache) > self.cache_size:
+                    # ponytail: evicted handle closes even if a reader holds it; refcount if the LRU ever churns
+                    self.cache.popitem(last=False)[1].db.close()
+            self.cache.move_to_end(key)
+        return ns
+
+    # --- contract (async) ---
+    async def retrieve(self, tenant: str, user: str, query: str, budget_tokens: int = 800) -> ContextPack:
+        return await asyncio.to_thread(self.retrieve_sync, tenant, user, query, budget_tokens)
+
+    async def write(self, tenant: str, user: str, text: str, kind: str = "episode", meta: dict | None = None) -> None:
+        fid = await asyncio.to_thread(self.write_sync, tenant, user, text, kind, meta)
+        if self.extract:
+            WRITE_POOL.submit(self._enrich, tenant, user, fid)
+
+    def prefetch(self, tenant: str, user: str, partial_text: str = "", budget_tokens: int = 800) -> None:
+        """Fire-and-forget: open the namespace, load its matrices, and retrieve on a partial transcript.
+        A later retrieve() with the same (folded) text returns the memoized pack."""
+        READ_POOL.submit(self.retrieve_sync, tenant, user, partial_text, budget_tokens, log=False)
+
+    # --- read path ---
+    def retrieve_sync(self, tenant: str, user: str, query: str, budget_tokens: int = 800, *, now: float | None = None,
+                      channels: tuple[str, ...] = CHANNELS, weights: dict | None = None, profile: bool = True,
+                      cut: float = 0.3, k: int | None = None, profile_tokens: int = 150, log: bool = True,
+                      session: str | None = None) -> ContextPack:
+        t0 = time.perf_counter()
+        ns = self.ns(tenant, user)
+        ns.fresh()
+        now = time.time() if now is None else now
+        toks = fold(query)
+        key = (tuple(toks), budget_tokens, channels, profile, cut, k, int(now // 60))
+        pack = ns.memo.get(key)
+        trace: dict = {"memo": pack is not None}
+        if pack is None and ns.ids:
+            pack = self._retrieve(ns, query, toks, budget_tokens, now, channels, weights or {}, profile, cut, k,
+                                  profile_tokens, trace)
+            ns.memo[key] = pack
+            if len(ns.memo) > 16:
+                ns.memo.popitem(last=False)
+        pack = ContextPack(items=list(pack.items), tokens=pack.tokens) if pack else ContextPack()
+        pack.ms = (time.perf_counter() - t0) * 1000
+        pack.trace = trace
+        if log and self.log:
+            mark(session or f"{tenant}/{user}", "context", pack.ms, provider="local", items=len(pack.items),
+                 tokens=pack.tokens, memo=trace["memo"])
+        return pack
+
+    def _retrieve(self, ns: NS, query, toks, budget, now, channels, weights, profile, cut, k, profile_tokens, trace):
+        t = time.perf_counter
+        a = t()
+        if not [x for x in toks if x not in ACK]:  # "thank you", "haan theek hai": no lookup, profile only
+            trace["route"] = "none"
+            channels = ()
+        need_vec = "dense" in channels or "graph" in channels
+        fut = READ_POOL.submit(embedder().query, query) if need_vec else None
+        ranked: dict[str, list[int]] = {}
+        if "bm25" in channels:
+            ranked["bm25"] = ns.bm25(toks)
+        ents = ns.link(toks) if ("entity" in channels or "graph" in channels) else []
+        if "entity" in channels:
+            ranked["entity"] = ns.entity_facts(ents)
+        rng = time_range(toks, now, query) if "time" in channels else None
+        if rng:
+            ranked["time"] = ns.in_window(rng)
+        b = t()
+        if fut is not None:
+            q = fut.result()
+            c = t()
+            if "dense" in channels:
+                ranked["dense"] = ns.dense(q)
+            if "graph" in channels:
+                ranked["graph"] = ns.ppr(ents, ns.dense(q, 5))
+            trace["embed_ms"] = (c - a) * 1000
+        trace["search_ms"] = (t() - a) * 1000
+        trace["entities"] = [ns.ent_name[e] for e in ents]
+        trace["time"] = rng is not None
+        # weighted RRF x priors
+        score: dict[int, float] = defaultdict(float)
+        for ch, rows in ranked.items():
+            w = weights.get(ch, 1.0)
+            for r, f in enumerate(rows):
+                score[f] += w / (60 + r + 1)
+        temporal = rng is not None
+        for f in score:
+            kind = ns.kind[f]
+            if kind in TAU:
+                score[f] *= 0.5 + 0.5 * np.exp(-max(0.0, now - ns.when[f]) / TAU[kind])
+            score[f] *= 1 + 0.1 * ns.imp[f]
+            if (ns.old[f] or ns.until[f] <= now) and not temporal:
+                score[f] *= 0.3
+        trace["fuse_ms"] = (t() - b) * 1000
+        # pack: profile block, then facts by score with an adaptive cut
+        items, used, taken = [], 0, set()
+        if profile:
+            cap = min(profile_tokens, budget // 4)
+            cand = [f for f in range(len(ns.ids)) if ns.kind[f] in PROFILE_KINDS and not ns.old[f] and ns.until[f] > now]
+            for f in sorted(cand, key=lambda f: (-ns.imp[f], PROFILE_KINDS[ns.kind[f]], f)):
+                n = _tokens(ns.text[f])
+                if used + n > cap:
+                    break
+                items.append(self._item(ns, f, 1.0))
+                used += n
+                taken.add(f)
+        order = sorted(score, key=lambda f: -score[f])
+        top = score[order[0]] if order else 0
+        nret = 0
+        for f in order:
+            if f in taken:
+                continue
+            if k is not None and nret >= k:
+                break
+            if k is None and score[f] < cut * top:
+                break
+            it = self._item(ns, f, score[f])
+            n = _tokens(it.text)
+            if used + n > budget:
+                if k is None:
+                    break
+                continue
+            items.append(it)
+            used += n
+            nret += 1
+            taken.add(f)
+        trace["ms_pack"] = (t() - b) * 1000
+        return ContextPack(items=items, tokens=used)
+
+    @staticmethod
+    def _item(ns: NS, f: int, score: float) -> ContextItem:
+        text = ns.text[f]
+        if ns.kind[f] in DATED:
+            text = f"[{datetime.fromtimestamp(ns.when[f]):%a %d %b}] {text}"
+        if ns.old[f] or ns.until[f] < np.inf:
+            text += f" (valid until {datetime.fromtimestamp(ns.until[f]):%d %b %Y})" if ns.until[f] < np.inf else " (outdated)"
+        return ContextItem(text=text, kind=ns.kind[f], source=ns.src[f] or f"fact:{ns.ids[f]}", score=round(float(score), 4))
+
+    # --- write path ---
+    def write_sync(self, tenant: str, user: str, text: str, kind: str = "episode", meta: dict | None = None) -> int:
+        """Insert one fact (searchable at once). meta: id (stable source id; a new write with the same
+        kind+id supersedes the old fact), entities [names], relations [[src, rel, dst]], keywords (str or
+        list, multi-script aliases), aliases (for a person), name/relation/phone (person), ts,
+        valid_from, valid_to, importance, supersedes (fact id), src."""
+        meta = dict(meta or {})
+        text = (text or "").strip() or _describe(user, kind, meta)
+        if not text:
+            raise ValueError("empty write")
+        kw = meta.get("keywords") or ""
+        kw = " ".join(kw) if isinstance(kw, list) else str(kw)
+        src = meta.get("src") or (f"{kind}:{meta['id']}" if meta.get("id") not in (None, "") else None)
+        observed = _ts(meta.get("ts")) or time.time()
+        vf, vt = _ts(meta.get("valid_from")), _ts(meta.get("valid_to"))
+        imp = float(meta.get("importance") or IMPORTANCE.get(kind, 3))
+        emb = embedder().docs([text + (" | " + kw if kw else "")])[0]
+        ns = self.ns(tenant, user)
+        with ns.lock, _tx(ns.db) as db:
+            fid = db.execute("insert into fact(text,keywords,kind,src,importance,observed,valid_from,valid_to,emb)"
+                             " values(?,?,?,?,?,?,?,?,?)",
+                             (text, kw, kind, src, imp, observed, vf, vt, emb.tobytes())).lastrowid
+            db.execute("insert into fact_fts(rowid, body) values(?,?)", (fid, " ".join(fold(text + " " + kw))))
+            if src:
+                db.execute("update fact set superseded_by=?, valid_to=coalesce(valid_to, ?)"
+                           " where src=? and id<>? and superseded_by is null", (fid, vf or observed, src, fid))
+            if meta.get("supersedes"):
+                db.execute("update fact set superseded_by=?, valid_to=coalesce(valid_to, ?) where id=?",
+                           (fid, vf or observed, int(meta["supersedes"])))
+            names = [str(n) for n in meta.get("entities") or []]
+            if kind == "person" and meta.get("name"):
+                rel = str(meta.get("relation") or "")
+                extra = [rel, *(RELATION_ALIASES.get(rel.lower(), "").split()), *(meta.get("aliases") or [])]
+                self._entity(db, str(meta["name"]), "person", extra, fid)
+            for n in names:
+                self._entity(db, n, None, (), fid)
+            for s, rel, d in meta.get("relations") or []:
+                db.execute("insert into edge(src, rel, dst, fact) values(?,?,?,?)",
+                           (self._entity(db, s), rel, self._entity(db, d), fid))
+            ns.dirty = True
+        return fid
+
+    @staticmethod
+    def _entity(db, name: str, type_: str | None = None, aliases=(), fact: int | None = None) -> int:
+        norm = " ".join(fold(name))
+        row = db.execute("select entity from alias where norm=? limit 1", (norm,)).fetchone()
+        eid = row[0] if row else db.execute("insert into entity(name, type) values(?,?)", (name, type_)).lastrowid
+        for a in (name, *aliases):
+            an = " ".join(fold(str(a)))
+            if an:
+                db.execute("insert or ignore into alias(norm, entity) values(?,?)", (an, eid))
+        if fact is not None:
+            db.execute("insert or ignore into mention(entity, fact) values(?,?)", (eid, fact))
+        return eid
+
+    def add_keywords(self, tenant: str, user: str, fid: int, keywords: str) -> None:
+        """Append multi-script aliases to a fact: re-embed and re-index it (still one row, same id)."""
+        ns = self.ns(tenant, user)
+        text, kw = ns.db.execute("select text, keywords from fact where id=?", (fid,)).fetchone()
+        kw = (kw + " " + keywords).strip()
+        emb = embedder().docs([text + " | " + kw])[0]
+        with ns.lock, _tx(ns.db) as db:
+            db.execute("update fact set keywords=?, emb=? where id=?", (kw, emb.tobytes(), fid))
+            db.execute("delete from fact_fts where rowid=?", (fid,))
+            db.execute("insert into fact_fts(rowid, body) values(?,?)", (fid, " ".join(fold(text + " " + kw))))
+            ns.dirty = True
+
+    def _enrich(self, tenant: str, user: str, fid: int) -> None:
+        try:
+            from .extract import enrich
+            enrich(self, tenant, user, fid)
+        except Exception as e:  # background: never take the turn down, but leave a trace
+            mark(f"{tenant}/{user}", "context_write_error", 0, error=repr(e)[:200])
+
+
+def _describe(user: str, kind: str, meta: dict) -> str:
+    """Sentence for a structured CRUD write that came with no text."""
+    if kind == "person" and meta.get("name"):
+        s = f"{meta['name']} is {user}'s {meta.get('relation') or 'contact'}."
+        if meta.get("phone"):
+            s += f" Phone: {meta['phone']}."
+        return s + (f" {meta['notes']}" if meta.get("notes") else "")
+    skip = {"id", "src", "entities", "relations", "keywords", "aliases", "ts", "valid_from", "valid_to", "importance"}
+    parts = [f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in meta.items()
+             if k not in skip and v not in (None, "", [])]
+    return f"{kind.capitalize()} - " + "; ".join(parts) if parts else ""
