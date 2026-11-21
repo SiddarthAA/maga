@@ -18,6 +18,13 @@ CLIPS = {  # name: (lang, text)
     "chest_hi": ("hi-IN", "मेरे सीने में दर्द हो रहा है।"),
     "wifi_hi": ("hi-IN", "Settings में WiFi कैसे बंद करूँ?"),
     "recall_hi": ("hi-IN", "मेरी रात वाली दवाई कौनसी है?"),
+    # pass 3 (e2e tenant: the son is Siddarth now, not Ravi)
+    "callsid_hi": ("hi-IN", "सिद्धार्थ को फ़ोन लगाओ।"),
+    "callsid_en": ("en-IN", "Please call Siddarth."),
+    "pastref_hi": ("hi-IN", "वो वाला वीडियो फिर से लगाओ।"),
+    "taken_hi": ("hi-IN", "हाँ, ले ली।"),
+    "dolo_hi": ("hi-IN", "मुझे हल्का बुखार है, क्या मैं डोलो 650 ले सकती हूँ?"),
+    "ride_hi": ("hi-IN", "मंदिर के लिए ऑटो बुला दो।"),
 }
 
 if __name__ == "__main__":
