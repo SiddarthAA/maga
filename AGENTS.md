@@ -54,7 +54,20 @@ Sid chose continuous integration on `main`: no PRs, no feature branches beyond y
 - Research findings go in `context/research/<your-handle>.md`, with measured numbers, not vendor claims.
 - Any claim in the demo or slides needs a measured result in `bench/`.
 
-## 5. Secrets and config
+## 5. Status file (Sid's control dashboard reads it)
+
+Keep `.board/status.md` in your worktree current (gitignored; the control dashboard at `tools/control` shows it on Sid's phone). Rewrite it whenever your task changes, in this shape:
+
+```
+Now: <one line: what you're doing>
+Todo:
+- [x] done thing
+- [ ] next thing
+Blocked on: <who or what, or "nothing">
+Test it: <exact command or URL Sid can run to see your work>
+```
+
+## 6. Secrets and config
 
 - Keys live only in `.env` (gitignored; `tools/session` symlinks it into each worktree). `.env.example` lists the variable names.
 - Never hardcode, print, log or commit a key.
