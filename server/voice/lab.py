@@ -95,6 +95,41 @@ BATCHES = {
 }
 
 
+def top(provider: str, persona_: str, n: int, base_only=True) -> list[dict]:
+    """Best voices so far from ranking.json (voice.lab_score), skipping sweep variants and library previews."""
+    rows = json.loads((LAB / "ranking.json").read_text())
+    rows = [r for r in rows if r["provider"] == provider and r["persona"] == persona_ and "library" not in r["voice"]
+            and (not base_only or "--" not in r["voice"].split("/", 1)[1].split("--", 1)[1])]
+    return rows[:n]
+
+
+def sweep_sarvam():
+    out = []
+    for p in ("son", "daughter"):
+        for r in top("sarvam", p, 4):
+            for s in ({"pace": 0.8}, {"pace": 1.0}, {"pace": 0.9, "temperature": 0.3}, {"pace": 0.9, "temperature": 0.9}):
+                out += [job("sarvam", r["model"], r["voice_name"], sid, **s) for sid in ("s1", "s5")]
+    return out
+
+
+def el_full():
+    return [job("elevenlabs", r["model"], r["voice_name"], sid, **r["settings"])
+            for p in ("son", "daughter") for r in top("elevenlabs", p, 2) for sid in ("s2", "s3", "s4", "s5", "s2mix")]
+
+
+def sweep_el():
+    out = []
+    for p in ("son", "daughter"):
+        for r in top("elevenlabs", p, 1):
+            for s in ({"stability": 0.4}, {"stability": 0.55}, {"stability": 0.85}, {"similarity_boost": 0.5},
+                      {"similarity_boost": 0.95}, {"style": 0.2}, {"style": 0.4}, {"use_speaker_boost": False}, {"speed": 0.9}):
+                out.append(job("elevenlabs", r["model"], r["voice_name"], "s1", **{**r["settings"], **s}))
+    return out
+
+
+BATCHES.update({"sarvam-sweep": sweep_sarvam, "el-full": el_full, "el-sweep": sweep_el})
+
+
 def slug(j) -> str:
     s = j["settings"]
     extra = "-".join(f"{k[:4]}{v}" for k, v in sorted(s.items()) if (j["provider"], k, v) not in (
@@ -110,7 +145,7 @@ def load() -> dict:
 
 
 def save(entries: dict):
-    merged = {**load(), **entries}  # merge with the file: another lab process may be writing too
+    merged = {**load(), **entries}  # merge with the file: another lab process (generator or scorer) may be writing too
     tmp = LAB / f"manifest.json.{os.getpid()}.tmp"
     tmp.write_text(json.dumps(sorted(merged.values(), key=lambda e: e["id"]), ensure_ascii=False, indent=1))
     tmp.replace(LAB / "manifest.json")  # atomic: the page never reads half a file
@@ -157,7 +192,7 @@ async def run(jobs: list[dict]):
     gates = {"sarvam": asyncio.Semaphore(3), "elevenlabs": asyncio.Semaphore(2)}  # EL free tier: 2 concurrent
     pace = {"sarvam": 60 / 50}  # stay under Sarvam's 60 requests/min
     last = {"sarvam": 0.0}
-    done = 0
+    done, made = 0, {}
 
     async def one(j):
         nonlocal done
@@ -180,13 +215,14 @@ async def run(jobs: list[dict]):
                             "text": text, "file": str(rel), "ttfb_ms": round(ttfb * 1000), "total_ms": round(total * 1000),
                             "chars": len(text), "cost_note": cost}
         done += 1
+        made[j["id"]] = entries[j["id"]]
         if done % 6 == 0:
-            save(entries)
+            save(made)
             print(f"  {done}/{len(todo)}", flush=True)
 
     await asyncio.gather(*(one(j) for j in todo))
-    save(entries)
-    print(f"done: {done}/{len(todo)}; manifest has {len(entries)}", flush=True)
+    save(made)
+    print(f"done: {done}/{len(todo)}; manifest has {len(load())}", flush=True)
 
 
 if __name__ == "__main__":
