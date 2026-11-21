@@ -119,9 +119,9 @@ MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oc
 MONTH_WORDS = _fset("january february march april june july august september october november december")
 # relation word -> extra aliases, so "call my son" / "beta ko phone" link to the person
 RELATION_ALIASES = {
-    "son": "beta बेटा", "daughter": "beti बेटी", "daughter-in-law": "bahu बहू", "son-in-law": "damad दामाद",
-    "granddaughter": "poti potI naatin पोती नातिन", "grandson": "pota naati पोता नाती", "husband": "pati पति",
-    "wife": "patni पत्नी", "brother": "bhai भाई", "sister": "behen बहन", "mother": "maa mummy माँ",
+    "son": "beta bete बेटा बेटे", "daughter": "beti बेटी", "daughter-in-law": "bahu बहू", "son-in-law": "damad दामाद",
+    "granddaughter": "poti potI naatin पोती नातिन", "grandson": "pota naati पोता नाती", "husband": "pati पति पतिदेव spouse",
+    "wife": "patni biwi पत्नी बीवी spouse", "brother": "bhai भाई", "sister": "behen बहन", "mother": "maa mummy माँ",
     "father": "papa pitaji पिताजी", "doctor": "daktar डॉक्टर", "neighbour": "padosi neighbor पड़ोसी",
     "neighbor": "padosi neighbour पड़ोसी", "friend": "dost saheli दोस्त सहेली", "maid": "bai kaamvali कामवाली",
     "milkman": "doodhwala दूधवाला", "priest": "pujari पुजारी",
@@ -352,14 +352,17 @@ class NS:
                                (" OR ".join(f'"{t}"' for t in toks), k)).fetchall()
         return [self.row[r[0]] for r in rows if r[0] in self.row]
 
-    def link(self, toks: list[str], user: str = "") -> list[int]:
+    def link(self, toks: list[str], user: str = "", relations: bool = True) -> list[int]:
         """Entity rows whose alias matches a 1-3 token span of the query. In a household file, relation words are
-        stored per speaker ('amma|husband' -> Appa, 'appa|wife' -> Amma), so 'my son' resolves for whoever asks."""
+        stored per speaker ('amma|husband' -> Appa, 'appa|wife' -> Amma), so 'my son' resolves for whoever asks.
+        relations=False (another member's own file) matches names only: her 'husband' is not the asker's."""
         hits: dict[int, int] = {}
         for n in (3, 2, 1):
             for i in range(len(toks) - n + 1):
                 span = " ".join(toks[i:i + n])
                 if n == 1 and span in STOP:
+                    continue
+                if not relations and set(toks[i:i + n]) & RELATION_WORDS:
                     continue
                 for e in (*self.alias.get(span, ()), *self.alias.get(f"{user}|{span}", ())):
                     hits[e] = max(hits.get(e, 0), n)
@@ -564,7 +567,8 @@ class Engine:
             ranked: dict[str, list[int]] = {}
             if "bm25" in channels:
                 ranked["bm25"] = ns.bm25(toks)
-            ents = ns.link(toks, user if ns.household else "") if ("entity" in channels or "graph" in channels) else []
+            ents = (ns.link(toks, user if ns.household else "", relations=label != "member")
+                    if ("entity" in channels or "graph" in channels) else [])
             if rng:
                 ranked["time"] = ns.in_window(rng, now)
             elif episodic and "time" in channels:  # "did I take my medicine?": no time word, so lean on the last day
@@ -578,6 +582,8 @@ class Engine:
         spec = INTENTS[intent]
         if route and spec["budget"] is not None:
             budget = min(budget, spec["budget"])
+        if intent == "call":  # a call needs the contact, not another member's medicines
+            per = [x for x in per if x[0] != "member"]
         trace |= {"intent": intent, "time": rng is not None, "episodic": episodic, "sources": [o for _, o, *_ in per]}
         cands = []  # (score, label, owner, ns, row)
         ent_names = []
@@ -624,6 +630,9 @@ class Engine:
                 taken.add((owner, f))
             return True
 
+        if route and intent == "call":  # the person she means, phrased from her side: "Amma is your wife. Phone: ..."
+            for it, owner, f in self._contact_cards(per, user, now):
+                add(it, owner, f, budget)
         if profile and not (route and intent == "call" and ent_names):  # always-on block, intent-specific kinds
             # (a call to a named person gets that person first, not the whole address book)
             pk = set(spec["profile"] if route else ("medication", "person", "routine"))
@@ -666,6 +675,33 @@ class Engine:
         pack = ContextPack(items=items, tokens=used)
         pack.ids, pack.trace = ids, dict(trace)
         return pack
+
+    def _contact_cards(self, per, user: str, now: float):
+        """One card per person the question resolves to: that person's defining entry, preferring the asker's own
+        (her relation word, her name for them), rendered in second person for the asker."""
+        seen = set()
+        for label, owner, ns, ranked, ents in per:
+            for e in ents:
+                defs = [f for f in ns.ent_facts.get(e, ()) if ns.kind[f] in ("person", "doctor") and not ns.old[f]
+                        and ns.until[f] > now and e in ns.alias.get(" ".join(fold(str(ns.meta[f].get("name") or ""))), ())]
+                if not defs:
+                    continue
+                mine = [f for f in defs if label == "personal" or ns.meta[f].get("by") == user
+                        or f"{user}'s" in ns.text[f].lower()]
+                f = (mine or defs)[-1]
+                m = ns.meta[f]
+                name = str(m.get("name"))
+                key = " ".join(fold(ns.ent_name[e]))
+                if key in seen:
+                    continue
+                seen.add(key)
+                rel = m.get("relation") or ("doctor" if ns.kind[f] == "doctor" else "")
+                text = f"{name} is your {rel}." if mine and rel else f"{name}."
+                phones = {ns.meta[g].get("phone") for g in defs if ns.meta[g].get("phone")}
+                text += f" Phone: {m.get('phone') or next(iter(phones))}." if phones else " (no phone saved)"
+                also = [a for a in m.get("aliases") or [] if a != name][:4]
+                text += f" Also called: {', '.join(also)}." if also else ""
+                yield ContextItem(text, "contact", ns.src[f] or f"fact:{ns.ids[f]}", 1.0), owner, ns.ids[f]
 
     def _dose_status(self, ns: NS, owner: str, now: float):
         """One line per current medicine: taken/missed today (latest dose_event) or not yet, with its due time."""
@@ -737,7 +773,7 @@ class Engine:
         emb = embedder().docs([text + (" | " + kw if kw else "")])[0]
         ns = self.ns(tenant, self.target(tenant, user, kind, meta))
         speaker = user if ns.household else ""
-        keep = {k: v for k, v in meta.items() if k not in ("keywords", "relations")}
+        keep = {k: v for k, v in meta.items() if k not in ("keywords", "relations")} | {"by": user}
         with ns.lock, _tx(ns.db) as db:
             fid = db.execute("insert into fact(text,keywords,kind,src,importance,observed,valid_from,valid_to,emb,meta)"
                              " values(?,?,?,?,?,?,?,?,?,?)",
@@ -765,11 +801,18 @@ class Engine:
                 ea, eb = self._entity(db, str(a_), None, (), fid), self._entity(db, str(b_), None, (), fid)
                 db.execute("insert into edge(src, rel, dst, fact) values(?,?,?,?)", (ea, rel, eb, fid))
                 if ns.household:  # 'Siddarth son-of Amma': Amma's "son"/"beta" now means Siddarth
-                    word = re.sub(r"[-_ ]*of$", "", str(rel).lower()).strip()
-                    who = self._member_named(tenant, str(b_))
-                    for w in (word, *RELATION_ALIASES.get(word, "").split()) if who else ():
-                        db.execute("insert or ignore into alias(norm, entity) values(?,?)",
-                                   (f"{who}|{' '.join(fold(w))}", ea))
+                    word = re.sub(r"[-_ ]*(of|to|with)$", "", str(rel).lower()).replace("_", " ").strip()
+                    pairs = [(b_, word, ea)]
+                    if word in ("married", "spouse", "husband", "wife"):  # symmetric: each is the other's spouse
+                        pairs = [(b_, "spouse", ea), (a_, "spouse", eb)]
+                    for dst_name, w0, ent in pairs:
+                        who = self._member_named(tenant, str(dst_name))
+                        words = [w0, *RELATION_ALIASES.get(w0, "").split()]
+                        if w0 == "spouse":
+                            words += ["husband", "wife", *RELATION_ALIASES["husband"].split(), *RELATION_ALIASES["wife"].split()]
+                        for w in words if who else ():
+                            db.execute("insert or ignore into alias(norm, entity) values(?,?)",
+                                       (f"{who}|{' '.join(fold(w))}", ent))
             ns.dirty = True
         return fid
 
@@ -905,8 +948,10 @@ def _describe(user: str, kind: str, meta: dict) -> str:
         at = f" at {datetime.fromtimestamp(when):%I:%M %p on %a %d %b}" if when else ""
         return f"{user} {g('status') or 'taken'} {meta['medication']}{at}."
     if kind == "relation" and g("src") and g("dst"):
-        rel = re.sub(r"[-_ ]*of$", "", str(g("rel"))).replace("_", " ").replace("-", " ").strip() or "related to"
-        return f"{meta['src']} is the {rel} of {meta['dst']}."
+        rel = re.sub(r"[-_ ]*(of|to|with)$", "", str(g("rel"))).replace("_", " ").replace("-", " ").strip()
+        if rel in ("married", "spouse"):
+            return f"{meta['src']} and {meta['dst']} are married."
+        return f"{meta['src']} is the {rel or 'relative'} of {meta['dst']}."
     if kind == "condition" and g("name"):
         return f"{user} has {meta['name']}" + (f" since {g('since')}" if g("since") else "") + \
             (f"; {g('notes')}" if g("notes") else "") + "."

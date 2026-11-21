@@ -646,7 +646,67 @@ def household():
         if (row["recall"] is not None and row["recall"] < 1) or row["leaks"] or row["routed"] != row["intent"]:
             print("  check", row["id"], row["intent"], "->", row["routed"], row["recall"], "leaks", row["leaks"], row["got"][:6])
     print("entities:", ents)
+    res["relations"] = relation_cases()
     json.dump(res, open(OUT / f"household_{EMB}.json", "w"), ensure_ascii=False, indent=1)
+
+
+REL_CASES = [  # (asker, query, expected person) - the repro from #backend, English and Hindi
+    ("appa", "Call my wife.", "Amma"), ("appa", "मेरी पत्नी को फ़ोन लगाओ", "Amma"), ("appa", "biwi ko phone karo", "Amma"),
+    ("amma", "Call my husband.", "Appa"), ("amma", "मेरे पति को फ़ोन लगाओ", "Appa"), ("amma", "pati ko phone lagao", "Appa"),
+    ("amma", "Call my son.", "Siddarth"), ("amma", "मेरे बेटे को फ़ोन लगाओ", "Siddarth"),
+    ("appa", "Call my son.", "Siddarth"), ("appa", "beta ko phone karo", "Siddarth"),
+    ("amma", "Call Priya.", "Priya"), ("appa", "Call the doctor.", "Dr. Sharma"),
+]
+
+
+def relation_cases():
+    """The demo seed as backend writes it (each elder lists the family from their side, relations son-of and
+    married-to), in both write orders: household set first, and people written before set_household."""
+    members = [{"user": "siddarth", "name": "Siddarth", "role": "guardian", "aliases": ["Sid"]},
+               {"user": "amma", "name": "Amma", "role": "elder", "aliases": ["Kamala"]},
+               {"user": "appa", "name": "Appa", "role": "elder", "aliases": ["Raghavan"]}]
+    people = {"amma": [("Siddarth", "son", "+91 90000 00001"), ("Appa", "husband", "+91 90000 00002"),
+                       ("Priya", "daughter-in-law", "+91 90000 00004"), ("Dr. Sharma", "doctor", "+91 80 4000 1111"),
+                       ("Lakshmi", "neighbour", "+91 90000 00005")],
+              "appa": [("Siddarth", "son", "+91 90000 00001"), ("Amma", "wife", "+91 90000 00003"),
+                       ("Priya", "daughter-in-law", "+91 90000 00004"), ("Dr. Sharma", "doctor", "+91 80 4000 1111"),
+                       ("Lakshmi", "neighbour", "+91 90000 00005")]}
+    out = {}
+    for order in ("household first", "people first"):
+        root = WORK / f"relations_{EMB}"
+        shutil.rmtree(root, ignore_errors=True)
+        eng = Engine(root)
+        eng.extract = False
+        eng.log = False
+        if order == "household first":
+            eng.set_household("maga", "home", members)
+        i = 0
+        for u, ps in people.items():
+            for name, rel, phone in ps:
+                i += 1
+                eng.write_sync("maga", u, "", "person", {"id": i, "name": name, "relation": rel, "phone": phone})
+        if order == "people first":
+            eng.set_household("maga", "home", members)
+        for src, rel, dst in (("Siddarth", "son-of", "Amma"), ("Siddarth", "son-of", "Appa"), ("Appa", "married-to", "Amma")):
+            i += 1
+            eng.write_sync("maga", "amma", "", "relation", {"id": i, "src": src, "rel": rel, "dst": dst})
+        top1 = yours = 0
+        lat, misses = [], []
+        for u, q, want in REL_CASES:
+            embedder().query.cache_clear()
+            p = eng.retrieve_sync("maga", u, q, 800)
+            lat.append(p.ms)
+            first = p.items[0].text if p.items else ""
+            ok = first.startswith(want + " ") or first.startswith(want + ".")
+            top1 += ok
+            yours += ok and " your " in first
+            if not ok:
+                misses.append((u, q, first[:80]))
+        out[order] = {"cases": len(REL_CASES), "top1": top1 / len(REL_CASES), "asker_phrasing": yours / len(REL_CASES),
+                      "p50": pct(lat, 50), "misses": misses}
+        print(f"relation resolution ({order}): top-1 {top1}/{len(REL_CASES)}, phrased for the asker {yours}, "
+              f"p50 {pct(lat, 50):.2f} ms", misses or "")
+    return out
 
 
 if __name__ == "__main__":

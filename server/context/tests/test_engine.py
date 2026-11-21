@@ -154,3 +154,14 @@ def test_household_shared_graph_personal_files_and_routing(tmp_path):
     assert "Atorvastatin" not in p.render()  # appa's medicines stay in appa's file
     assert "Atorvastatin" in eng.retrieve_sync("t", "amma", "When does Appa take his tablet?", 800).render()
     assert eng.retrieve_sync("t", "amma", "How do I turn on WiFi?", 800).items == []
+
+
+def test_relation_words_resolve_for_the_asker():
+    """#backend repro: each elder lists the family from their side; 'call my wife/husband/son' must return the
+    right person first, phrased for whoever asks, whichever order the writes came in."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "bench/context"))
+    import bench
+    for order, r in bench.relation_cases().items():
+        assert r["top1"] == 1.0 and r["asker_phrasing"] == 1.0, (order, r["misses"])
