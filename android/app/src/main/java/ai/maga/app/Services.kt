@@ -43,11 +43,25 @@ class VoiceService : Service() {
 
 /** Guardian: every incoming notification goes to the server as a `notification` frame. */
 class GuardianListener : NotificationListenerService() {
+    companion object { @Volatile var instance: GuardianListener? = null }
     private val seen = LinkedHashMap<String, Long>()
 
-    override fun onListenerConnected() { Maga.init(this); MediaWatch.start(this) }
+    override fun onListenerConnected() { instance = this; Maga.init(this); MediaWatch.start(this) }
+    override fun onListenerDisconnected() { if (instance === this) instance = null }
+
+    /** Calls and alarms must always get through; Maga's own notifications aren't in her way. */
+    private fun keep(sbn: StatusBarNotification): Boolean = sbn.isOngoing || sbn.packageName == packageName ||
+        sbn.notification.category in setOf(Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM) ||
+        sbn.packageName in setOf("com.google.android.dialer", "com.android.server.telecom", "com.google.android.deskclock", "com.android.deskclock")
+
+    /**
+     * ui_action dismiss_notifications: snooze (not dismiss) what's on screen for 10 min, so a heads-up can't cover
+     * the button Maga needs and nothing she should see is lost. Returns how many were snoozed.
+     */
+    fun snoozeAll(): Int = activeNotifications.orEmpty().filterNot(::keep).count { runCatching { snoozeNotification(it.key, 600_000) }.isSuccess }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName == "com.google.android.apps.messaging") snoozeIfWorking(sbn)   // its SMS reaches the guard via SmsReceiver
         val n = sbn.notification
         if (sbn.packageName == packageName || sbn.isOngoing || n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val e = n.extras
@@ -66,6 +80,16 @@ class GuardianListener : NotificationListenerService() {
         val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrDefault("")
         Maga.send(Maga.frame("notification").put("app", sbn.packageName).put("app_label", label)
             .put("title", title).put("text", text).put("ts", sbn.postTime / 1000.0))
+        snoozeIfWorking(sbn)
+    }
+
+    /**
+     * While Maga works the phone (auto mode or a family task), any new notification is snoozed the moment it posts
+     * (after the guard has seen it), so a heads-up never covers the button Maga needs. It comes back in 10 min.
+     */
+    private fun snoozeIfWorking(sbn: StatusBarNotification) {
+        if (!(Maga.mode == "auto" || Maga.taskId != null) || keep(sbn)) return
+        runCatching { snoozeNotification(sbn.key, 600_000) }
     }
 }
 

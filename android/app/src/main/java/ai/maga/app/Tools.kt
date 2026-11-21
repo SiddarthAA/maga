@@ -111,7 +111,10 @@ object Tools {
                 }, 800)
             }
             "read_screen" -> a11y?.sendScreen(id) ?: fail("accessibility off")
-            "ui_action" -> a11y?.let {
+            "ui_action" -> if (args.optString("action") == "dismiss_notifications") {
+                val n = GuardianListener.instance?.snoozeAll() ?: return fail("notification access is off")
+                ok(JSONObject().put("snoozed", n))
+            } else a11y?.let {
                 val r = it.act(args.optString("action"), args.optInt("node_id", -1), args.optString("text"), args.optString("direction", "down"), args.optString("name"))
                 it.afterStep()
                 if (r == null) ok(JSONObject()) else fail(r)
