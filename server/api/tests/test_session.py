@@ -102,3 +102,21 @@ def test_open_app_respects_allowed_apps(client, monkeypatch):
         out = frames(ws, done)
     assert "tool" not in [k for k, _ in out]
     assert seen["result"].ok is False and "com.google.android.youtube" in seen["context"]
+
+
+def test_idle_conversation_becomes_episode(client, monkeypatch):
+    import time
+
+    from api import session
+    monkeypatch.setattr(session, "EPISODE_IDLE_S", 0.05)
+    engine = client.app.state.v.engine
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        frames(ws, done)
+        for _ in range(50):
+            if engine.written and engine.written[-1][3] == "episode":
+                break
+            time.sleep(0.02)
+        assert engine.written[-1][3] == "episode" and "Hello Maga" in engine.written[-1][2]
+    assert [w[3] for w in engine.written].count("episode") == 1  # nothing left to flush on disconnect

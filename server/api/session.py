@@ -27,6 +27,7 @@ DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open
 TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60}
 DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
+EPISODE_IDLE_S = 90  # a conversation ends after this much quiet (or on disconnect); then it becomes an episode
 
 # ponytail: canned per-language lines, addressed to "amma"; move into the persona pack if a second tenant needs them
 SCAM_WARNING = {
@@ -59,6 +60,7 @@ class Session:
         self.ttfa_from: float | None = None   # end of her speech, until the first audio byte of the reply
         self.alerted = False                  # emergency already alerted this turn
         self.lock = asyncio.Lock()
+        self.idle: asyncio.Task | None = None
 
     # --- io ----------------------------------------------------------------
 
@@ -103,10 +105,26 @@ class Session:
             for t in [*self.tasks, self.turn_task]:
                 if t:
                     t.cancel()
-            if self.history:
-                with suppress(Exception):
-                    await self.v.engine.write(self.tenant, self.user, f"Conversation at {time.strftime('%Y-%m-%d %H:%M')}:\n"
-                                              + "\n".join(self.history), "episode", {"session": self.id})
+            await self.flush()
+
+    async def flush(self):
+        if not self.history:
+            return
+        text, self.history = f"Conversation at {time.strftime('%Y-%m-%d %H:%M')}:\n" + "\n".join(self.history), []
+        try:
+            await self.v.engine.write(self.tenant, self.user, text, "episode", {"session": self.id})
+        except Exception:
+            log.exception("episode write failed")
+
+    def touch(self):
+        """Restart the idle timer that turns the conversation so far into an episode."""
+        if self.idle:
+            self.idle.cancel()
+
+        async def later():
+            await asyncio.sleep(EPISODE_IDLE_S)
+            await self.flush()
+        self.idle = self.spawn(later())
 
     async def on_frame(self, m: dict):
         if m.get("bytes") is not None:
@@ -215,6 +233,7 @@ class Session:
         except Exception:
             log.exception("brain failed")
             await self.say(line(SORRY, self.lang))
+        self.touch()
         await self.state("listening")
 
     @staticmethod
@@ -348,4 +367,5 @@ class Session:
         self.history.append(f"Maga warned {self.user} about a scam message: {text}")
         self.turn_task = asyncio.create_task(self.say(line(SCAM_WARNING, self.lang)))
         await asyncio.wait({self.turn_task})
+        self.touch()
         await self.state("listening")
