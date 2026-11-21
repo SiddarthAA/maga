@@ -28,7 +28,45 @@ def get(tid: str) -> dict | None:
 def update(tid: str, **vals) -> dict:
     vals["updated"] = time.time()
     store.update("tasks", {"id": tid}, **{k: (json.dumps(v) if k == "result" and isinstance(v, str) else v) for k, v in vals.items()})
-    return get(tid)
+    t = get(tid)
+    if "state" in vals:
+        banner(t)
+    return t
+
+
+PLACES = [(r"temple|mandir|मंदिर", "मंदिर", "the temple"), (r"hospital|अस्पताल", "अस्पताल", "the hospital"),
+          (r"clinic|doctor|डॉक्टर", "डॉक्टर", "the doctor"), (r"market|bazaar|बाज़ार", "बाज़ार", "the market"),
+          (r"station", "स्टेशन", "the station"), (r"airport", "हवाई अड्डे", "the airport"), (r"\bhome\b|घर", "घर", "home")]
+ITEMS = [(r"milk|doodh|दूध", "दूध", "milk"), (r"atta|flour|आटा", "आटा", "atta"), (r"vegetable|sabzi|सब्ज़ी", "सब्ज़ी", "vegetables"),
+         (r"fruit|फल", "फल", "fruit"), (r"rice|chawal|चावल", "चावल", "rice")]
+
+
+def title(t: dict, lang: str = "hi-IN") -> str:
+    """A short phrase for her banner, from the expert plus the place or item: 'मंदिर की गाड़ी', 'भजन', 'दवाई की याद', 'राशन'."""
+    req, hi = t["request"].lower(), lang.startswith("hi")
+    if t["expert"] == "ride":
+        place = next((p for rx, *p in PLACES if re.search(rx, req)), None)
+        return (f"{place[0]} की गाड़ी" if place else "गाड़ी") if hi else (f"Ride to {place[1]}" if place else "A ride")
+    if t["expert"] == "youtube":
+        if re.search(r"bhajan|chalisa|aarti|kirtan|भजन|आरती", req):
+            return "भजन" if hi else "Bhajans"
+        return ("समाचार" if hi else "The news") if re.search(r"news|खबर|समाचार", req) else ("वीडियो" if hi else "A video")
+    if t["expert"] == "groceries":
+        items = [i for rx, *i in ITEMS if re.search(rx, req)][:2]
+        if not items:
+            return "राशन" if hi else "Groceries"
+        return " और ".join(i[0] for i in items) if hi else " and ".join(i[1] for i in items).capitalize()
+    if t["expert"] == "medicine":
+        if re.search(r"\b(mark|taken|took|gave|given)\b", req):
+            return "दवाई" if hi else "Medicine"
+        return "दवाई की याद" if hi else "Medicine reminder"
+    return "काम" if hi else "A task"
+
+
+def banner(t: dict):
+    """Her phone shows 'सिद्धार्थ की ओर से: <title>' and, at needs_approval, 'सिद्धार्थ से पूछ रहा हूँ…'."""
+    for s in list(session.CONNECTED.get((t["tenant"], t["user"]), ())):
+        s.spawn(s.send(type="task", id=t["id"], title=title(t, s.speak_lang), state=t["state"]))
 
 
 def step(tid: str, text: str):

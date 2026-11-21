@@ -45,6 +45,8 @@ def test_ride_task_with_the_sons_approval(client, monkeypatch):
         assert [m for k, m in out if k == "say"][0]["text"].startswith("माँ, सिद्धार्थ")
         ws.send_json({"type": "tool_result", "id": "u1", "ok": True, "data": {}})
         assert until(lambda: client.get(f"/v1/tasks/{tid}").json()["state"] == "needs_approval")
+        banners = [m for k, m in frames(ws, lambda k, m: k == "task" and m["state"] == "needs_approval") if k == "task"]
+        assert banners[-1] == {"type": "task", "id": tid, "title": "मंदिर की गाड़ी", "state": "needs_approval"}
         t = client.get(f"/v1/tasks/{tid}").json()
         assert t["approval"] == {"question": "Book Uber Auto to the temple for ₹140-190?",
                                  "detail": {"fare": "₹140-190", "app": "Uber"}, "fare": "₹140-190"}
@@ -90,20 +92,27 @@ def test_onboarding_steps_and_spoken_lines(client, monkeypatch):
     import sys
     from types import SimpleNamespace
     assert client.get(f"{B}/users/amma/onboarding").json() == {"steps": dict.fromkeys(
-        ["mic", "screen", "notifications", "overlay", "test_voice"], False)}
+        ["mic", "accessibility", "notifications", "overlay", "voice_test"], False)}
     assert client.post(f"{B}/users/amma/onboarding", json={"step": "mic", "done": True}).json()["steps"]["mic"] is True
-    assert client.get(f"{B}/users/amma/onboarding").json()["steps"]["mic"] is True
+    assert client.post(f"{B}/users/amma/onboarding", json={"step": "screen"}).json()["steps"]["accessibility"] is True  # alias
+    assert client.post(f"{B}/users/amma/onboarding", json={"step": "voice_test"}).json()["steps"]["voice_test"] is True
+    assert client.post(f"{B}/users/amma/onboarding", json={"step": "welcome"}).status_code == 200
+    assert client.get(f"{B}/users/amma/onboarding").json()["steps"] == {"mic": True, "accessibility": True,
+                                                                        "notifications": False, "overlay": False, "voice_test": True}
     assert client.post(f"{B}/users/amma/onboarding", json={"step": "camera"}).status_code == 422
     got = {}
     fake = SimpleNamespace(fixed_lines=lambda t, u, lang, speaker: got.update(speaker=speaker) or
-                           {"onboard_mic": "माँ, माइक की अनुमति दीजिए।"})
+                           {"onboard_mic": "माँ, माइक की अनुमति दीजिए।", "onboard_screen": "अब स्क्रीन वाली इजाज़त।"})
     monkeypatch.setitem(sys.modules, "brain", fake)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
         frames(ws, idle)
         ws.send_json({"type": "onboard", "step": "mic"})
         out = frames(ws, idle)
-    assert [m["text"] for k, m in out if k == "say"] == ["माँ, माइक की अनुमति दीजिए।"] and got["speaker"] == "son"
+        ws.send_json({"type": "onboard", "step": "accessibility"})  # the app's name for brain's onboard_screen
+        out += frames(ws, idle)
+    assert [m["text"] for k, m in out if k == "say"] == ["माँ, माइक की अनुमति दीजिए।", "अब स्क्रीन वाली इजाज़त।"]
+    assert got["speaker"] == "son"
 
 
 def test_family_facing_words():
@@ -115,3 +124,14 @@ def test_family_facing_words():
     assert store.app_name("com.whatsapp") == "WhatsApp" and store.app_name("sms") == "Messages"
     assert store.app_name("com.example.chat", "Chatty") == "Chatty" and store.clock_hhmm("21:00") == "9:00 PM"
     assert store.clock_hhmm("08:05") == "8:05 AM"
+
+
+def test_banner_titles():
+    from api.tasks import title
+    t = lambda expert, req: {"expert": expert, "request": req}
+    assert title(t("ride", "book Amma an auto to the temple")) == "मंदिर की गाड़ी"
+    assert title(t("youtube", "play Hanuman Chalisa on her phone")) == "भजन"
+    assert title(t("medicine", "remind her about Metformin now")) == "दवाई की याद"
+    assert title(t("groceries", "order her usual milk and atta")) == "दूध और आटा"
+    assert title(t("groceries", "order her groceries")) == "राशन"
+    assert title(t("ride", "book a cab to the temple"), "en-IN") == "Ride to the temple"

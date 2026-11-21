@@ -33,6 +33,7 @@ TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60, "highlight": 30}  # h
 DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
+ONBOARD_LINE = {"accessibility": "screen", "voice_test": "test", "test_voice": "test"}
 WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (DECISIONS #31)
 MEDIA_TOOLS = {"play_youtube", "open_app", "media_control", "open_maps"}  # never re-open the mic after these: the room/video would be heard as her
 TOOK = re.compile(r"ले ली|ले लिया|ले ली है|खा ली|खा लिया|\b(le li|le liya|kha li|kha liya|took (it|my|the)|taken|have taken)\b")
@@ -511,7 +512,8 @@ class Session:
         """Voice-guided onboarding: say the line for this permission step (brain.fixed_lines 'onboard_<step>')."""
         try:
             from brain import fixed_lines
-            text = fixed_lines(self.tenant, self.user, self.speak_lang, self.voice).get(f"onboard_{step}")
+            key = ONBOARD_LINE.get(step, step)  # the app's step names -> brain's onboard_* lines
+            text = fixed_lines(self.tenant, self.user, self.speak_lang, self.voice).get(f"onboard_{key}")
         except Exception:
             text = None
         if not text:

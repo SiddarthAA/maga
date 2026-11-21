@@ -697,19 +697,21 @@ def approve_task(tid: str, body: ApproveIn):
 
 # --- onboarding: which permission steps her phone has done (frontend reports them) --------------
 
-ONBOARD_STEPS = ("mic", "screen", "notifications", "overlay", "test_voice")
+ONBOARD_STEPS = ("mic", "accessibility", "notifications", "overlay", "voice_test")  # the app's names (contracts)
+ONBOARD_ALIASES = {"screen": "accessibility", "test_voice": "voice_test"}            # the older names still work
 
 
 class OnboardIn(BaseModel):
-    step: Literal["mic", "screen", "notifications", "overlay", "test_voice"]
+    step: Literal["welcome", "mic", "accessibility", "notifications", "overlay", "voice_test", "done", "screen", "test_voice"]
     done: bool = True
 
 
 @app.post("/v1/tenants/{tenant}/users/{user}/onboarding")
 def set_onboarding(tenant: str, user: str, body: OnboardIn):
-    steps = _onboarding(tenant, user) | {body.step: body.done}
-    store.set_settings(tenant, user, {"onboarding": steps})
-    return {"steps": steps}
+    step = ONBOARD_ALIASES.get(body.step, body.step)
+    saved = (store.settings(tenant, user).get("onboarding") or {}) | {step: body.done}  # welcome/done kept too
+    store.set_settings(tenant, user, {"onboarding": saved})
+    return {"steps": _onboarding(tenant, user)}
 
 
 @app.get("/v1/tenants/{tenant}/users/{user}/onboarding")
@@ -720,7 +722,8 @@ def get_onboarding(tenant: str, user: str):
 def _onboarding(tenant: str, user: str) -> dict:
     get_user(tenant, user)
     saved = store.settings(tenant, user).get("onboarding") or {}
-    return {k: bool(saved.get(k, False)) for k in ONBOARD_STEPS}
+    old = {new: old for old, new in ONBOARD_ALIASES.items()}
+    return {k: bool(saved.get(k, saved.get(old.get(k), False))) for k in ONBOARD_STEPS}
 
 
 # --- context X-ray: what the engine fetched for each turn (round 6) -------------------------
