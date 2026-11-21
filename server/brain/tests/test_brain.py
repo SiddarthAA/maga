@@ -7,6 +7,17 @@ from core.contracts import ContextItem, ContextPack, ToolCall, ToolResult, Turn,
 from brain import brain as B
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolated(monkeypatch, tmp_path):
+    """Tests use the persona's fake family (Ravi) and never write run traces into server/data, whatever .env holds."""
+    for k in ("MAGA_GUARDIAN", "MAGA_GUARDIAN_HI"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("MAGA_AUTO_RUNS", str(tmp_path / "auto_runs"))
+
+
 def scripted(monkeypatch, fn):
     async def stream(model, system, messages, tools, force=None, max_tokens=500):
         for ev in fn(model, [t["name"] for t in tools], force, messages):
@@ -1212,3 +1223,32 @@ def test_auto_never_ends_silently(monkeypatch, tmp_path):
     monkeypatch.setenv("MAGA_AUTO_RUNS", str(tmp_path))
     out = _auto_with(monkeypatch, [CLEAR, CLEAR], act={"risk": "none"})  # the step model returns no action
     assert out[-1] == "माँ, उबर में दिक्कत आ रही है, मैंने कुछ बुक नहीं किया।", out
+
+
+STATUS_BAR = {"type": "system", "title": "", "app": "com.android.systemui",
+              "nodes": [{"id": 90, "text": "3:09", "bounds": [40, 0, 160, 80]}, {"id": 91, "desc": "Battery 80 percent", "bounds": [900, 0, 1040, 80]}]}
+NAV_BAR = {"type": "system", "title": "", "app": "com.android.systemui",
+           "nodes": [{"id": 92, "desc": "Back", "bounds": [100, 2280, 300, 2400]}, {"id": 93, "desc": "Home", "bounds": [440, 2280, 640, 2400]}]}
+PIXEL_UBER = {"app": "com.ubercab", "h": 2400, "windows": [STATUS_BAR, NAV_BAR, {"type": "application", "title": "Uber", "app": "com.ubercab",
+              "nodes": [{"id": 0, "text": "Where to?", "editable": True, "bounds": [40, 300, 1040, 420]}, {"id": 1, "text": "Ride"}, {"id": 2, "text": "Account"}]}]}
+PIXEL_HEADSUP = {**PIXEL_UBER, "windows": [STATUS_BAR, NAV_BAR, PIXEL_UBER["windows"][2],
+                 {"type": "system", "title": "", "app": "com.android.systemui",  # untitled, like the Pixel's heads-up
+                  "nodes": [{"id": 94, "text": "Priya: Dadi call me", "bounds": [20, 90, 1060, 300]}]}]}
+
+
+def test_status_and_nav_bars_are_not_heads_up(monkeypatch):
+    from brain import screen as scr_
+    assert not scr_.headsup(PIXEL_UBER) and scr_.blocker(scr_.flat(PIXEL_UBER)) is None  # the 03:09 Pixel loop, never again
+    assert scr_.headsup(PIXEL_HEADSUP)
+    out = _auto_with(monkeypatch, [PIXEL_UBER, PIXEL_UBER])
+    assert not [x for x in out if isinstance(x, ToolCall) and x.name == "ui_action"] and out[-1] == "हो गया।"
+
+
+def test_trace_has_texts_and_labels(monkeypatch, tmp_path):
+    monkeypatch.setenv("MAGA_AUTO_RUNS", str(tmp_path))
+    _auto_with(monkeypatch, [ERROR_DIALOG, CLEAR, CLEAR])
+    trace = [__import__("json").loads(l) for r in tmp_path.glob("*.jsonl") for l in r.read_text().splitlines()]
+    rec = next(r for r in trace if r.get("blocker") == "error")
+    assert "Something went wrong" in rec["texts"] and [32, "Try again"] in rec["clickable"] and rec["windows"]
+    step = next(r for r in trace if "action" in r and r.get("texts"))
+    assert "Where to?" in step["texts"]

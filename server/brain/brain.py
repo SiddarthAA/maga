@@ -736,6 +736,15 @@ async def _call(fn, *args):
             await r
 
 
+def _snap(s: dict | None) -> dict:
+    """What the trace keeps of a screen: every window, the top visible texts, the clickable labels with node ids."""
+    s = s or {}
+    return {"windows": [(w.get("type"), w.get("title"), w.get("app"), bool(w.get("pip")), len(w.get("nodes") or []))
+                        for w in s.get("windows") or []],
+            "texts": [scr.label(n)[:60] for n in s.get("nodes", []) if scr.label(n)][:20],
+            "clickable": [(n.get("id"), scr.label(n)[:40]) for n in s.get("nodes", []) if n.get("clickable")][:40]}
+
+
 def _spaced(prev: str, out: str) -> str:
     """Backend joins say chunks as-is: keep a space between spoken segments ('…माँ। माँ, मैप्स…', not '…माँ।माँ')."""
     return " " + out if prev and not prev[-1].isspace() and not out[:1].isspace() else out
@@ -1560,9 +1569,7 @@ class LLMBrain:
                     await _call(on_step, ("Restarted the app after " + b[1]) if act_.get("action") == "relaunch" else
                                 f"Closed {b[1]}" if r.ok else f"Tried to close {b[1]}")
                 done.append(f"cleared {b[1]}")
-                self._trace(turn.session, {"step": step, "recovery": recovered, "blocker": b[0], "action": b[2],
-                                           "windows": [(w.get("type"), w.get("title"), w.get("app"), bool(w.get("pip")))
-                                                       for w in s.get("windows") or []]})
+                self._trace(turn.session, {"step": step, "recovery": recovered, "blocker": b[0], "action": b[2], **_snap(s)})
                 async for x in self._screen(steps, settle=True, session=turn.session):
                     yield x
                 s = out["screen"] = steps["screen"] = scr.flat(steps["screen"])
@@ -1570,6 +1577,7 @@ class LLMBrain:
                 if s is None:
                     break
             if s is not None and (b := scr.blocker(s, 3)):  # 3 tries and it's still there: stop and say where it's stuck
+                self._trace(turn.session, {"step": step, "stuck": b[0], **_snap(s)})
                 hi_label = {"rating": "रेटिंग वाली स्क्रीन", "pip": "मैप्स की छोटी खिड़की", "update": "ऐप अपडेट का संदेश",
                             "promo": "ऑफ़र वाला पॉपअप", "error": "ऐप में आई गड़बड़ी", "headsup": "ऊपर आया नोटिफ़िकेशन"}.get(b[0], b[1])
                 yield lines["stuck_at"].format(where=hi_label if lang_key(turn.lang) == "hi-IN" else b[1])
@@ -1595,9 +1603,7 @@ class LLMBrain:
                 log.warning("auto step %d model failed: %r", step, e)
                 act = {}
             a, say = act.get("action"), (act.get("say") or "").strip()
-            self._trace(turn.session, {"step": step, "app": s.get("app"), "windows": wins,
-                                       "texts": [scr.label(n)[:60] for n in s.get("nodes", []) if scr.label(n)][:20],
-                                       "clickable": [(n.get("id"), scr.label(n)[:40]) for n in s.get("nodes", []) if n.get("clickable")][:40],
+            self._trace(turn.session, {"step": step, "app": s.get("app"), **_snap(s),
                                        "action": {k: v for k, v in act.items() if k not in ("say",)}, "same": same})
             log.info("auto step=%d app=%s nodes=%d model=%s act=%s", step, s.get("app"), len(s.get("nodes") or []),
                      self.strong if same else self.fast, {k: v for k, v in act.items() if k != "say"})

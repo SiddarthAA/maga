@@ -106,11 +106,21 @@ HEADSUP = re.compile(r"heads.?up|notification", re.I)
 
 
 def headsup(screen: dict) -> bool:
-    """A heads-up notification is over the app: a system window whose TITLE says so. The status bar and navigation bar
-    are always untitled com.android.systemui windows, so the app package must never count (that looped forever on the
-    Pixel, 2026-11-22 03:09). The app also snoozes new notifications during auto mode, so this is rarely needed."""
-    return any(HEADSUP.search(str(w.get("title") or "")) and not w.get("pip")
-               for w in screen.get("windows") or [] if str(w.get("type", "")).lower() not in ("app", "application"))
+    """A heads-up notification is over the app. The status bar and navigation bar are always untitled
+    com.android.systemui windows (counting the package looped forever on the Pixel, 2026-11-22 03:09), so a system
+    window counts only if its title says heads-up/notification, or it carries a text card below the status bar in the
+    top half of the screen (a heads-up is ~100+ px tall; status-bar icons are short, the nav bar sits at the bottom)."""
+    h = screen.get("h") or 2400
+    for w in screen.get("windows") or []:
+        if str(w.get("type", "")).lower() in ("app", "application") or w.get("pip"):
+            continue
+        if HEADSUP.search(str(w.get("title") or "")):
+            return True
+        for n in (w.get("nodes") or []) if "systemui" in str(w.get("app") or "") else []:  # only the system's own cards
+            b = n.get("bounds") or []
+            if n.get("text") and len(b) == 4 and b[3] - b[1] >= 100 and b[3] > 120 and b[1] < h * 0.5:
+                return True
+    return False
 
 
 def blocker(screen: dict, attempt: int = 0) -> tuple[str, str, dict | None] | None:
