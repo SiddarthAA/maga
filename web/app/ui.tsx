@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, BookHeart, House, MessagesSquare, Pill, QrCode, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Bell, BookHeart, House, MessagesSquare, Pill, QrCode, ScanSearch, SlidersHorizontal, Sparkles } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger, useSidebar,
@@ -12,7 +12,7 @@ import { STATUS_WORDS, hindiName, useParents, type Parent, type Status } from "@
 
 const NAV = [
   ["/", "Today", House], ["/conversations", "Conversations", MessagesSquare], ["/medicines", "Medicines", Pill],
-  ["/experts", "Experts", Sparkles], ["/memory", "What Maga knows", BookHeart], ["/history", "Alerts and letters", Bell],
+  ["/experts", "Experts", Sparkles], ["/memory", "What Maga knows", BookHeart], ["/remembers", "How Maga remembers", ScanSearch], ["/history", "Alerts and letters", Bell],
   ["/setup", "Set up a parent", QrCode], ["/settings", "Settings", SlidersHorizontal],
 ] as const;
 

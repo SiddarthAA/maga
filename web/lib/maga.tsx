@@ -119,3 +119,11 @@ export const APPS: Record<string, string> = {
   "com.google.android.apps.maps": "Maps", "com.olacabs.customer": "Ola", "com.grofers.customerapp": "Blinkit", "com.zeptoconsumerapp": "Zepto",
   "com.phonepe.app": "PhonePe", "com.google.android.apps.nbu.paisa.user": "Google Pay",
 };
+
+/** One context retrieval the engine served (GET /users/{u}/context-traces, contracts Round 6). */
+export type TraceItem = { id: string; kind: string; text: string; score: number; scope: string; why: string };
+export type Trace = { id: string; ts: number; query: string; intent: string; budget: number; used_tokens: number; latency_ms: number; items: TraceItem[]; skipped: number };
+export const WHY: Record<string, string> = {
+  bm25: "Memory search", vector: "Meaning match", graph: "Family graph", recent: "Recent", profile: "Profile", now: "Right now",
+};
+export const loadTraces = (user: string, limit = 50) => api<Trace[]>(`/users/${user}/context-traces?limit=${limit}`);

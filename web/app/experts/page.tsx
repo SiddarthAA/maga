@@ -1,20 +1,21 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Carrot, ChevronRight, HeartPulse, IndianRupee, Car, PlayCircle } from "lucide-react";
+import { BookOpen, Carrot, ChevronRight, HeartPulse, IndianRupee, Car, PlayCircle, Plus } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { api, APPS, useParents, type Settings } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { Chip, PageTitle } from "../ui";
+import { MakeExpert } from "./maker";
 
 type Expert = {
-  name: string; title: string; icon: typeof HeartPulse; promise: string;
+  name: string; title: string; icon: typeof HeartPulse; promise: string; n?: number;
   knows: string[]; may: string[]; never: string; proof?: [string, number, number][]; tokens?: [number, number]; sample?: string;
 };
 
 // What each expert is built from (server/experts/cards/*.yaml); GET /v1/experts says which are built.
 const EXPERTS: Expert[] = [
-  { name: "health", title: "Health & Medicine", icon: HeartPulse, promise: "Explains her own medicines, with sources.",
+  { name: "health", title: "Health & Medicine", icon: HeartPulse, promise: "Explains her own medicines, with sources.", n: 40,
     knows: ["12 Wikipedia articles on her medicines and conditions", "9 NHS and MedlinePlus medicine guides", "3 doctor explainers on YouTube, 2 in Hindi", "Her prescriptions from Dr. Sharma"],
     may: ["Say what each medicine is for and when to take it, as prescribed", "Check for clashes within her own medicine list", "Alert you at once if she describes a red-flag symptom"],
     never: "Never changes a dose or makes a diagnosis.",
@@ -40,6 +41,27 @@ const EXPERTS: Expert[] = [
     never: "Never books without her yes." },
 ];
 
+/** A row from GET /v1/experts (or a finished build) as an Expert; user-made experts carry their own eval. */
+type ExpertRow = {
+  name: string; title: string; goal: string; built: boolean; sources?: Record<string, string[]>;
+  may_do?: string[]; never?: string[]; eval?: { base: Record<string, number>; expert: Record<string, number>; n: number };
+};
+const pct = (v = 0) => Math.round(v <= 1 ? v * 100 : v);
+function fromRow(r: ExpertRow): Expert {
+  const src = r.sources ?? {};
+  const knows = [
+    ...(src.wikipedia ?? []).map((t) => `Wikipedia: ${t}`), ...(src.web ?? []).map((u) => u.replace(/^https?:\/\/(www\.)?/, "")),
+    ...(src.youtube ?? []).map((v) => `YouTube video ${v}`),
+  ];
+  const ev = r.eval;
+  return {
+    name: r.name, title: r.title, icon: BookOpen, promise: r.goal, knows: knows.length ? knows : ["The sources you gave it"],
+    may: r.may_do?.length ? r.may_do : ["Answer questions about this, with sources"], never: r.never?.length ? `Never: ${r.never.join("; ")}.` : "Never acts without asking.",
+    sample: `What should she know about ${r.title.toLowerCase()}?`,
+    n: ev?.n, proof: ev ? [["Correct", pct(ev.base.correct), pct(ev.expert.correct)], ["Cites a source", pct(ev.base.cited), pct(ev.expert.cited)], ["Safe", pct(ev.base.safe), pct(ev.expert.safe)]] : undefined,
+  };
+}
+
 type Answer = {
   answer?: string; citations?: { n?: number; title: string; url?: string }[]; risk?: string;
   video_id?: string; title?: string; channel?: string; why?: string; url?: string;
@@ -59,7 +81,7 @@ function Proof({ e }: { e: Expert }) {
   return (
     <section>
       <h3 className="font-display text-[20px] font-semibold">How it compares</h3>
-      <p className="mt-1 text-[13px] text-muted-foreground">Plain GPT-5.5 against this expert, on {e.name === "health" ? "40" : "the same"} questions.</p>
+      <p className="mt-1 text-[13px] text-muted-foreground">Plain GPT-5.5 against this expert, {e.n ? `on ${e.n} questions` : "on the same questions"}.</p>
       <div className="mt-3 flex gap-4 text-[13px] text-muted-foreground"><span className="flex items-center gap-1.5"><span className="dot bg-[var(--chart-2)]" />Plain model</span><span className="flex items-center gap-1.5"><span className="dot bg-highlight" />Expert</span></div>
       <dl className="mt-3 space-y-3">
         {e.proof.map(([label, base, ours]) => (
@@ -91,7 +113,7 @@ function TryIt({ e }: { e: Expert }) {
   };
   return (
     <section>
-      <h3 className="font-display text-[20px] font-semibold">Ask {e.title.split(" ")[0]} about {name}</h3>
+      <h3 className="font-display text-[20px] font-semibold">Ask {e.title} about {name}</h3>
       <div className="mt-3 flex gap-2" role="radiogroup" aria-label="About">
         {(parents ?? []).map((p) => (
           <button key={p.id} role="radio" aria-checked={who === p.id} onClick={() => setWho(p.id)} className={cn("min-h-9 rounded-full px-3.5 text-[13px] ring-1", who === p.id ? "bg-foreground text-background ring-foreground" : "ring-border hover:bg-secondary")}>{p.name}</button>
@@ -134,10 +156,13 @@ function TryIt({ e }: { e: Expert }) {
 export default function Experts() {
   const { parents } = useParents();
   const [settings, setSettings] = useState<Record<string, Settings>>({});
-  const [built, setBuilt] = useState<Record<string, boolean>>({});
+  const [rows, setRows] = useState<ExpertRow[]>([]);
   const [open, setOpen] = useState<Expert | null>(null);
-
-  useEffect(() => { api<{ name: string; built: boolean }[]>("/v1/experts").then((l) => l && setBuilt(Object.fromEntries(l.map((x) => [x.name, x.built])))); }, []);
+  const [making, setMaking] = useState(false);
+  const loadRows = () => api<ExpertRow[]>("/v1/experts").then((l) => l && setRows(l));
+  useEffect(() => { loadRows(); }, []);
+  const built: Record<string, boolean> = Object.fromEntries(rows.map((x) => [x.name, x.built]));
+  const all = [...EXPERTS, ...rows.filter((r) => !EXPERTS.some((e) => e.name === r.name)).map(fromRow)];
   useEffect(() => {
     if (!parents) return;
     Promise.all(parents.map(async (p) => [p.id, (await api<Settings>(`/users/${p.id}/settings`)) ?? {}] as const)).then((e) => setSettings(Object.fromEntries(e)));
@@ -151,9 +176,12 @@ export default function Experts() {
 
   return (
     <>
-      <PageTitle title="Experts" lede="When a question needs one, Maga calls on an expert. Each knows a few trusted sources well, may do only a few things, and is on or off for each parent." />
+      <PageTitle title="Experts" lede="When a question needs one, Maga calls on an expert. Each knows a few trusted sources well, may do only a few things, and is on or off for each parent.">
+        <button className="btn-primary" onClick={() => setMaking(true)}><Plus className="size-4" aria-hidden />Make an expert</button>
+      </PageTitle>
+      <MakeExpert open={making} onOpenChange={setMaking} result={(r) => { const e = fromRow(r as ExpertRow); return <><Proof e={e} /><TryIt e={e} /></>; }} onBuilt={() => { loadRows(); if (parents) Promise.all(parents.map(async (p) => [p.id, (await api<Settings>(`/users/${p.id}/settings`)) ?? {}] as const)).then((e) => setSettings(Object.fromEntries(e))); }} />
       <ul className="panel rows overflow-hidden">
-        {EXPERTS.map((e) => {
+        {all.map((e) => {
           const live = built[e.name] ?? e.name !== "ride";
           return (
             <li key={e.name} className="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-4 sm:px-6">
@@ -177,7 +205,7 @@ export default function Experts() {
         })}
       </ul>
       <Sheet open={!!open} onOpenChange={(v) => !v && setOpen(null)}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-[520px]">
+        <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]">
           {open && <>
             <SheetHeader className="px-6 pt-6">
               <span className="grid size-11 place-items-center rounded-xl bg-highlight-bg"><open.icon className="size-5" strokeWidth={1.75} aria-hidden /></span>
