@@ -93,14 +93,20 @@ def test_instruct_points(monkeypatch):
     b = B.LLMBrain()
     b.fast, b.strong, b.point_model = "fast", "strong", "fast"
     screens = iter([{"app": "settings", "w": 1080, "h": 2400, "nodes": [{"id": 7, "text": "Font size"}]},
-                    {"app": "settings", "nodes": [{"id": 7, "text": "Font size"}]},  # she hasn't tapped yet
+                    {"app": "settings", "nodes": [{"id": 7, "text": "Font size"}]},  # timed out, nothing changed
                     {"app": "settings", "nodes": [{"id": 8, "text": "Large"}]}])
-    out = run(b, "instruct", lambda c: ToolResult(c.id, True, next(screens) if c.name == "read_screen" else {}))
+    taps = iter([(False, {"error": "timeout"}), (True, {"tapped": True})])
+
+    def device(c):
+        if c.name == "read_screen":
+            return ToolResult(c.id, True, next(screens))
+        return ToolResult(c.id, *next(taps)) if c.name == "highlight" else ToolResult(c.id, True)
+    out = run(b, "instruct", device)
     names = [x.name if isinstance(x, ToolCall) else x for x in out]
-    # the highlight goes out before the spoken line, then we watch the screen until it changes
-    assert names == ["read_screen", "highlight", "नीचे Font size दबाइए।", "read_screen", "read_screen", "शाबाश अम्मा!"], names
-    assert out[1].args == {"node_id": 7, "hint": "यहाँ दबाइए"}
-    assert out[3].args == {"wait_for_change": True}
+    # speak first, then highlight (the app answers it on her tap); a timeout repeats the hint once, simpler
+    assert names == ["read_screen", "नीचे Font size दबाइए।", "highlight", "read_screen", "अम्मा, जो गोला दिख रहा है, वहाँ दबाइए।",
+                     "highlight", "read_screen", "शाबाश अम्मा!"], names
+    assert out[2].args == {"node_id": 7, "hint": "यहाँ दबाइए"}
 
 
 def test_point_tag_and_jpeg_size():

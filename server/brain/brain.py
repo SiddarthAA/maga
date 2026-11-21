@@ -324,10 +324,9 @@ class LLMBrain:
 
     # --- screen loops ----------------------------------------------------------------
 
-    async def _screen(self, out: dict, wait: bool = False):
-        """Yield a read_screen call; the screen dict (or None) lands in out['screen'].
-        wait=True asks the device to answer on the next screen change (or at once if it doesn't support that)."""
-        call = ToolCall(_id(), "read_screen", {"wait_for_change": True} if wait else {})
+    async def _screen(self, out: dict):
+        """Yield a read_screen call; the screen dict (or None) lands in out['screen']."""
+        call = ToolCall(_id(), "read_screen", {})
         yield call
         r = await self._wait(call)
         out["screen"] = r.data if r.ok and r.data.get("nodes") is not None else None
@@ -391,8 +390,10 @@ class LLMBrain:
         await self._wait(call)
 
     async def _instruct(self, turn: Turn, goal: str, p: dict, out: dict):
-        """Instruct mode, Clicky-style: the model's reply starts with [POINT:n:hint]; the highlight goes out the moment
-        the tag closes (the arrow flies while Maga talks), then we wait for her tap (the screen changes) and repeat."""
+        """Instruct mode, Clicky-style. The model's reply starts with [POINT:n:hint], so we know the target before the
+        first spoken word; the line streams to TTS, then `highlight` goes out (the backend sends it once the audio is
+        pushed, so the arrow lands while she hears it). The app answers highlight only when she taps the ringed node;
+        on the backend's 30 s timeout we repeat the hint once, simpler, then stop."""
         lines, lang = p["lines"].get(turn.lang, p["lines"]["en-IN"]), p["lang"].get(turn.lang, turn.lang)
         done, steps = [], {}
         out.update(ok=False, why="step budget used up")
@@ -425,12 +426,8 @@ class LLMBrain:
                 if kind == "node" and scr.node(s, nid):
                     hl = {"node_id": scr.node(s, nid)["id"], "hint": hint[:60]}
                 elif kind == "xy" and size and s.get("w"):
-                    k = s["w"] / size[0]
+                    k = s["w"] / size[0]  # screenshot px -> screen px; the app snaps to the nearest clickable
                     hl = {"x": round(int(x) * k), "y": round(int(y) * k), "hint": hint[:60]}
-                if hl:
-                    call = ToolCall(_id(), "highlight", hl)
-                    yield call
-                    await self._wait(call)
                 if rest := buf[end:].lstrip():
                     yield rest
             if tag is None or tag[5] in ("done", "none") or not hl:
@@ -438,21 +435,16 @@ class LLMBrain:
                 out.update(ok=ok, why="goal reached" if ok else "nothing to point at")
                 return
             done.append(f"pointed at {scr.label(scr.node(s, hl.get('node_id')) or {})[:40] or hl}")
-            # wait for her tap: the screen changes. ~10 s in, nudge once; ~25 s in, stop
-            before, t0, nudged = scr.digest(s), perf_counter(), False
-            while True:
-                async for x in self._screen(steps, wait=True):
+            for attempt in range(2):
+                call = ToolCall(_id(), "highlight", hl)
+                yield call
+                r = await self._wait(call)  # {tapped: true} when she taps the ringed node; ok=False on timeout
+                async for x in self._screen(steps):
                     yield x
-                if steps["screen"] is None or scr.digest(steps["screen"]) != before:
-                    break
-                if perf_counter() - t0 > 25:
+                if r.ok or steps["screen"] is None or scr.digest(steps["screen"]) != scr.digest(s):
+                    break  # tapped, or she went somewhere else: re-plan from the new screen
+                if attempt:
                     yield lines["stuck"]
                     out["why"] = "she didn't tap"
                     return
-                if perf_counter() - t0 > 10 and not nudged:
-                    nudged = True
-                    yield lines["nudge"]
-                    call = ToolCall(_id(), "highlight", hl)
-                    yield call
-                    await self._wait(call)
-                await asyncio.sleep(0.8)
+                yield lines["nudge"]
