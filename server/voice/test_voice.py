@@ -252,6 +252,9 @@ def test():
     assert hindi_number(1999) == "एक हज़ार नौ सौ निन्यानबे" and hindi_number(250000) == "दो लाख पचास हज़ार"
     assert normalize_for_tts("1,500 रुपये") == "एक हज़ार पाँच सौ रुपये" and normalize_for_tts("call me", "en-IN") == "call me"
     assert normalize_for_tts("Shopping बंद") == "Shopping बंद"  # only whole words ("shop" isn't "sho+pping")
+    assert normalize_for_tts("लगभग ₹140-190 लगेंगे।") == "लगभग एक सौ चालीस से एक सौ नब्बे रुपये लगेंगे।"
+    assert normalize_for_tts("Rs. 1,250 बाकी") == "एक हज़ार दो सौ पचास रुपये बाकी"
+    assert normalize_for_tts("2-3 दिन") == "दो से तीन दिन" and normalize_for_tts("डोलो 650") == "डोलो छह सौ पचास"
     # local VAD (OpenAI fallback): an 800 ms pause stays one turn, a 1.2 s pause splits, a 100 ms blip is dropped,
     # and a turn still open when the audio ends is flushed
     sil = lambda ms: bytes(32 * ms)

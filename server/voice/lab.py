@@ -323,6 +323,8 @@ async def el_indian(dry: bool = False):
         print("dry run: nothing spent" if dry else "no paid key yet (free tier gets 402 on library voices): nothing spent")
         return
     os.environ["ELEVENLABS_API_KEY"] = paid  # run() reads this
+    # a library voice's first use adds it to the account; parallel first uses of one voice get 409 already_running
+    await run([next(j for j in tune if j["voice"] == v) for v in voices])
     await run(tune)
     import openai
     client, rng, entries, winners = openai.AsyncOpenAI(), random.Random(3), load(), {}

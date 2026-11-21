@@ -142,3 +142,40 @@ Caveat: all four are US/UK voices speaking Hindi. If Sid tops up, try the Indian
   1. Finds the first non-free key and tunes Amit Gupta and Raju on the greeting: flash speed 0.9, multilingual_v2 speed 0.9, flash with stability 0.85 / similarity 0.9, and turbo_v2_5. That's about 1,100 credits including the demo lines.
   2. Judges the variants side by side and renders the 5 demo lines with each winner (`shortlist: elevenlabs-indian`).
   3. Prints the env line to switch. On the free key it stops after the tier check and spends nothing (checked).
+
+## Indian ElevenLabs voices (after Sid's upgrade): `voice.lab el-indian`
+
+**Account:** ElevenLabs tier **starter**, 33,700 credits. This round used **1,039** (budget 2,500), all of it on ElevenLabs.
+
+**Tuning:** on the greeting, judged side by side, 3 rounds; the winner per voice then rendered the 5 demo lines.
+- Amit Gupta: multilingual_v2 0.67, flash 0.56, turbo 0.56, flash with stability 0.85 / similarity 0.9 0.22.
+- Raju: multilingual_v2 1.00, turbo 0.67, flash 0.33, flash with stability 0.85 / similarity 0.9 0.00.
+- So both use **eleven_multilingual_v2 at stability 0.7, similarity 0.75, speed 0.9**. That's now the `amit_gupta` and `raju` presets.
+- The first run hit `409 already_running`: the first use of a library voice adds it to the account, and parallel first uses of the same voice conflict. The pipeline now warms each voice with one render before the rest.
+
+**TTFA p50, 10 runs through our TTS stack** (the reminder line handed over at once, until the first PCM byte; no cache):
+
+| Voice | Model | p50 | p90 |
+|---|---|---|---|
+| Amit Gupta | eleven_multilingual_v2 | 427 ms | 453 ms |
+| Raju | eleven_multilingual_v2 | 428 ms | 451 ms |
+| Raju | eleven_turbo_v2_5 | 287 ms | 294 ms |
+| Sarvam rahul_hi_conversational (the default) | bulbul:v4-flash | 419 ms | 449 ms |
+
+**Pronunciation:** the 5 demo lines plus 3 from tonight's fixes, through the production path (`normalize_for_tts`), transcribed back with `gpt-transcribe`.
+- सिद्धार्थ: right for all four.
+- ₹140-190: right for all four. The normalizer now reads money and ranges as "एक सौ चालीस से एक सौ नब्बे रुपये" (new `_MONEY` and range rules, with tests).
+- Dolo 650: right except Raju on turbo ("टोलो 650 पीपी").
+- उबर ऑटो: Raju heard as "ऑनटो" on multilingual_v2 and "ओबरऑन्टो" on turbo.
+- Raju on turbo repeated "खाना खाया?" once in the greeting.
+- Amit Gupta was clean on all 8 lines (0.92-1.00).
+
+**Side-by-side final** (d1, d3, d5; 3 rounds): Amit Gupta 0.56 (breathy 0.78), Raju turbo 0.56 (0.41), Raju multilingual_v2 0.44 (0.48), Sarvam rahul 0.44 (0.33). The fits are all within noise. The judge heard **Amit Gupta as the most airy of the four**, which is exactly what Sid should listen for.
+
+**On /voices:** `shortlist=elevenlabs-indian`, picks `el-indian-amit_gupta`, `el-indian-raju`, `el-indian-raju-turbo` and `sarvam-rahul` for comparison. Each has d1-d5 plus e1-e3.
+
+**Recommendation:**
+- **Raju on eleven_multilingual_v2** for the ElevenLabs son: clean names and numbers, not judged breathy, ~428 ms. Env line: `TTS_PROVIDER=elevenlabs ELEVENLABS_VOICE_ID=raju`.
+- **Amit Gupta** (`ELEVENLABS_VOICE_ID=amit_gupta`) if Sid finds him warmer and not airy by ear.
+- Not turbo for the demo: 140 ms faster, but it repeated a phrase and blurred consonants.
+- Sarvam rahul stays the default until Sid picks. It's as fast (419 ms), the judge heard it as the least breathy, and the fixed lines are pre-cached.

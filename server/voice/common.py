@@ -178,6 +178,7 @@ LOANWORDS = {
     "hello": "हैलो", "sorry": "सॉरी", "please": "प्लीज़", "maga": "मगा", "uber": "उबर", "ola": "ओला",
     "metformin": "मेटफॉर्मिन", "paracetamol": "पैरासिटामोल", "insulin": "इंसुलिन",
 }
+_MONEY = re.compile(r"(?:₹|\brs\.?)\s*(\d[\d,]*)(?:\s*[-–]\s*(?:₹|\brs\.?)?\s*(\d[\d,]*))?", re.I)
 _LOAN_RE = re.compile(r"\b(" + "|".join(sorted(LOANWORDS, key=len, reverse=True)) + r")\b\.?", re.I)
 _HI_0_99 = """शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस
 इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस
@@ -213,6 +214,9 @@ def normalize_for_tts(text: str, lang: str = "hi-IN") -> str:
     if not lang.startswith("hi"):
         return text
     text = _LOAN_RE.sub(lambda m: LOANWORDS[m.group(1).lower()], text)
+    # money and ranges first, so '₹140-190' is read 'एक सौ चालीस से एक सौ नब्बे रुपये', not 'rupee 140 minus 190'
+    text = _MONEY.sub(lambda m: f"{m.group(1)} से {m.group(2)} रुपये" if m.group(2) else f"{m.group(1)} रुपये", text)
+    text = re.sub(r"(?<![\d.])(\d{1,4})\s*[-–]\s*(\d{1,4})(?![\d.])", r"\1 से \2", text)
     return re.sub(r"\d[\d,]*(?:\.\d+)?", _digits, text)
 
 

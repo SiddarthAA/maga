@@ -33,8 +33,9 @@ PRESETS = {
 }
 # Indian library voices (need a paid plan); `python -m voice.lab el-indian` tunes them and prints the winning env
 PRESETS.update({
-    "amit_gupta": {"voice": "Sxk6njaoa7XLsAFT7WcN", "model": "eleven_flash_v2_5", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
-    "raju": {"voice": "zT03pEAEi0VHKciJODfn", "model": "eleven_flash_v2_5", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
+    # tuned by `voice.lab el-indian` (side by side): multilingual_v2 won for both; TTFA p50 ~428 ms from our server
+    "amit_gupta": {"voice": "Sxk6njaoa7XLsAFT7WcN", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
+    "raju": {"voice": "zT03pEAEi0VHKciJODfn", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
 })
 LANG_CODE_MODELS = {"eleven_flash_v2_5", "eleven_turbo_v2_5"}  # models that take language_code (forces Hindi)
 REST_S = 60  # a rate-limited (429) key rests this long
