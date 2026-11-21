@@ -1,3 +1,7 @@
+# Project
+
+Read `context/README.md` first: project goal, decisions, default stack. AWS account details, limits and model IDs are in `context/aws-account.md`.
+
 <!-- BEGIN AWS Agent Toolkit rules -->
 # AWS Guidance
 
