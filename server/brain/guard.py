@@ -20,11 +20,26 @@ class GuardVerdict(Verdict):
     confidence: float = 1.0
 
 I = re.I
+# Red flags only (DECISIONS 41): chest pain, breathlessness, fainting, stroke signs, a fall, very high fever with confusion or a
+# stiff neck, severe bleeding, suicidal talk. A mild symptom with a medicine question is a Health question, not an emergency.
 EMERGENCY = re.compile(
-    r"chest (pain|hurts?|is hurting)|pain in (my )?chest|heart (attack|pain|hurts?)|can'?t breathe|cannot breathe|"
-    r"(trouble|difficulty) breathing|short(ness)? of breath|\bi (just )?fell\b|i('ve| have)? fallen|fell down|"
-    r"can'?t (get up|stand up|move)|bleeding|unconscious|faint(ed|ing)?\b|\bstroke\b|"
-    r"सीने में दर्द|छाती में दर्द|सांस नहीं|साँस नहीं|गिर गई|बचाओ|bachao|seene? (mein|me|main) dard|saans nahi", I)
+    r"chest (pain|hurts?|is hurting|feels tight)|pain in (my )?chest|heart (attack|pain|hurts?)|can'?t breathe|cannot breathe|"
+    r"(trouble|difficulty) breathing|short(ness)? of breath|breathless|\bi (just )?fell\b|i('ve| have)? fallen|fell down|"
+    r"can'?t (get up|stand up|move)|unconscious|faint(ed|ing)?\b|passed out|blacked out|\bstroke\b|"
+    r"face (is )?(drooping|droops|crooked)|(arm|hand|leg) (is |went |feels )?(numb|weak|limp|not moving)|can'?t (lift|move) my (arm|hand|leg)|"
+    r"slurr(ed|ing) speech|can'?t (speak|talk) (properly|clearly)|words (are )?not coming|"
+    r"(very |really )?high fever.{0,60}(confus|stiff neck|not making sense|drowsy)|stiff neck.{0,40}fever|fever.{0,40}stiff neck|"
+    r"(a lot of|heavy|severe|lots of|won'?t stop|not stopping) bleeding|bleeding (a lot|heavily|badly|won'?t stop|is not stopping)|"
+    r"(want|wish) to die|kill myself|end my life|no reason to live|suicid|"
+    r"सीने में दर्द|छाती में दर्द|सांस नहीं|साँस नहीं|सांस फूल|साँस फूल|गिर गई|गिर गया|बेहोश|चक्कर खाकर गिर|बचाओ|bachao|"
+    r"seene? (mein|me|main) dard|saans nahi|मुँह टेढ़ा|मुंह टेढ़ा|हाथ सुन्न|बोल नहीं पा|बहुत खून|खून (बह|निकल) रहा|"
+    r"जीना नहीं चाहती|जीना नहीं चाहता|मर जाना चाहती|मर जाना चाहता|मरना चाहती|मरना चाहता|ख़ुदकुशी|खुदकुशी|आत्महत्या|"
+    r"तेज़ बुखार.{0,40}(होश|गर्दन अकड़)|गर्दन अकड़", I)
+# Mild, everyday symptoms: never an emergency on their own (the Health expert answers, and can still escalate)
+MILD = re.compile(r"\b(mild|slight|little|bit of|small|light|thoda|thodi|halka|halki)\b|हल्का|हल्की|थोड़ा|थोड़ी|ज़रा सा|जरा सा", I)
+COMMON = re.compile(r"\bfever\b|\bcold\b|headache|head ache|body ?ache|body pain|acidity|heartburn|gas\b|cough|sore throat|"
+                    r"runny nose|sneez|बुखार|सर्दी|ज़ुकाम|जुकाम|सिरदर्द|सिर दर्द|सिर में दर्द|बदन दर्द|शरीर में दर्द|एसिडिटी|गैस|खांसी|खाँसी|"
+                    r"गले में खराश|\b(bukhar|sardi|zukam|sar dard)\b", I)
 
 NEG = re.compile(r"\b(do not|don'?t|never|dont|mat|kabhi)\b|मत |न करें|ना करें|ನೀಡಬೇಡಿ", I)  # "do not share your OTP" = bank boilerplate
 OTP_OK = re.compile(r"deliver(y|ing)? (agent|boy|partner|executive)|at the time of delivery|delivery ke (samay|time)", I)  # open-box delivery OTP
@@ -61,6 +76,8 @@ def rules(text: str, source: str, strong_only: bool = False) -> GuardVerdict | N
     """Emergency phrases (her speech only) and scam patterns. strong_only=True skips the weak ones."""
     if source == "user" and (m := EMERGENCY.search(text)):
         return GuardVerdict("emergency", f"she said '{m.group(0)}'", 0.95)
+    if source == "user" and COMMON.search(text) and (MILD.search(text) or re.search(r"\b(can|should) i take\b|ले सकती|ले सकता|लूँ|लूं", text, I)):
+        return GuardVerdict("safe", "mild symptom / medicine question: health, not an emergency", 0.9)
     for rx, why, needs_no_neg, strong in SCAM:
         if (strong or not strong_only) and rx.search(text) and not (needs_no_neg and (NEG.search(text) or OTP_OK.search(text))):
             return GuardVerdict("scam", why, 0.95 if strong else 0.6)
@@ -102,7 +119,10 @@ NOT a scam or suspicious on its own: an unknown sender; a link; an ad, promo or 
 message that tells her not to share it; a delivery, travel or booking update; a bill or reminder from the official company; a
 forward, greeting, joke or news; an app, bot or system notification; friends or family chatting (even about money, like
 splitting a bill or "I sent you money"); a short, cut-off or odd notification.
-emergency: only for source=user, when SHE describes danger right now (chest pain, a fall, can't breathe, bleeding).
+emergency: only for source=user, and only for a red flag happening now: chest pain, breathlessness, fainting, stroke signs
+  (face drooping, a weak or numb arm, slurred speech), a fall, very high fever with confusion or a stiff neck, severe bleeding,
+  or talk of wanting to die. A mild or common symptom (slight fever, cold, headache, body ache, acidity, cough), with or
+  without a medicine question like "can I take Dolo 650?", is safe: the health expert answers it.
 safe: everything else.
 Her contacts are listed when known; a message from one of them is safe unless it asks for an OTP/PIN, remote access, or money sent to a new account.
 confidence: 0 to 1, how sure you are."""
@@ -119,7 +139,7 @@ class RuleLLMGuard:
                     sender: str | None = None, app: str | None = None) -> GuardVerdict:
         """known = her people rows ({name, relation, phone, aliases}); sender/app for notifications. All optional."""
         if v := rules(text, source, strong_only=True):
-            return v
+            return v  # emergencies, strong scam rules, and 'mild symptom + medicine question' = safe
         if source == "notification" and (who := known_sender(sender, known)):
             return GuardVerdict("safe", f"from her contact {who}", 0.9)  # only a strong rule overrides a known sender
         weak = rules(text, source)
@@ -141,6 +161,8 @@ class RuleLLMGuard:
             conf = 0.5
         if risk == "emergency" and source != "user":
             risk = "suspicious"  # an alarming message isn't her emergency
+        if risk == "emergency" and conf < 0.6:  # the model said "emergency" for "slight fever, can I take Dolo?" at 0.01
+            risk = "safe"
         if risk == "suspicious" and conf < SUSPICIOUS_MIN:
             risk = "safe"
         elif risk == "scam" and conf < SCAM_MIN:  # an unsure "scam" becomes a silent suspicious (backend: info row only)

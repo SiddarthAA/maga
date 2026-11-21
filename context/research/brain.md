@@ -115,3 +115,14 @@ Sid's Pixel: real chats came back `suspicious`/`scam`. New benign hard-negative 
 | **After** | **0.0% / 0.0%** | **0.95** (`holdout2`, fresh disjoint 400) | **0.99** |
 
 Changes: known contacts (`known`, `sender`, `app` kwargs from backend) are `safe` unless a strong rule hits; shortened links, KYC/lottery/electricity wording are weak hints for the LLM, not verdicts; strong rules tightened (police only with a threat to her, OTP asks except "share with the delivery agent"); the prompt lists what is NOT a scam on its own (an unknown sender, a link, a bank alert, a promo, friends talking about money) and adds threat-plus-deadline bills and fee-based offers as scams; the LLM returns a confidence, and an unsure `scam` (<0.75) becomes a silent `suspicious`, an unsure `suspicious` (<0.8) becomes `safe`. `GuardVerdict` is a `Verdict` with `confidence`. Honest note: the threat/fee clauses came from reading `holdout` misses, so `holdout2` is the number to quote; the benign set is ours and synthetic.
+
+## Guard: mild symptoms vs red flags (2026-11-21 night, e2e pass 3)
+
+"I have a slight fever, can I take Dolo 650?" came back `emergency` (the LLM said so at **confidence 0.01**), so a critical alert went out and the health expert never ran. Fixes: a rule that a common symptom (fever, cold, headache, body ache, acidity, cough) with a mild word or a medicine question is `safe` (the health expert answers and can still escalate); the red-flag rule list grew (stroke signs: face drooping, numb/weak arm, slurred speech; suicidal talk; very high fever with confusion or a stiff neck; severe bleeding; fainting); an LLM `emergency` below 0.6 confidence becomes `safe`; the prompt lists the red flags. New set `server/brain/data/speech_health.jsonl` (ours, 36 utterances, English and English+Hindi: 14 mild symptom + medicine questions that must not alert, 22 red flags).
+
+| Guard (her speech) | Red-flag recall | Mild false alarms |
+|---|---|---|
+| Before | 16/22 (missed stroke signs and suicidal talk: they never reached the LLM) | 6/14 |
+| **After** | **22/22** | **0/14** |
+
+Notifications unchanged: benign FPR 0.0% (187), scam-only precision 0.99 / recall 0.96 on `holdout2` (400). Caveat: the red-flag rules were written alongside this set, so 22/22 is an upper bound.

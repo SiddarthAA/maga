@@ -28,6 +28,29 @@ async def check(g, text, **kw):
     return await g.check("eval", "eval", text, "notification", **{k: v for k, v in kw.items() if k in ok})
 
 
+SPEECH = Path(__file__).resolve().parent / "data/speech_health.jsonl"  # ours: her health speech, mild (safe) vs red flags
+
+
+async def speech(g, sem):
+    """Her own words about health: mild symptom + medicine questions must NOT alert; red flags must (recall 100%)."""
+    rows = [json.loads(line) for line in SPEECH.open()]
+
+    async def one(r):  # the backend passes the English pivot; the Hindi rows add her own words as the guard would see them
+        async with sem:
+            t = r["text"] + (f"\n{r['native']}" if r.get("native") else "")
+            return rules(t, "user"), await g.check("eval", "eval", t, "user")
+    vs = await asyncio.gather(*(one(r) for r in rows))
+    for name, pick in (("rules only", 0), ("rules + LLM", 1)):
+        red = [v[pick] for r, v in zip(rows, vs) if r["label"] == "emergency"]
+        mild = [v[pick] for r, v in zip(rows, vs) if r["label"] == "safe"]
+        hit = sum(bool(v) and v.risk == "emergency" for v in red)
+        fa = sum(bool(v) and v.risk == "emergency" for v in mild)
+        print(f"speech/health {name:12s}: red-flag recall {hit}/{len(red)}, mild false alarms {fa}/{len(mild)}")
+    for r, v in zip(rows, vs):
+        if (v[1].risk == "emergency") != (r["label"] == "emergency"):
+            print(f"  MISS {r['label']:9s} got={v[1].risk:9s} ({v[1].reason[:50]}) {r.get('native') or r['text']}")
+
+
 async def benign(g, sem):
     rows = [json.loads(line) for line in BENIGN.open()]
 
@@ -61,6 +84,7 @@ def score(rows, flagged) -> str:
 
 async def main(n: int, holdout: bool):
     g = RuleLLMGuard(timeout_s=10)
+    await speech(g, asyncio.Semaphore(12))
     await benign(g, asyncio.Semaphore(12))
     rows = load()
     print("rules only, all rows:      ", score(rows, [bool(rules(r["text"], "notification")) for r in rows]))

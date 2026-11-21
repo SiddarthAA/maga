@@ -65,3 +65,20 @@ def test_guard_known_contacts_and_calibration(monkeypatch):
     answers["next"] = {"risk": "safe", "confidence": 0.9, "reason": "official bank notice"}
     v = check("AD-SBIINB: SBI: Your KYC is up to date. Visit the branch to update your address.", "AD-SBIINB")
     assert v.risk == "safe" and "Rule hint" in answers["prompt"]
+
+
+def test_mild_symptoms_are_health_not_emergency(monkeypatch):
+    import asyncio
+    from brain import guard as G
+    for t in ["I have a slight fever, can I take Dolo 650?", "मुझे हल्का बुखार है, क्या मैं डोलो 650 ले सकती हूँ?",
+              "I have a mild headache, should I take a Crocin?", "खाने के बाद थोड़ी एसिडिटी है, क्या डाइजीन ले लूँ?"]:
+        v = rules(t, "user")
+        assert v is not None and v.risk == "safe", t  # decided by rule: the LLM is never asked
+    for t in ["My face is drooping and my speech is slurred", "मैं अब जीना नहीं चाहती", "I have a fever and a stiff neck",
+              "हल्का बुखार है पर सीने में दर्द है", "I fell in the bathroom and my head is bleeding a lot"]:
+        assert rules(t, "user").risk == "emergency", t
+
+    async def unsure(*a, **k):
+        return {"risk": "emergency", "confidence": 0.01, "reason": "mild fever"}  # what gpt-5.4-mini really returned
+    monkeypatch.setattr(G.llm, "structured", unsure)
+    assert asyncio.run(G.RuleLLMGuard().check("t", "u", "I feel unwell today", "user")).risk == "safe"
