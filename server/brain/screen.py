@@ -102,13 +102,15 @@ BLOCKERS = [  # (kind, what she'd call it, words on screen); rules first, the LL
 ]
 DISMISS = re.compile(r"^(skip|not now|close|later|maybe later|remind me later|dismiss|no,? thanks|done|×|✕|x|बाद में|छोड़ें|बंद करें)$", re.I)
 RETRY = re.compile(r"^(retry|try again|ok|okay|reload|दोबारा कोशिश करें|ठीक है)$", re.I)
-HEADSUP = re.compile(r"heads.?up|notification|systemui", re.I)
+HEADSUP = re.compile(r"heads.?up|notification", re.I)
 
 
 def headsup(screen: dict) -> bool:
-    """A heads-up notification (a system window) is over the app."""
-    return any(HEADSUP.search(f"{w.get('type', '')} {w.get('title', '')} {w.get('app', '')}") and not w.get("pip")
-               for w in screen.get("windows") or [] if str(w.get("type", "")).lower() != "app")
+    """A heads-up notification is over the app: a system window whose TITLE says so. The status bar and navigation bar
+    are always untitled com.android.systemui windows, so the app package must never count (that looped forever on the
+    Pixel, 2026-11-22 03:09). The app also snoozes new notifications during auto mode, so this is rarely needed."""
+    return any(HEADSUP.search(str(w.get("title") or "")) and not w.get("pip")
+               for w in screen.get("windows") or [] if str(w.get("type", "")).lower() not in ("app", "application"))
 
 
 def blocker(screen: dict, attempt: int = 0) -> tuple[str, str, dict | None] | None:
