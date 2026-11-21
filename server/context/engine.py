@@ -902,6 +902,12 @@ class Engine:
                             db.execute("insert or ignore into alias(norm, entity) values(?,?)",
                                        (f"{who}|{' '.join(fold(w))}", ent))
             ns.dirty = True
+        if kind == "dose_event" and not str(src or "").startswith("extract:"):
+            # an explicit dose (reminder confirm) wins over one extracted from the same conversation
+            for f in self._doses_near(ns, meta.get("medication"), observed, extracted_only=True):
+                with ns.lock, _tx(ns.db) as db:
+                    db.execute("update fact set superseded_by=? where id=?", (fid, f))
+                    ns.dirty = True
         if kind == "action":
             self._learn(tenant, user, ns)
         if kind == "episode":  # backend's episode lines 'Action: <line> (ok) | ref {...}' become first-class actions
@@ -998,6 +1004,23 @@ class Engine:
     def _files(self, tenant: str, user: str) -> list[tuple[str, str]]:
         hid = self.household_of(tenant, user)[0]
         return [(user, "personal")] + ([(f"household-{hid}", "household")] if hid else [])
+
+    @staticmethod
+    def _doses_near(ns: NS, medication, ts: float, window: float = 3600, extracted_only: bool = False) -> list[int]:
+        """Live dose_events for the same medicine (first word, folded) within +-window seconds of ts."""
+        key = fold(str(medication or ""))[:1]
+        out = []
+        for fid, raw, src in ns.db.execute(
+                "select id, meta, src from fact where kind='dose_event' and superseded_by is null and observed between ? and ?",
+                (ts - window, ts + window)):
+            if extracted_only and not str(src or "").startswith("extract:"):
+                continue
+            if key and fold(str(json.loads(raw or "{}").get("medication") or ""))[:1] == key:
+                out.append(fid)
+        return out
+
+    def has_dose_near(self, tenant: str, user: str, medication, ts: float, window: float = 3600) -> bool:
+        return bool(self._doses_near(self.ns(tenant, user), medication, ts, window))
 
     def _member_named(self, tenant: str, name: str) -> str | None:
         key = " ".join(fold(name))
@@ -1175,7 +1198,8 @@ def _describe(user: str, kind: str, meta: dict) -> str:
     if kind == "dose_event" and g("medication"):
         when = _ts(meta.get("ts"))
         at = f" at {datetime.fromtimestamp(when):%I:%M %p on %a %d %b}" if when else ""
-        return f"{user} {g('status') or 'taken'} {meta['medication']}{at}."
+        verb = {"taken": "took", "missed": "missed", "skipped": "skipped"}.get(str(g("status") or "taken").lower(), g("status"))
+        return f"{user} {verb} {meta['medication']}{at}."
     if kind == "relation" and g("src") and g("dst"):
         rel = re.sub(r"[-_ ]*(of|to|with)$", "", str(g("rel"))).replace("_", " ").replace("-", " ").strip()
         if rel in ("married", "spouse"):

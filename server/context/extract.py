@@ -170,6 +170,8 @@ def apply_events(engine, tenant: str, user: str, events: list[dict], observed: f
             hh, mm = map(int, ev["time"].split(":"))
             ts = min(observed, day.replace(hour=hh, minute=mm, second=0).timestamp())
         if ev.get("type") in ("dose_taken", "dose_missed") and ev.get("medication"):
+            if engine.has_dose_near(tenant, user, ev["medication"], ts):  # backend's reminder confirm already logged it
+                continue
             engine.write_sync(tenant, user, "", "dose_event",
                               {"medication": ev["medication"], "ts": ts, "src": src,
                                "status": "taken" if ev["type"] == "dose_taken" else "missed"})

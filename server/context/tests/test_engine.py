@@ -213,3 +213,29 @@ def test_backend_episode_action_lines_become_actions(tmp_path):
     eng.write_sync("t", "amma", ep, "episode", {"ts": time.time() - 3600})
     p = eng.retrieve_sync("t", "amma", "वो वाला वीडियो फिर से लगाओ", 800)
     assert p.trace["intent"] == "reference" and "id=AETFvQonfV8" in p.items[0].text
+
+
+def test_dose_events_dedupe_and_read_well(tmp_path):
+    from context.extract import apply_events
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    at = lambda h, m: time.mktime((2026, 11, 21, h, m, 0, 0, 0, -1))  # noqa: E731
+    # backend's reminder confirm first, then the conversation's extraction 6 minutes later: one dose
+    eng.write_sync("t", "amma", "", "dose_event", {"medication": "Metformin 500 mg (night dose)", "status": "taken",
+                                                   "ts": at(19, 43), "slot": "night"})
+    apply_events(eng, "t", "amma", [{"type": "dose_taken", "medication": "Metformin 500 mg", "time": "19:49",
+                                     "text": "took it"}], at(19, 50), "extract:9")
+    doses = eng.list("t", "amma", kind="dose_event")
+    assert len(doses) == 1 and "amma took Metformin" in doses[0]["text"]
+    # the other order: extracted first, backend's explicit event replaces it
+    apply_events(eng, "t", "amma", [{"type": "dose_taken", "medication": "Amlodipine", "time": "08:40",
+                                     "text": "took it"}], at(8, 45), "extract:10")
+    eng.write_sync("t", "amma", "", "dose_event", {"medication": "Amlodipine 5 mg", "status": "taken", "ts": at(8, 38)})
+    doses = eng.list("t", "amma", kind="dose_event")
+    assert len(doses) == 2 and sum("Amlodipine" in d["text"] for d in doses) == 1
+    assert all(" taken " not in d["text"] for d in doses)
+    # a dose hours apart is a different dose
+    apply_events(eng, "t", "amma", [{"type": "dose_taken", "medication": "Metformin", "text": "x"}], at(22, 30),
+                 "extract:11")
+    assert len(eng.list("t", "amma", kind="dose_event")) == 3
