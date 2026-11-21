@@ -1,10 +1,10 @@
 """ElevenLabs as a live TTS provider (TTS_PROVIDER=elevenlabs; DECISIONS 39).
 
 Streams raw 16 kHz s16le (`output_format=pcm_16000`) clause by clause through the shared ClauseTTS (cache,
-normalize_for_tts, per-clause failover to Sarvam). Env: ELEVENLABS_VOICE_ID (default George, the son pick on the
-free tier; Alice = Xb7hH8MSUJpSbSDYk0k2 for the daughter; library voices work after a paid top-up),
-ELEVENLABS_MODEL (default eleven_flash_v2_5 for latency; eleven_multilingual_v2 for quality),
-ELEVENLABS_STABILITY / ELEVENLABS_SIMILARITY (voice lab: 0.7 / 0.75 base won for George).
+normalize_for_tts, per-clause failover to Sarvam, barge-in closes the HTTP stream).
+Switch: TTS_PROVIDER=elevenlabs (or sarvam) plus ELEVENLABS_VOICE_ID = george | eric | alice | sarah (a tuned preset)
+or any voice id (library voices work after a paid top-up). Single knobs: ELEVENLABS_MODEL, ELEVENLABS_STABILITY,
+ELEVENLABS_SIMILARITY, ELEVENLABS_SPEED.
 """
 from __future__ import annotations
 
@@ -19,6 +19,13 @@ import httpx
 from .common import ClauseTTS
 
 GEORGE, ALICE = "JBFqnCBsd6RMkjVDRZzb", "Xb7hH8MSUJpSbSDYk0k2"
+# Round 6 shortlist (context/research/voice-lab.md): tuned by side-by-side judging; ELEVENLABS_VOICE_ID=<name> picks one
+PRESETS = {
+    "george": {"voice": GEORGE, "model": "eleven_flash_v2_5", "stability": 0.85, "similarity_boost": 0.9, "speed": 0.9},
+    "eric": {"voice": "cjVigY5qzO86Huf0OWal", "model": "eleven_flash_v2_5", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
+    "alice": {"voice": ALICE, "model": "eleven_flash_v2_5", "stability": 0.85, "similarity_boost": 0.9, "speed": 0.9},
+    "sarah": {"voice": "EXAVITQu4vr4xnSDxMaL", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
+}
 LANG_CODE_MODELS = {"eleven_flash_v2_5", "eleven_turbo_v2_5"}  # models that take language_code (forces Hindi)
 
 
@@ -28,11 +35,17 @@ class ElevenTTS(ClauseTTS):
     def __init__(self):
         self.http = httpx.AsyncClient(timeout=30, limits=httpx.Limits(keepalive_expiry=600),
                                       headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]})
-        self.model = os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5")
-        self.voice = os.environ.get("ELEVENLABS_VOICE_ID", GEORGE)
-        self.settings = {"stability": float(os.environ.get("ELEVENLABS_STABILITY", "0.7")),
-                         "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", "0.75")),
-                         "style": 0.0, "use_speaker_boost": True}
+        # ELEVENLABS_VOICE_ID is a preset name (george, eric, alice, sarah: voice + model + settings in one var)
+        # or a raw voice id (e.g. a library voice after a paid top-up); the other vars override single knobs
+        v = os.environ.get("ELEVENLABS_VOICE_ID", "george")
+        p = PRESETS.get(v.lower(), {"voice": v, "model": "eleven_flash_v2_5", "stability": 0.7, "similarity_boost": 0.75,
+                                    "speed": 0.9})
+        self.voice = p["voice"]
+        self.model = os.environ.get("ELEVENLABS_MODEL", p["model"])
+        self.settings = {"stability": float(os.environ.get("ELEVENLABS_STABILITY", p["stability"])),
+                         "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", p["similarity_boost"])),
+                         "style": 0.0, "use_speaker_boost": True,
+                         "speed": float(os.environ.get("ELEVENLABS_SPEED", p["speed"]))}  # ~0.9 for elders
         if os.environ.get("TTS_FALLBACK", "sarvam") != "none":  # a failed clause is spoken by Sarvam instead
             from .sarvam import SarvamTTS
             self.fallback = SarvamTTS()

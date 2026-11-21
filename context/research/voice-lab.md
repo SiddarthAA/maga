@@ -93,3 +93,37 @@ Owner: `voice`. Sid said `shubh_enhi_companion` sounds seductive and breathy. Th
 | ElevenLabs | 4,375 of 10,000 free characters | the cap I worked to was 8,000 |
 | treg/Gemini | $0.035 of $1.00 | |
 | OpenAI | under $1 | `gpt-transcribe` round trips and `gpt-audio-1.5` judging |
+
+## Round 6: the ElevenLabs demo shortlist (DECISIONS 50)
+
+**Constraint:** the account is still on the **free tier**. Library voices return 402 through the API, even after adding them to the account, and voice design returns 403. So the shortlist is ElevenLabs' premade voices, and the Indian library voices stay as previews in the lab until Sid tops up. No new accounts were made.
+
+**Shortlist:** the lab's best premade voices on the fast models, tuned side by side on the greeting. For each voice the audio LLM compared the base settings, speed 0.9, the other model at speed 0.9, and stability 0.85 / similarity 0.9 / speed 0.9, 3 rounds each; the full scores are in `el_demo_tune.json`. All four rendered the 5 demo lines (d1 greeting, d2 medicine reminder, d3 scam warning, d4 the Dolo 650 health answer, d5 the emergency call offer). They're marked `shortlist: elevenlabs-round6` with `pick` el-son-1/2 and el-daughter-1/2 in the manifest.
+
+| Pick | Voice | Model | Settings | Tuning fit / breathy | **TTFA p50 (10 runs)** |
+|---|---|---|---|---|---|
+| el-son-1 | George | eleven_flash_v2_5 | stability 0.85, similarity 0.9, speed 0.9 | 0.83 / 0.50 | **286 ms** (p90 292) |
+| el-son-2 | Eric | eleven_flash_v2_5 | stability 0.7, similarity 0.75, speed 0.9 | 0.67 / 0.33 | 319 ms (p90 341) |
+| el-daughter-1 | Alice | eleven_flash_v2_5 | stability 0.85, similarity 0.9, speed 0.9 | 0.75 / 0.25 | **281 ms** (p90 293) |
+| el-daughter-2 | Sarah | eleven_multilingual_v2 | stability 0.7, similarity 0.75, speed 0.9 | 0.83 / 0.25 | 308 ms (p90 333) |
+| (reference) | Sarvam rahul_hi_conversational | bulbul:v4-flash | pace 0.9, temperature 0.3 | n/a | 400 ms (p90 424) |
+
+**TTFA** means: the reminder line handed to `tts.stream()` from our server, until the first PCM byte. Each run then barges in (`aclose`), so the clause is never cached and every run hits the API.
+
+**Tuning notes:**
+- The tuning judgements are noisy (3 rounds of 5 clips each); Sid's ear decides.
+- On multilingual_v2, George was judged airy and breathy (0.58-0.75); on flash he was warmer.
+- For Eric, stability 0.85 / similarity 0.9 made him husky (breathy 0.75), so he keeps the base settings at speed 0.9.
+- For Sarah on flash, speed 0.9 made her husky and intimate (0.92). On multilingual_v2 she's calm and warm, and the base and speed 0.9 versions were judged close (0.92 vs 0.83).
+
+**Plumbing, checked live:**
+- `TTS_PROVIDER=elevenlabs` (or `sarvam`) plus `ELEVENLABS_VOICE_ID=george|eric|alice|sarah` switches the voice, model and settings with one variable. A raw voice id (e.g. a library voice after the top-up) also works, with flash and speed 0.9 by default.
+- `normalize_for_tts` ran on the way to ElevenLabs: "Metformin 500 mg" was sent as "मेटफॉर्मिन पाँच सौ एमजी,".
+- Clause streaming: 2 clauses for that line.
+- The cache: a repeat played in 0 ms with no API call.
+- Barge-in: `aclose` closes the HTTP stream and never starts the next clause; there's an offline test (`test_barge_in`) and the same path ran 50 times live.
+- ElevenLabs characters used: 4,850 of 10,000 in total (flash and turbo cost 0.5 per character).
+
+**Recommendation:** **George (el-son-1) as the demo voice.** He was the best male in the lab final and in tuning, has the lowest male TTFA (286 ms), and isn't breathy on flash. **Alice (el-daughter-1)** is the daughter, at the same latency. Sarah on multilingual_v2 is the warmer-judged alternative if Sid prefers her by ear.
+
+Caveat: all four are US/UK voices speaking Hindi. If Sid tops up, try the Indian library voices first (Amit Gupta – Warm and Sympathetic, Raju – Clear, Natural and Warm; Devi, Aisha for the daughter): `ELEVENLABS_VOICE_ID=<id>` on flash, with no code change.

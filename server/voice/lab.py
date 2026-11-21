@@ -26,7 +26,16 @@ SENT = {  # fully Devanagari (DECISIONS #33), plus one raw mixed-script copy of 
     "s2mix": "माँ, आपके phone पर एक message आया है जिसमें OTP माँगा गया है। किसी को मत बताइए। मैं Ravi भैया को WhatsApp पर बता देता हूँ।",
 }
 ALL = list(SENT)
-# the daughter set: the same lines with the 'मैं' verbs in the feminine
+# Round 6 demo lines (DECISIONS 50): all Devanagari, English words transliterated
+DEMO = {
+    "d1": "नमस्ते माँ, मैं मगा हूँ। आज आप कैसी हैं? खाना खाया?",
+    "d2": "माँ, रात की दवाई का समय हो गया। मेटफॉर्मिन पाँच सौ लीजिए।",
+    "d3": "माँ, अभी जो मैसेज आया है वो धोखा लग रहा है। किसी को ओटीपी, पिन या पैसे मत दीजिए। मैं रवि भैया को बता देता हूँ।",
+    "d4": "हाँ माँ, डोलो छह सौ पचास बीपी की गोली के साथ ले सकती हैं। दिन में चार से ज़्यादा मत लीजिए, और बुखार तीन दिन रहे तो डॉक्टर को दिखाइए।",
+    "d5": "माँ, घबराइए मत, मैं यहीं हूँ। क्या मैं रवि भैया को या एम्बुलेंस को फ़ोन लगा दूँ?",
+}
+SENT.update(DEMO)
+# the daughter set: the same lines with the 'मैं' verbs in the feminine (SENT includes the demo lines)
 SENT_F = {k: v.replace("बता देता हूँ", "बता देती हूँ").replace("लगा देता हूँ", "लगा देती हूँ") for k, v in SENT.items()}
 
 # --- Sarvam -------------------------------------------------------------------
@@ -146,6 +155,25 @@ PICKS = [("bulbul:v4-flash", "rahul_hi_conversational", {"pace": 0.9, "temperatu
          ("bulbul:v4-flash", "kavya_hi_conversational", {"pace": 1.0}),
          ("bulbul:v4-flash", "shubh_hi_customer", {"pace": 1.0})]
 BATCHES["picks"] = lambda: [job("sarvam", m, v, sid, **st) for m, v, st in PICKS for sid in ALL]
+
+# Round 6: the ElevenLabs demo shortlist (free tier = premade voices; the lab's best on the fast models)
+EL_SHORT = {"george": "eleven_flash_v2_5", "eric": "eleven_flash_v2_5", "alice": "eleven_flash_v2_5",
+            "sarah": "eleven_multilingual_v2"}
+EL_OTHER = {"eleven_flash_v2_5": "eleven_multilingual_v2", "eleven_multilingual_v2": "eleven_flash_v2_5"}
+# the tuned config per shortlisted voice (side-by-side judging of el-demo-tune, el_demo_tune.json)
+EL_PICK = {
+    "george": ("eleven_flash_v2_5", {"stability": 0.85, "similarity_boost": 0.9, "speed": 0.9}),
+    "eric": ("eleven_flash_v2_5", {"speed": 0.9}),
+    "alice": ("eleven_flash_v2_5", {"stability": 0.85, "similarity_boost": 0.9, "speed": 0.9}),
+    "sarah": ("eleven_multilingual_v2", {"speed": 0.9}),
+}
+BATCHES["el-demo"] = lambda: [job("elevenlabs", m, v, sid, **{**EL_BASE, **st})
+                              for v, (m, st) in EL_PICK.items() for sid in DEMO]
+BATCHES["el-demo-tune"] = lambda: [
+    job("elevenlabs", m, v, "d1", **{**EL_BASE, **st}) for v, m0 in EL_SHORT.items()
+    for m, st in ((m0, {"speed": 0.9}), (EL_OTHER[m0], {"speed": 0.9}),
+                  (m0, {"speed": 0.9, "stability": 0.85, "similarity_boost": 0.9}))]
+
 
 
 def slug(j) -> str:

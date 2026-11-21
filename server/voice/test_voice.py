@@ -142,6 +142,39 @@ def test_sessions():
     assert out == [("openai", "openai")] * 5 and stt._breaker_until > 0 and opened["translate"] <= 5, (out, opened)
 
 
+def test_barge_in():
+    """Closing tts.stream mid-clause (backend cancels it on barge_in) closes the provider stream, never starts the
+    next clause, and doesn't cache the half-spoken clause."""
+    import tempfile
+    from pathlib import Path
+    import voice.common as vc
+    vc.CACHE = Path(tempfile.mkdtemp())
+    log = []
+
+    class Slow(vc.ClauseTTS):
+        name, model, voice = "fake", "m", "v"
+
+        async def _api(self, text, lang, voice):
+            log.append(("start", text))
+            try:
+                for _ in range(10):
+                    await asyncio.sleep(0.01)
+                    yield bytes(640)
+            finally:
+                log.append(("closed", text))
+
+    async def run():
+        async def text():
+            yield "पहला वाक्य है। दूसरा वाक्य है।"
+        g = Slow().stream(text(), "hi-IN", None, session="test")
+        await anext(g)              # first audio...
+        await g.aclose()            # ...then she barges in
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+    assert log == [("start", "पहला वाक्य है।"), ("closed", "पहला वाक्य है।")], log
+    assert not list(vc.CACHE.iterdir())
+
+
 def test():
     # first clause goes out at the first comma; later ones wait for sentence ends
     assert asyncio.run(_clauses(["हाँ माँ, ", "रवि का फ़ोन ", "आया था। ", "वो कल आएगा, शाम को, ", "पक्का।"])) == \
@@ -183,3 +216,5 @@ if __name__ == "__main__":
     print("caption checks ok")
     test_sessions()
     print("session checks ok")
+    test_barge_in()
+    print("barge-in check ok")
