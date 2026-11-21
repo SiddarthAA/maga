@@ -43,7 +43,7 @@ Audio is **16 kHz mono PCM s16le**, both directions, in binary frames. Everythin
 | `tool` | `id`, `name`, `args` | Run this device action and reply with `tool_result` (or `screen`/`image`) |
 | `confirm` | `id`, `question` | Critical point: ask her out loud and on screen, then reply with `tool_result` `{ok, data:{confirmed}}` |
 | `alert` | `severity: "info"\|"attention"\|"critical"`, `text` | Shown in the family UI. Guardian warnings to her arrive as `say` |
-| `state` | `status: "listening"\|"thinking"\|"speaking"\|"acting"` | Drives the big button's animation |
+| `state` | `status: "idle"\|"listening"\|"thinking"\|"speaking"\|"acting"`, optional `window_ms` | Drives the big button. **After a turn the server sends `idle`** and the app stops streaming mic audio until her next tap or wake word. It sends `listening` (with `window_ms`, default 6000) only when Maga just asked her something (a confirm, the emergency questions, a clarifying question); the app then listens for that window and returns to idle if she says nothing. **Never auto-listen after media starts** (`play_youtube`, `open_app` to a media app) |
 
 ## Tools
 
