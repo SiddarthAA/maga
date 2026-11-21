@@ -2,7 +2,7 @@
 
 ## Live status (updated by lead at every check-in)
 
-**Last update:** 2026-11-21 ~5:00 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
+**Last update:** 2026-11-21 ~5:05 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
 
 | Vertical | Worktree | State | Next |
 |---|---|---|---|
@@ -11,7 +11,7 @@
 | voice | `builders-26-sidd-voice` | **Done.** Sarvam realtime STT (English pivot plus native captions, keyterms, pause-tolerant endpointing), bulbul TTS `shubh_enhi_companion` with clause streaming and a cache; fallbacks: Polly for TTS, OpenAI gpt-transcribe + gpt-5.4-mini for STT (recovers mid-turn socket drops). STT final 0.38-0.43 s with end_of_speech (1.42 s on VAD); TTS first byte ~245 ms; ~₹4 of 500 Sarvam used | Sid picks the voice by ear (`server/data/voice_samples/*.wav`, one line in `.env`) |
 | brain | `builders-26-sidd-brain` | **On main:** OpenAI gateway (gpt-5.4-mini fast, gpt-5.5 strong, keepalive), pointing via `[POINT:n]` (18/19, 0.71 s). **Scam guard: P 0.98 / R 0.93 (F1 0.96)** on a held-out 400 of 1,580 Indian scam SMS, rules alone P 0.78 / R 0.32; guard p50 875 ms | Finish the auto loop, confirmation gate, emergency path |
 | context | `builders-26-sidd-context` | **Done.** Maga set: recall 0.98 at 574 tokens, answer accuracy 82% vs full context 80% at 3,070 tokens (vector 63%, keyword 71%). LoCoMo-10 (1,536 q): recall 0.66 at 579 tokens vs vector 0.58, QA 45% vs full context 52% at 24k tokens. retrieve p50 3.3 / p95 4.4 ms; 100k memories p50 36 ms. `bench/context/results/RESULTS.md` + 6 charts | Optional: ack-routing chart, multi-run judge |
-| frontend | `builders-26-sidd-frontend` | **Core + wake word done (emulator):** elder screen, hold-to-talk sends end_of_speech, captions, barge-in, Clicky arc pointer that answers only on her tap, confirm card and floating orb over other apps, SMS guardian, family side (long-press title, PIN 1234), REST gallery, 'Hey Maga' on-device (sherpa-onnx; 2/8 synthetic triggers, so tap stays primary). Real-stack 'call Ravi' turn works on the emulator | Polish; Pixel pass with Sid; landing page |
+| frontend | `builders-26-sidd-frontend` | **Done:** elder screen, hold-to-talk sends end_of_speech, captions, barge-in, floating orb and caption bubble over other apps, Clicky arc pointer that answers only on her tap, confirm card, SMS guardian, family side (long-press title, PIN 1234), REST gallery, 'Hey Maga' (2/8 synthetic triggers, so tap stays primary), thinking watchdog, **landing page draft `landing/index.html`**. Demo helpers: `--es pcm <clip>` and `--es tool '{...}'` | Pixel pass with Sid; wake word tuned on Sid's real clips; caption bug (voice is on it) |
 
 **Decided:** English + Hindi; a Sarvam chain with an English pivot; a standard voice; our own SQLite context engine; Kotlin + Compose; Clicky-on-Android UX (DECISIONS 9-24). **Feature order after the core:** Clicky pointing → scam SMS guardian → 'Hey Maga' wake word → auto-mode cab booking (DECISIONS 25-29: alerts via Telegram plus the app, demo on the Pixel, placeholder family data until the demo, OpenAI as the default LLM). **Telegram:** @MagaNotifyBot is connected (token and chat ID in `.env`; a test alert was delivered; the backend picks it up on its next start). **Waiting on Sid:** Pixel adb connection (~5 PM).
 
