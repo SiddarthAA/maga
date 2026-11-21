@@ -84,3 +84,15 @@ Data: `Ridham115/indian-scam-sms-synthetic-audited` (CC-BY-4.0; 1,580 SMS, 797 s
 - **Design change from this eval:** weak rules (KYC/PAN/Aadhaar + update, lottery words, electricity cut) also fire on genuine bank notices and chat (most of the 73 rule false positives), so they are now a fallback verdict only when the LLM is down. Strong rules (OTP/PIN asked for, remote-access apps, `.apk`/raw-IP/shortener links, digital arrest, "enter PIN to receive", relative in trouble + money) stay final.
 - Honesty note: the LLM prompt was rewritten after reading misses on the seed-7 sample (where it scored P 0.99 / R 0.97), so the table reports a held-out sample drawn from rows outside it. The data is synthetic (LLM-generated, partly audited) and has no Kannada.
 - Remaining misses: EMI/outage notices labelled scam that look official, and urgent HR/interview messages the model calls suspicious.
+
+## Pointing from a screenshot (thin trees)
+
+Same launcher screen (`bench/phone/pointing/home.png`, 1080x2400 sent as 576x1280 JPEG q80, Clicky's rule), 10 targets, no element list, `[POINT:x,y:hint]` in screenshot px mapped back by `w/576`:
+
+| Model | Hits | Full reply p50 |
+|---|---|---|
+| gpt-5.4-mini | 1/10 | 1.07 s |
+| gpt-5.5 | **9/10** | 2.93 s |
+| Sonnet 5.5 (earlier prompt that still offered `#n`) | 9/10 | 2.86 s |
+
+The only miss for the big models is "where's today's date" (answered `[DONE]`, arguably right). Two fixes came out of this: with an empty list the models invented element ids, so a thin tree (<3 nodes) now gets an explicit "point in pixels" line; and thin-tree pointing goes to the strong model. Trees with real nodes stay on gpt-5.4-mini (18/19, 0.71 s to the tag).

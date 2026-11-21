@@ -430,8 +430,13 @@ class LLMBrain:
             content = [{"text": f"GOAL: {goal}\nStep {step}. Steps so far: {'; '.join(done[-3:]) or 'none'}\nScreen:\n{scr.render(s)}"}]
             if size:
                 content.append({"image": shot})
+                if len(s.get("nodes") or []) < 3:  # thin tree: element ids would be guesses, so ask for pixels only
+                    content.append({"text": f"This screen has no usable element list. Point with [POINT:x,y:hint] in pixels "
+                                            f"of the {size[0]}x{size[1]} screenshot (origin top-left)."})
             buf, tag, hl = "", None, None
-            async for ev in self._llm(turn.session, self.point_model, system, [{"role": "user", "content": content}], [],
+            # pixel pointing from a screenshot: gpt-5.4-mini hit 1/10, gpt-5.5 9/10 (brain.md), so thin trees use the strong model
+            model = self.strong if size and len(s.get("nodes") or []) < 3 else self.point_model
+            async for ev in self._llm(turn.session, model, system, [{"role": "user", "content": content}], [],
                                       purpose="point", max_tokens=200):
                 if isinstance(ev, ToolCall):
                     continue

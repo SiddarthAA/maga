@@ -7,6 +7,7 @@ import asyncio, statistics as st, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench/phone"))
+ARGS, sys.argv = sys.argv[1:], sys.argv[:1]  # point_test reads sys.argv[1] as its data dir
 import point_test as p  # noqa: E402
 
 from brain import brain as B, llm, screen as scr  # noqa: E402
@@ -41,4 +42,4 @@ async def main(models):
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1:] or ["gpt-5.4-mini", "gpt-5.5", "gpt-5.4-nano", "us.anthropic.claude-sonnet-5-5"]))
+    asyncio.run(main(ARGS or ["gpt-5.4-mini", "gpt-5.5", "gpt-5.4-nano", "us.anthropic.claude-sonnet-5-5"]))
