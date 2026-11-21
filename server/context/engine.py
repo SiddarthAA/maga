@@ -58,14 +58,14 @@ create table if not exists mention(entity integer not null, fact integer not nul
 create table if not exists edge(src integer not null, rel text, dst integer not null, fact integer);
 """
 
-IMPORTANCE = {"medication": 5, "person": 4, "doctor": 4, "condition": 4, "relation": 4, "routine": 4, "preference": 3,
+IMPORTANCE = {"action": 2, "medication": 5, "person": 4, "doctor": 4, "condition": 4, "relation": 4, "routine": 4, "preference": 3,
               "fact": 3, "event": 3, "dose_event": 3, "episode": 2}
 # shared in a household file (the family graph); everything else is personal
 SHARED_KINDS = {"person", "relation", "doctor"}
 TAU = {"episode": 30 * DAY, "event": 14 * DAY, "turn": 7 * DAY}  # recency decay; other kinds don't decay
-PROFILE_ORDER = {"medication": 0, "person": 1, "doctor": 2, "condition": 3, "routine": 4}
+PROFILE_ORDER = {"medication": 0, "person": 1, "doctor": 2, "condition": 3, "routine": 4, "preference": 5}
 CHANNELS = ("dense", "bm25", "entity", "graph", "time")
-DATED = {"episode", "event", "turn", "dose_event"}
+DATED = {"episode", "event", "turn", "dose_event", "action"}
 TITLES = {"dr", "mr", "mrs", "ms", "aunty", "aunti", "uncle", "ji", "sahab", "sir", "madam"}
 
 # --- text normalization -------------------------------------------------------
@@ -138,9 +138,12 @@ INTENTS = {
                      profile=("medication",), doses=True),
     "health": dict(budget=550, kinds={"condition", "doctor", "medication", "dose_event", "episode", "event", "fact"},
                    profile=("condition", "doctor"), doses=True),
-    "routine": dict(budget=400, kinds={"routine", "preference", "medication", "event", "fact"}, profile=("routine",)),
-    "conversational": dict(budget=650, profile=(), recent=True),
+    "routine": dict(budget=400, kinds={"routine", "preference", "medication", "event", "fact"},
+                    profile=("routine", "preference")),
+    "conversational": dict(budget=650, profile=(), recent=True, now=True),
     "general": dict(budget=None, profile=("medication", "person", "routine"), recent=True),
+    # "वो वाला वीडियो", "do that again", "the link Siddarth sent": the exact past action and its ref first
+    "reference": dict(budget=350, kinds={"action", "episode", "preference"}, profile=(), actions=True),
 }
 R_HOWTO_Q = _fset("how kaise kaisa tarika कैसे तरीका")
 R_DEVICE = _fset("""wifi vifi bluetooth settings setting volume brightness whatsapp camera torch flashlight screen font
@@ -151,6 +154,11 @@ R_MED = _fset("""medicine medicines medication tablet tablets pill pills dose da
 R_HEALTH = _fset("""doctor dr health pain dard sugar bp pressure diabetes cholesterol fever bukhar dizzy chakkar checkup
  hospital clinic appointment report test sick unwell bimar बीमार दर्द डॉक्टर शुगर बुखार चक्कर अस्पताल""")
 R_ROUTINE = _fset("routine schedule daily every usually habit roz rozana hamesha रोज़ रोज हमेशा")
+R_AGAIN = _fset("again dobara dubara phirse wahi vahi same वही दोबारा दुबारा")
+R_THAT = _fset("vo voh wo woh that us उस वो वह")
+R_WALA = _fset("wala wali vala vali वाला वाली वाले")
+R_SENT = _fset("sent bheja bheji forward forwarded भेजा भेजी")
+R_REFTHING = _fset("video link song gaana bhajan movie photo message place cab vidio वीडियो लिंक गाना भजन")
 PROTOTYPES = {
     "call": ["Call my son", "Phone Ravi", "Dial the doctor's number", "What is Lakshmi's phone number?"],
     "medicine": ["Which tablet do I take at night?", "Did I take my medicine?", "What is my sugar medicine dose?"],
@@ -161,11 +169,19 @@ PROTOTYPES = {
 }
 
 
+def is_reference(s: set[str]) -> bool:
+    """'do that again', 'वो वाला वीडियो', 'जो कल देखा था', 'पिछली बार वाला', 'the link Siddarth sent'."""
+    return bool(s & R_AGAIN or (s & R_WALA and (s & R_THAT or s & T_LAST)) or ({"jo", "जो"} & s and s & EPISODIC)
+                or (s & R_REFTHING and (s & R_SENT or s & R_THAT and s & EPISODIC)))
+
+
 def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
     """Rules on the folded query; None means 'ask the prototypes' (needs the query embedding)."""
     s = set(toks)
     if s & R_HOWTO_Q and s & R_DEVICE and not s & R_MED:
         return "howto"
+    if is_reference(s):
+        return "reference"
     if s & R_MED:
         return "medicine"
     episodic = bool(s & (EPISODIC | T_JUST | T_YESTERDAY | T_TODAY | set(WEEKDAYS))) and not s & T_HABIT
@@ -316,6 +332,8 @@ class NS:
             self.profile_rows = sorted((f for f in range(len(rows)) if self.kind[f] in PROFILE_ORDER and not self.old[f]),
                                        key=lambda f: (-self.imp[f], PROFILE_ORDER[self.kind[f]], f))
             self.doses = [f for f in range(len(rows)) if self.kind[f] == "dose_event"]
+            self.actions = sorted((f for f in range(len(rows)) if self.kind[f] == "action"), key=lambda f: -self.when[f])
+            self.routines = [f for f in range(len(rows)) if self.kind[f] in ("routine", "preference") and not self.old[f]]
             self.E = (np.vstack([np.frombuffer(r[9], np.float32) for r in rows]) if rows
                       else np.zeros((0, embedder().dim), np.float32))
             ents = self.db.execute("select id, name from entity order by id").fetchall()
@@ -630,6 +648,13 @@ class Engine:
                 taken.add((owner, f))
             return True
 
+        if route and spec.get("now"):  # "Now: Saturday 7:05 AM. Usual around now: Morning bhajans (6 am)."
+            it = self._now_item(sources, now)
+            if it:
+                add(it, user, None, budget)
+        if route and spec.get("actions"):  # the exact past action, with its ref (video id/url, contact, link)
+            for it, owner, f in self._past_actions(per, toks, rng, q, now):
+                add(it, owner, f, budget)
         if route and intent == "call":  # the person she means, phrased from her side: "Amma is your wife. Phone: ..."
             for it, owner, f in self._contact_cards(per, user, now):
                 add(it, owner, f, budget)
@@ -675,6 +700,55 @@ class Engine:
         pack = ContextPack(items=items, tokens=used)
         pack.ids, pack.trace = ids, dict(trace)
         return pack
+
+    def _past_actions(self, per, toks: list[str], rng, q, now: float, k: int = 3):
+        """Rank her recent actions: recency, topic (query similarity + keyword hit + named entity), the time window
+        she said ('kal', 'subah'), and the kind of thing she means (video/link/call/place)."""
+        s = set(toks)
+        want = {t for t, ws in REF_TYPES.items() if s & ws}
+        for label, owner, ns, ranked, ents in per:
+            if label != "personal" or not ns.actions:
+                continue
+            acts = [f for f in ns.actions[:300] if ns.when[f] <= now]
+            if not acts:
+                continue
+            sim = ns.E[acts] @ q if q is not None else np.zeros(len(acts), np.float32)
+            lo, hi = float(sim.min()), float(sim.max())
+            hit = set(ranked.get("bm25", ())) | {f for e in ents for f in ns.ent_facts.get(e, ())}
+            scored = []
+            for i, f in enumerate(acts):
+                m = ns.meta[f]
+                ref = m.get("ref") or {}
+                age_h = max(0.0, now - ns.when[f]) / 3600
+                sc = 0.35 / (1 + age_h / 24) + 0.35 * ((sim[i] - lo) / (hi - lo) if hi > lo else 0) + 0.2 * (f in hit)
+                if rng and rng[0] <= ns.when[f] < rng[1]:
+                    sc += 0.3
+                if want and _ref_type(m.get("tool"), ref) in want:
+                    sc += 0.25
+                scored.append((sc, f))
+            for sc, f in sorted(scored, reverse=True)[:k]:
+                yield self._item(ns, f, sc), owner, ns.ids[f]
+
+    def _now_item(self, sources, now: float) -> ContextItem | None:
+        """'Now: Saturday 07:05 AM. Usual around now: ...' from routines and learned preferences whose time matches."""
+        d = datetime.fromtimestamp(now)
+        hour = d.hour + d.minute / 60
+        part = next((p for p, (a, b) in PART_HOURS.items() if a <= hour < b), "night")
+        usual = []
+        for label, owner, ns in sources:
+            if label == "member" or not ns.ids:
+                continue
+            for f in ns.routines:
+                m, text = ns.meta[f], ns.text[f]
+                days = {WEEKDAYS[t] for t in fold(text) if t in WEEKDAYS}
+                if days and d.weekday() not in days:
+                    continue
+                h = _hour_of(" ".join(map(str, [m.get("times") or "", m.get("schedule") or "", m.get("time") or ""])) or text)
+                if (h is not None and abs(h - hour) <= 1.5) or (m.get("part") == part and ns.kind[f] == "preference"):
+                    usual.append(str(m.get("title") or text)[:90])
+        if not usual:
+            return None
+        return ContextItem(f"Now: {d:%A %I:%M %p}. Usual around now: {'; '.join(usual[:3])}.", "now", "now", 1.0)
 
     def _contact_cards(self, per, user: str, now: float):
         """One card per person the question resolves to: that person's defining entry, preferring the asker's own
@@ -766,6 +840,10 @@ class Engine:
             raise ValueError("empty write")
         kw = meta.get("keywords") or ""
         kw = " ".join(kw) if isinstance(kw, list) else str(kw)
+        if kind == "action":  # the words she'll use to point back at it: "video", "link", "gaana", the channel
+            t = _ref_type(meta.get("tool"), meta.get("ref") or {})
+            kw = " ".join([kw, *{"youtube": ["video", "वीडियो", "gaana", "bhajan"], "link": ["link", "लिंक"],
+                                 "maps": ["place", "map", "jagah"], "contact": ["call", "phone"]}.get(t, [])]).strip()
         src = stable or meta.get("src") or meta.get("source")
         observed = _ts(meta.get("ts")) or time.time()
         vf, vt = _ts(meta.get("valid_from")), _ts(meta.get("valid_to"))
@@ -814,7 +892,83 @@ class Engine:
                             db.execute("insert or ignore into alias(norm, entity) values(?,?)",
                                        (f"{who}|{' '.join(fold(w))}", ent))
             ns.dirty = True
+        if kind == "action":
+            self._learn(tenant, user, ns)
         return fid
+
+    def _learn(self, tenant: str, user: str, ns: NS, min_count: int = 3) -> None:
+        """Preferences from repetition: the same video/channel/cab type/contact 3+ times becomes a preference fact
+        with a confidence and the usual part of the day, superseding its previous version as the count grows."""
+        rows = ns.db.execute("select meta, observed from fact where kind='action' and superseded_by is null "
+                             "order by id desc limit 500").fetchall()
+        groups: dict[tuple, list] = defaultdict(list)
+        for raw, ts in rows:
+            m = json.loads(raw or "{}")
+            tool, ref, args = m.get("tool") or "", m.get("ref") or {}, m.get("args") or {}
+            for what, val in (("item", ref.get("title") or args.get("query") or args.get("name")),
+                              ("channel", ref.get("channel")), ("type", args.get("type"))):
+                if val:
+                    groups[(tool, what, str(val))].append(ts)
+        for (tool, what, val), tss in groups.items():
+            n = len(tss)
+            if n < min_count:
+                continue
+            hours = [datetime.fromtimestamp(t).hour for t in tss]
+            parts = [next((p for p, (a, b) in PART_HOURS.items() if a <= h < b), "night") for h in hours]
+            top = max(set(parts), key=parts.count)
+            part = top if parts.count(top) / n >= 0.6 else None
+            conf = round(min(0.95, 0.5 + 0.1 * n), 2)
+            noun = {"play_youtube": ("watch" if what == "item" else "videos from"), "book_cab": "book",
+                    "call_contact": "call"}.get(tool, "use")
+            obj = f"'{val}'" if what == "item" else (f"{val} cabs" if what == "type" else val)
+            text = (f"{user} likes to {noun} {obj}" + (f" on YouTube" if tool == "play_youtube" else "")
+                    + (f", usually in the {part}" if part else "") + f" (seen {n} times; confidence {conf}).")
+            key = re.sub(r"\W+", "-", f"{tool}-{what}-{val}".lower())[:80]
+            old = ns.db.execute("select text from fact where src=? and superseded_by is null", (f"preference:learned-{key}",)).fetchone()
+            if old and old[0] == text:
+                continue
+            self.write_sync(tenant, user, text, "preference",
+                            {"id": f"learned-{key}", "learned": True, "confidence": conf, "part": part, "count": n,
+                             "importance": 2.5 + conf, "scope": "personal", "title": text[:-1]})
+
+    def list(self, tenant: str, user: str, kind: str | None = None, q: str | None = None, limit: int = 50) -> list[dict]:
+        """The son's memory editor: live facts for this person (her file + the household's), newest first, or
+        best match first when q is given. id = '<scope>:<fact id>' for forget_id()."""
+        out = []
+        if q:
+            p = self.retrieve_sync(tenant, user, q, 10**6, profile=False, recent=0, route=False, k=limit, log=False)
+            hid = self.household_of(tenant, user)[0]
+            for (owner, fid), it in zip(p.ids, p.items):
+                if fid is not None and (not kind or it.kind == kind):
+                    scope = "household" if owner.startswith("household-") else "personal"
+                    out.append({"id": f"{scope}:{fid}", "kind": it.kind, "text": it.text, "score": it.score,
+                                "source": it.source, "scope": scope, "ts": None})
+            return out[:limit]
+        for owner, scope in self._files(tenant, user):
+            ns = self.ns(tenant, owner)
+            sql = ("select id, kind, text, coalesce(valid_from, observed), src from fact where superseded_by is null"
+                   + (" and kind=?" if kind else "") + " order by id desc limit ?")
+            for fid, k, text, ts, src in ns.db.execute(sql, (kind, limit) if kind else (limit,)):
+                out.append({"id": f"{scope}:{fid}", "kind": k, "text": text, "ts": ts, "source": src or f"fact:{fid}",
+                            "scope": scope})
+        return sorted(out, key=lambda r: -(r["ts"] or 0))[:limit]
+
+    def forget_id(self, tenant: str, user: str, id: str) -> bool:
+        """Hide one fact (from list()); it stays in the file for audit."""
+        scope, _, fid = str(id).partition(":")
+        owner = dict((sc, o) for o, sc in self._files(tenant, user)).get(scope)
+        if not owner or not fid.isdigit():
+            raise ValueError(f"bad memory id {id!r}")
+        ns = self.ns(tenant, owner)
+        with ns.lock, _tx(ns.db) as db:
+            n = db.execute("update fact set superseded_by=0, valid_to=coalesce(valid_to, ?) where id=?",
+                           (time.time(), int(fid))).rowcount
+            ns.dirty = True
+        return n > 0
+
+    def _files(self, tenant: str, user: str) -> list[tuple[str, str]]:
+        hid = self.household_of(tenant, user)[0]
+        return [(user, "personal")] + ([(f"household-{hid}", "household")] if hid else [])
 
     def _member_named(self, tenant: str, name: str) -> str | None:
         key = " ".join(fold(name))
@@ -917,6 +1071,46 @@ class Engine:
             mark(f"{tenant}/{user}", "context_write_error", 0, error=repr(e)[:200])
 
 
+REF_TYPES = {"youtube": _fset("video vidio youtube song gaana bhajan movie chalisa वीडियो गाना भजन"),
+             "link": _fset("link url website message लिंक"), "contact": _fset("call phone baat कॉल फ़ोन"),
+             "maps": _fset("map maps place cab auto ride route rasta jagah जगह रास्ता कैब")}
+PART_HOURS = {"morning": (4, 12), "afternoon": (12, 16), "evening": (16, 21), "night": (21, 28)}
+
+
+def _ref_type(tool, ref: dict) -> str:
+    t = str(ref.get("type") or tool or "").lower()
+    return next((k for k in REF_TYPES if k in t), "contact" if "call" in t else ("maps" if "cab" in t else t))
+
+
+def _hour_of(text: str) -> float | None:
+    m = re.search(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b", text.lower()) or re.search(r"\b(\d{1,2}):(\d{2})\b", text)
+    if not m:
+        return None
+    h = int(m.group(1)) % 24 + int(m.group(2) or 0) / 60
+    if m.lastindex == 3 and m.group(3) == "pm" and h < 12:
+        h += 12
+    return h
+
+
+def _action_text(user: str, meta: dict) -> str:
+    """'Played "Shree Hanuman Chalisa" (T-Series) on YouTube [ref youtube id=AETFvQonfV8 url=...]'."""
+    tool, args, ref = str(meta.get("tool") or "action"), meta.get("args") or {}, meta.get("ref") or {}
+    title = ref.get("title") or args.get("query") or args.get("name") or ref.get("query") or ""
+    verb = {"play_youtube": "Played", "call_contact": "Called", "open_link": "Opened the link", "open_maps": "Looked up",
+            "book_cab": "Booked a cab to", "open_photos": "Showed photos of", "open_app": "Opened"}.get(tool, tool)
+    where = {"play_youtube": " on YouTube"}.get(tool, "")
+    text = f"{user}: {verb} '{title}'{where}".rstrip()
+    if ref.get("channel"):
+        text += f" ({ref['channel']})"
+    if ref.get("from"):
+        text += f", sent by {ref['from']}"
+    if args.get("type"):
+        text += f", {args['type']}"
+    refs = " ".join(f"{k}={ref[k]}" for k in ("type", "id", "url", "query", "contact_id") if ref.get(k))
+    res = meta.get("result")
+    return text + (f" [ref {refs}]" if refs else "") + (f" -> {res}" if isinstance(res, str) and res else "") + "."
+
+
 def _compact(text: str, limit: int = 300) -> str:
     """One conversation in ~75 tokens: her lines and the actions first, Maga's replies only if room is left."""
     lines = [x.strip() for x in text.splitlines() if x.strip()]
@@ -943,6 +1137,8 @@ def _describe(user: str, kind: str, meta: dict) -> str:
         s += f", {g('food')}" if g("food") else ""
         s += f", for {g('purpose')}" if g("purpose") else ""
         return s + (f"; prescribed by {meta['prescribed_by']}." if g("prescribed_by") else ".")
+    if kind == "action" and (g("tool") or g("ref")):
+        return _action_text(user, meta)
     if kind == "dose_event" and g("medication"):
         when = _ts(meta.get("ts"))
         at = f" at {datetime.fromtimestamp(when):%I:%M %p on %a %d %b}" if when else ""

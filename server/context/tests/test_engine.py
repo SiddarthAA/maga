@@ -165,3 +165,39 @@ def test_relation_words_resolve_for_the_asker():
     import bench
     for order, r in bench.relation_cases().items():
         assert r["top1"] == 1.0 and r["asker_phrasing"] == 1.0, (order, r["misses"])
+
+
+def test_actions_references_learned_preferences_now_and_memory_view(tmp_path):
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    day = lambda d, h, m=0: time.mktime((2026, 11, d, h, m, 0, 0, 0, -1))  # noqa: E731
+    yt = lambda vid, title, ch: {"tool": "play_youtube", "args": {"query": title},  # noqa: E731
+                                 "ref": {"type": "youtube", "id": vid, "title": title, "channel": ch,
+                                         "url": f"https://youtu.be/{vid}"}}
+    w = eng.write_sync
+    w("t", "amma", "", "routine", {"id": "r1", "title": "Morning bhajans", "schedule": "every day at 7 am"})
+    for d in (18, 19, 20):
+        w("t", "amma", "", "action", yt("AETFvQonfV8", "Shree Hanuman Chalisa", "T-Series") | {"ts": day(d, 7, 5)})
+    w("t", "amma", "", "action", yt("x9Lata", "Lata Mangeshkar old songs", "Saregama") | {"ts": day(20, 18)})
+    w("t", "amma", "", "action", {"tool": "open_link", "ts": day(21, 9),
+                                  "ref": {"type": "link", "url": "https://example.org/temple-timings", "title": "Temple timings",
+                                          "from": "Siddarth"}})
+    now = day(21, 19)
+    # "वो वाला वीडियो जो कल शाम देखा था" -> yesterday evening's video, with its id
+    p = eng.retrieve_sync("t", "amma", "वो वाला वीडियो जो कल शाम देखा था, फिर से लगाओ", 800, now=now)
+    assert p.trace["intent"] == "reference" and "id=x9Lata" in p.items[0].text
+    p = eng.retrieve_sync("t", "amma", "open the link Siddarth sent", 800, now=now)
+    assert p.trace["intent"] == "reference" and "temple-timings" in p.items[0].text
+    p = eng.retrieve_sync("t", "amma", "play the Hanuman Chalisa again", 800, now=now)
+    assert "id=AETFvQonfV8" in p.items[0].text
+    # three plays -> a learned preference with the part of day
+    prefs = [r for r in eng.list("t", "amma", kind="preference")]
+    assert any("Hanuman Chalisa" in r["text"] and "morning" in r["text"] for r in prefs)
+    # the Now item at 7:05 on a conversational question
+    p = eng.retrieve_sync("t", "amma", "what should we do now?", 800, now=day(21, 7, 5))
+    assert p.trace["intent"] == "conversational" and any(i.kind == "now" and "bhajans" in i.text for i in p.items)
+    # memory view + forget by id
+    rows = eng.list("t", "amma", kind="routine")
+    assert rows and rows[0]["scope"] == "personal" and eng.forget_id("t", "amma", rows[0]["id"])
+    assert not eng.list("t", "amma", kind="routine")
