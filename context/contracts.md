@@ -115,6 +115,9 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 - If her app isn't connected: state `offline` with a plain message; nothing is queued silently.
 - Every step is a `steps` line in plain English for the dashboard ('Opened Uber', 'Set drop: Temple', 'Picked Uber Auto, ₹140-190', 'Waiting for your OK').
 
+- **Onboarding (DECISIONS 55):** app → server `{type:'onboard', step}` with `step` in `mic | accessibility | notifications | overlay | voice_test` (also `welcome`, `done`); the server speaks brain's `onboard_<line>` where `accessibility`→`onboard_screen` and `voice_test`→`onboard_test`; the app falls back to its own TTS if no `say` arrives within 1.5 s. `POST /v1/tenants/{t}/users/{u}/onboarding {step, done}` uses the same step names (the server also accepts `screen`/`test_voice`); GET returns all five.
+- **Task banner:** server → app `{type:'task', id, title, state}` (`title` in her language, e.g. 'मंदिर की गाड़ी'; `state` as in the task) on every state change of a family task; the app shows 'सिद्धार्थ की ओर से: <title>', then 'सिद्धार्थ से पूछ रहा हूँ…' at needs_approval.
+
 ### Maga's voice per parent (DECISIONS 54)
 
 - Per-user setting `maga_voice: "son" | "daughter"` (default `"son"`), set by the son in the web app's Care settings (`PATCH /users/{u}/settings`).
