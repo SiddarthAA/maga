@@ -198,6 +198,17 @@ html.film .a3-line { opacity: 0; }
 .trio figure { margin: 0; display: grid; gap: 12px; justify-items: center; text-align: center; font-size: 14px; color: var(--text-muted); }
 .trio figure:nth-child(2) { transform: translateY(-24px); }
 
+/* The parent app's speaking state, rebuilt in HTML (so the story's son is the one being called). */
+.speak { position: absolute; inset: 0; background: var(--cotton); color: var(--indigo); padding: 16% 8% 0; font-family: var(--hindi); container-type: inline-size; }
+.speak p { margin: 0; }
+.speak .hi-head { font-weight: 600; font-size: 13cqw; line-height: 1.1; }
+.speak .hi-date { margin-top: 3%; font-size: 6.5cqw; color: var(--muted-ink); }
+.speak .said { margin-top: 12%; padding: 8% 7%; border-radius: 9cqw; background: var(--paper); box-shadow: 0 0 0 1px var(--stone); }
+.speak .q { font-size: 6.5cqw; color: var(--muted-ink); }
+.speak .a { margin-top: 5%; font-weight: 600; font-size: 9cqw; line-height: 1.25; }
+.speak .mic { display: block; width: 46%; aspect-ratio: 1; margin: 16% auto 0; border-radius: 999px; background: var(--marigold); box-shadow: 0 0 0 4cqw rgba(227,155,45,.25), 0 0 0 8cqw rgba(227,155,45,.12); }
+.speak .hi-say { margin-top: 12%; text-align: center; font-weight: 600; font-size: 8cqw; }
+
 /* Numbers */
 .numbers { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-top: 28px; }
 .stat { padding: 22px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); }
@@ -239,13 +250,16 @@ footer { padding: 32px 24px 48px; background: var(--night); color: rgba(250,247,
 footer p { margin: 4px 0; }
 
 @media (max-width: 860px) {
-  .part, .part.flip { grid-template-columns: 1fr; }
+  .part, .part.flip { grid-template-columns: minmax(0, 1fr); }
+  .trio .phone { --pw: calc((100vw - 48px - 20px) / 3); }
   .part.flip > :first-child { order: 0; }
   .numbers, .safety { grid-template-columns: 1fr; }
   .bars div { grid-template-columns: 7.5em 1fr 3em; font-size: 14px; }
-  .pair div { grid-template-columns: 7.5em 1fr 5.5em; font-size: 14px; }
+  .pair div { grid-template-columns: 6.4em 1fr 7em; font-size: 14px; }
+  .bars div { grid-template-columns: 8.5em 1fr 3em; }
   .trio { gap: 10px; }
   .trio figure:nth-child(2) { transform: none; }
+  .stack .frame + .frame { left: 0; }
 }
 </style>
 </head>
@@ -382,13 +396,17 @@ footer p { margin: 4px 0; }
         <p>One big button. She speaks Hindi, English or both, and Maga answers in her language.</p>
         <ul>
           <li><strong>Shows her where to tap</strong> with a marigold arrow, so she learns her own phone.</li>
-          <li><strong>Does small things when she asks:</strong> calls Ravi, plays bhajans, opens Priya&rsquo;s photos.</li>
+          <li><strong>Does small things when she asks:</strong> calls Siddarth, plays bhajans, opens Priya&rsquo;s photos.</li>
           <li><strong>Guards her:</strong> reads incoming messages for scams and alerts the family in an emergency.</li>
         </ul>
       </div>
       <div class="trio">
         <figure><div class="phone"><div class="screen"><img src="img/pointer.webp" alt="Maga pointing at a row in Settings" width="600" height="1333" loading="lazy"></div></div><figcaption>Points</figcaption></figure>
-        <figure><div class="phone"><div class="screen"><img src="img/call.webp" alt="Maga replying: ठीक है माँ, रवि को फ़ोन लगा रहा हूँ।" width="600" height="1333" loading="lazy"></div></div><figcaption>Does</figcaption></figure>
+        <figure><div class="phone"><div class="screen"><div class="speak" role="img" aria-label="Maga replying to सिद्धार्थ को फ़ोन लगाओ: ठीक है माँ, सिद्धार्थ को फ़ोन लगा रहा हूँ।">
+          <p class="hi-head" lang="hi">नमस्ते, अम्मा</p><p class="hi-date" lang="hi">शनिवार, 21 नवंबर</p>
+          <div class="said"><p class="q" lang="hi">&ldquo;सिद्धार्थ को फ़ोन लगाओ&rdquo;</p><p class="a" lang="hi">ठीक है माँ, सिद्धार्थ को फ़ोन लगा रहा हूँ।</p></div>
+          <span class="mic"></span><p class="hi-say" lang="hi">मगा बोल रहा है</p>
+        </div></div></div><figcaption>Does</figcaption></figure>
         <figure><div class="phone"><div class="screen"><img src="img/scam.webp" alt="A scam warning in Hindi" width="600" height="1333" loading="lazy"></div></div><figcaption>Guards</figcaption></figure>
       </div>
     </article>
@@ -407,7 +425,7 @@ footer p { margin: 4px 0; }
     <article class="part">
       <div>
         <h2>Experts, when a question needs one</h2>
-        <p>An expert reads a few trusted sources well and may do only a few things. Health &amp; Medicine knows her prescriptions and NHS, MedlinePlus and Wikipedia pages on her medicines; it informs and never prescribes. Siddarth can make a new one from a few links in about a minute, and it tests itself against the plain model before it goes live.</p>
+        <p>An expert reads a few trusted sources well and may do only a few things. Health &amp; Medicine knows her prescriptions and NHS, MedlinePlus and Wikipedia pages on her medicines; it informs and never prescribes. Siddarth can make a new one from a few links, in under a minute and a half in our tests, and it tests itself against the plain model before it goes live.</p>
         <div class="pair" role="img" aria-label="Health and Medicine expert against plain GPT-5.5: correct 59% to 88%, cites a source 28% to 100%">
           <div><span>Correct</span><span class="two"><i style="--v:59%"></i><i class="ours" style="--v:88%"></i></span><b>59% to 88%</b></div>
           <div><span>Cites a source</span><span class="two"><i style="--v:28%"></i><i class="ours" style="--v:100%"></i></span><b>28% to 100%</b></div>
@@ -415,13 +433,13 @@ footer p { margin: 4px 0; }
         <div class="key"><span>Plain GPT-5.5</span><span class="ours">Health &amp; Medicine expert</span></div>
         <p class="src"><a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/experts/health/RESULTS.md">40 questions, 21 in Hindi, judged by GPT-5.5: bench/experts/health</a></p>
       </div>
-      <div class="frame narrow"><img src="img/app-expert.webp" alt="An expert made from the web app, with its before and after scores by kind of question" width="560" height="900" loading="lazy"></div>
+      <div class="frame narrow"><img src="img/app-expert.webp" alt="The Health and Medicine expert in the web app: what it knows, what it may do, and its scores against the plain model" width="520" height="840" loading="lazy"></div>
     </article>
 
     <article class="part flip" aria-labelledby="ctx">
       <div>
         <h2 id="ctx">The right few facts, at the right time</h2>
-        <p>Under Maga is our own context engine. For each question it picks the few facts that matter (who Ravi is, which tablet is at night, what she watched yesterday) from a shared family memory and her own, on the laptop, with no network call.</p>
+        <p>Under Maga is our own context engine. For each question it picks the few facts that matter (who Siddarth is, which tablet is at night, what she watched yesterday) from a shared family memory and her own, on the laptop, with no network call.</p>
         <div class="bars" role="img" aria-label="Answer accuracy on the household question set: Maga 92%, full context 81%, Mem0 73%">
           <div class="ours"><span>Maga&rsquo;s engine</span><i style="--v:92%"></i><b>92%</b></div>
           <div><span>Everything, every time</span><i style="--v:81%"></i><b>81%</b></div>
