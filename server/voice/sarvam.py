@@ -16,8 +16,10 @@ import logging
 import os
 import random
 import time
+from contextlib import AsyncExitStack, aclosing
 from typing import AsyncIterator
 
+import httpx
 from sarvamai import AsyncSarvamAI
 from sarvamai.types.realtime_audio_input import RealtimeAudioInput
 from sarvamai.types.realtime_end import RealtimeEnd
@@ -34,7 +36,9 @@ PAIR_GRACE = 0.4   # s to wait for the second socket's final before using what w
 
 
 def _client() -> AsyncSarvamAI:
-    return AsyncSarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"])
+    # long keepalive: httpx's default 5 s drops the TLS connection between turns (~150 ms back on every reply)
+    http = httpx.AsyncClient(timeout=30, limits=httpx.Limits(keepalive_expiry=600))
+    return AsyncSarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"], httpx_client=http)
 
 
 class SarvamSTT:
@@ -59,8 +63,9 @@ class SarvamSTT:
                   sample_rate="16000", silence_duration_ms=str(self.silence_ms),
                   keyterms=json.dumps(keyterms[:50], ensure_ascii=False) if keyterms else None)
         connect = self.client.speech_to_text_realtime_streaming.connect
-        async with connect(mode="translate", **kw) as en, connect(mode="transcribe", **kw) as hi:
-            both = (en, hi)
+        async with AsyncExitStack() as stack:  # open both sockets in parallel (~300 ms handshake each)
+            en, hi = both = await asyncio.gather(*(stack.enter_async_context(connect(mode=m, **kw))
+                                                   for m in ("translate", "transcribe")))
 
             async def push(pcm: bytes):
                 now = time.perf_counter()
@@ -195,12 +200,13 @@ class SarvamTTS:
         try:
             while (item := await q.get()) is not None:
                 clause, t0 = item
-                async for pcm in self._synth(clause, lang, voice):
-                    if first:
-                        mark(session, "tts_first_byte", (time.perf_counter() - t0) * 1000, provider="sarvam",
-                             model=self.model, chars=len(clause))
-                        first = False
-                    yield pcm
+                async with aclosing(self._synth(clause, lang, voice)) as audio:  # barge-in closes the HTTP stream
+                    async for pcm in audio:
+                        if first:
+                            mark(session, "tts_first_byte", (time.perf_counter() - t0) * 1000, provider="sarvam",
+                                 model=self.model, chars=len(clause))
+                            first = False
+                        yield pcm
             await task  # re-raise if the text iterator failed
         finally:
             task.cancel()
@@ -211,14 +217,15 @@ class SarvamTTS:
             yield path.read_bytes()
             return
         out, carry = bytearray(), b""
-        async for b in self.client.text_to_speech.convert_stream(
+        async with aclosing(self.client.text_to_speech.convert_stream(
             text=text, language_code=lang, speaker=voice, model=self.model, pace=self.pace,
             speech_sample_rate=16000, output_audio_codec="linear16",
-        ):
-            b, carry = _even(carry + b)
-            if b:
-                out += b
-                yield b
+        )) as chunks:
+            async for b in chunks:
+                b, carry = _even(carry + b)
+                if b:
+                    out += b
+                    yield b
         path.write_bytes(bytes(out))  # only reached when the clause synthesized completely
 
     async def ack(self, lang: Lang = "hi-IN", text: str | None = None) -> bytes:
@@ -227,7 +234,9 @@ class SarvamTTS:
         return b"".join([b async for b in self._synth(text, lang, self.voice)])
 
     async def warm(self, lang: Lang = "hi-IN", phrases: list[str] | None = None) -> None:
-        """Pre-synthesize the acknowledgements (one API call each, the first time ever; free afterwards)."""
+        """Open the TLS connection and pre-synthesize the acknowledgements (one API call each the first time ever,
+        free afterwards). Call once at startup."""
+        await self.client._client_wrapper.httpx_client.httpx_client.get("https://api.sarvam.ai/")  # 404, warms TLS
         for p in phrases or ACKS.get(lang, []):
             await self.ack(lang, p)
 

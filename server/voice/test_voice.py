@@ -20,7 +20,7 @@ def test():
         ["Dr. Sharma ne 2.5 mg bola.", "Theek hai?"]
     assert cut("abc", True) is None
     assert asyncio.run(_clauses(["बिना किसी विराम के " * 20])) and len(asyncio.run(_clauses(["क " * 200]))) >= 2
-    assert ends_with_filler("प्रिया से कहना कि और") and ends_with_filler("ravi ko bolo toh...")
+    assert ends_with_filler("प्रिया से कहना कि और।") and ends_with_filler("प्रिया से कहना कि और") and ends_with_filler("ravi ko bolo toh...")
     assert not ends_with_filler("दूध ले आए।") and not ends_with_filler("")
     assert peak(b"\x00\x80" + b"\xff\x7f") == 32768 and peak(b"") == 0
     print("voice offline checks ok")

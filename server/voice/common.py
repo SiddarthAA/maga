@@ -78,5 +78,5 @@ def peak(pcm: bytes) -> int:
 
 
 def ends_with_filler(text: str) -> bool:
-    words = re.findall(r"[\wऀ-ॿ]+", text.lower())
+    words = re.findall(r"[\w\u0900-\u0963\u0966-\u097F]+", text.lower())  # Devanagari minus the dandas
     return bool(words) and words[-1] in FILLERS

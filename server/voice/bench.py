@@ -1,7 +1,7 @@
 """Live voice measurements (spends a little Sarvam credit; Polly makes the clips).
 
     cd server && uv run --env-file ../.env python -m voice.bench stt [--keyterms]
-    cd server && uv run --env-file ../.env python -m voice.bench tts
+    cd server && uv run --env-file ../.env python -m voice.bench tts [--fresh]
 Clips are synthesized once with Polly (Kajal, hi-IN, 16 kHz) into server/data/voice_clips/ and reused.
 """
 from __future__ import annotations
@@ -109,9 +109,13 @@ async def llm_like(text: str):  # ~4-char tokens every 25 ms, like a streaming L
         yield text[i:i + 4]
 
 
-async def run_tts():
-    from . import make_tts
+async def run_tts(fresh: bool):
+    from . import common, make_tts
+    if fresh:  # measure the API again without spending the shared cache
+        import tempfile
+        common.CACHE = Path(tempfile.mkdtemp())
     tts = make_tts()
+    await tts.warm("hi-IN")
     for label in ("first run (API)", "second run (cache)"):
         fb, tot = [], []
         for i, r in enumerate(REPLIES):
@@ -123,7 +127,6 @@ async def run_tts():
             tot.append((time.perf_counter() - t0) * 1000)
             print(f"  {label} #{i}: first audio {first:.0f} ms after first token, {n / 32000:.1f} s audio, done {tot[-1]:.0f} ms")
         print(f"TTS {label}: first audio after first LLM token p50 {statistics.median(fb):.0f} ms (min {min(fb):.0f}, max {max(fb):.0f})")
-    await tts.warm("hi-IN")
     ts = []
     for _ in range(20):
         t = time.perf_counter()
@@ -134,4 +137,4 @@ async def run_tts():
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "stt"
-    asyncio.run(run_stt("--keyterms" in sys.argv) if what == "stt" else run_tts())
+    asyncio.run(run_stt("--keyterms" in sys.argv) if what == "stt" else run_tts("--fresh" in sys.argv))
