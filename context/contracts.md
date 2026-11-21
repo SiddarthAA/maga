@@ -106,6 +106,15 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 - **Context X-ray:** the engine records every `retrieve()` it serves: `engine.traces(tenant, user, limit=20) -> [{id, ts, query, intent, budget, used_tokens, latency_ms, items:[{id, kind, text, score, scope, why}], skipped:int, known_facts:int, known_tokens:int}]` (`known_*` = everything this user's retrieve could have drawn on, so 'reads N of M tokens' is measured) (`why` = which signal found it: bm25 | vector | graph | recent | profile | now). Kept in the user's engine file, last 200 per user.
   - Backend: `GET /v1/tenants/{t}/users/{u}/context-traces?limit=` → that list. Web shows it per conversation turn (match by ts) and on its own page.
 
+### Family tasks: the son asks, Maga does it on her phone (DECISIONS 55)
+
+- **Web → backend:** `POST /v1/tenants/{t}/users/{u}/tasks {expert:'ride'|'youtube'|'groceries'|'medicine', request:str, asker}` → 202 `{task}`. Examples: 'book Amma an auto to the temple', 'play Hanuman Chalisa on her phone', 'remind her about Metformin now', 'order her usual milk and atta'.
+- `GET /v1/tasks/{task}` → `{id, user, expert, request, state, steps:[{ts, text}], approval?, result?, error?}`; `state` is `queued | running | needs_approval | done | declined | failed | offline`. `GET /v1/tenants/{t}/users/{u}/tasks?limit=` lists the recent ones.
+- `POST /v1/tasks/{task}/approve {approved: bool}`: the son's answer at the critical point.
+- **Her phone (brain runs it in her live session, `origin='family'`):** Maga first tells her in one calm line ('माँ, सिद्धार्थ ने आपके लिए मंदिर की गाड़ी बुक करवाई है। मैं कर देता हूँ।'), then runs the expert flow on her phone (auto mode). At the critical point (Book, Pay) the approval goes to **the son** (state `needs_approval`, with `approval:{question, detail, fare?}`), not to her; her screen shows 'सिद्धार्थ से पूछ रहा हूँ…'. On approve: it taps, then tells her and the son the result (trip, plate, ETA / order total). On decline: it stops and tells her kindly. Medicine: 'remind now' runs the reminder flow, and 'mark taken' is the son's own dose entry. YouTube plays straight away with no approval.
+- If her app isn't connected: state `offline` with a plain message; nothing is queued silently.
+- Every step is a `steps` line in plain English for the dashboard ('Opened Uber', 'Set drop: Temple', 'Picked Uber Auto, ₹140-190', 'Waiting for your OK').
+
 ### Maga's voice per parent (DECISIONS 54)
 
 - Per-user setting `maga_voice: "son" | "daughter"` (default `"son"`), set by the son in the web app's Care settings (`PATCH /users/{u}/settings`).
