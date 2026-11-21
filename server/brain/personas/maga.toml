@@ -3,8 +3,9 @@
 name = "Maga"
 # The guardian (the son): offered (never auto-dialled) in an emergency and named in fixed lines. Real names stay out of git:
 # set MAGA_GUARDIAN / MAGA_GUARDIAN_HI in .env for the real household (e.g. the seed.local.json son).
-guardian = "Ravi"
-guardian_hi = "रवि"
+# no hardcoded name: the household's son/daughter (her people notes), else MAGA_GUARDIAN(_HI), else these generic words
+guardian = "son"
+guardian_hi = "बेटे"
 default_user = "amma"
 own_packages = ["ai.maga.app"]  # Maga's own app: never the screen she means in instruct/auto mode
 system = """
@@ -108,6 +109,8 @@ onboard_overlay = "अब ऊपर दिखने वाली इजाज़
 onboard_test = "अब बटन दबाकर बोलिए: नमस्ते मगा।"
 onboard_done = "बहुत बढ़िया, {addr}! सब तैयार है। जब भी कुछ चाहिए, बस बटन दबाकर बोलिए।"
 dose_noted = "बहुत अच्छा {addr}, मैंने लिख लिया है।"
+dose_was_taken = "हाँ {addr}, आपने आज {at} {med} ले ली थी।"
+dose_not_logged = "{addr}, {med} अभी तक लिखी नहीं है। क्या आपने अभी ली? लिख दूँ?"
 
 [lines.en-IN]
 handover = "{addr}, this part is about money or a PIN, so please do it yourself. I've shown you the button."
@@ -165,6 +168,8 @@ onboard_overlay = "Now turn on display over other apps, {addr}, so I can stay wi
 onboard_test = "Now press the button and say: Hello Maga."
 onboard_done = "Well done, {addr}! Everything is ready. Whenever you need something, just press the button and speak."
 dose_noted = "Very good {addr}, I've noted it down."
+dose_was_taken = "Yes {addr}, you took your {med} today at {at}."
+dose_not_logged = "{addr}, {med} isn't noted yet. Did you just take it? Shall I note it?"
 
 # Hindi safety net: Latin words that slip into a hi-IN reply are rewritten in Devanagari before captions and TTS
 # (the prompt asks for Devanagari already). Keys are lowercase; keep it to words Maga actually says.
@@ -239,6 +244,19 @@ sugar = "शुगर"
 bp = "बीपी"
 diabetes = "डायबिटीज़"
 metformin = "मेटफॉर्मिन"
+amlodipine = "एम्लोडिपिन"
+telmisartan = "टेल्मिसार्टन"
+telma = "टेल्मा"
+atorvastatin = "एटोरवास्टैटिन"
+aspirin = "एस्पिरिन"
+ecosprin = "इकोस्प्रिन"
+glycomet = "ग्लाइकोमेट"
+eurepa = "यूरेपा"
+thyronorm = "थायरोनॉर्म"
+crocin = "क्रोसिन"
+digene = "डाइजीन"
+amma = "अम्मा"
+appa = "अप्पा"
 paracetamol = "पैरासिटामोल"
 dolo = "डोलो"
 bisleri = "बिसलेरी"

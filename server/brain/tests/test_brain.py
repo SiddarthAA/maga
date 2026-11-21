@@ -13,8 +13,8 @@ import pytest
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
     """Tests use the persona's fake family (Ravi) and never write run traces into server/data, whatever .env holds."""
-    for k in ("MAGA_GUARDIAN", "MAGA_GUARDIAN_HI"):
-        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("MAGA_GUARDIAN", "Ravi")  # the fake family's son (the persona itself has no name any more)
+    monkeypatch.setenv("MAGA_GUARDIAN_HI", "रवि")
     monkeypatch.setenv("MAGA_AUTO_RUNS", str(tmp_path / "auto_runs"))
 
 
@@ -743,7 +743,7 @@ def test_suggest_line(monkeypatch):
         assert "yes/no" in system and "माँ" in system
         yield "Amma, सुबह के भजन लगा दूँ?"
     monkeypatch.setattr(B.llm, "stream", stream)
-    assert asyncio.run(B.suggest_line("amma", "7 AM, she usually listens to bhajans")) == "Amma, सुबह के भजन लगा दूँ?"
+    assert asyncio.run(B.suggest_line("amma", "7 AM, she usually listens to bhajans")) == "माँ, सुबह के भजन लगा दूँ?"
 
     async def down(*a, **k):
         raise RuntimeError("x")
@@ -1358,3 +1358,63 @@ def test_fare_from_the_screen_and_task_result(monkeypatch):
     task = {"expert": "ride", "request": "book Amma an auto"}
     _task_run(monkeypatch, task, lambda c: ToolResult(c.id, True, next(seen3) if c.name == "read_screen" else {}), True, FakeRide(TEMPLE))
     assert task["result"] == {"ok": True, "state": "done", "reason": "Done."}
+
+
+DOSES = ContextPack([ContextItem("Today (amma): Amlodipine 5 mg - taken at 08:12 AM (due 08:00).", "dose_status", "d1", 1.0),
+                     ContextItem("Today (amma): Metformin 500 mg - not taken yet, due 21:00.", "dose_status", "d2", 1.0)])
+
+
+def test_dose_statement_without_question_mark_reads_the_log(monkeypatch):
+    def fn(model, tools, force, msgs):
+        raise AssertionError("dose statements never reach the free-form model")
+        yield
+    scripted(monkeypatch, fn)
+    # morning dose logged: say so (no new log entry)
+    out = _go(brain(), "I took this morning's medicine.", "मैंने सुबह वाली दवाई ली।", "auto", DOSES, lambda c: ToolResult(c.id, True))
+    assert out == ["हाँ माँ, आपने आज 08:12 AM एम्लोडिपिन 5 मिलीग्राम ले ली थी।"], out
+    # night dose not logged: ask, and log only on her yes
+    out = _go(brain(), "I already took the night one.", "रात की दवाई ली।", "auto", DOSES,
+              lambda c: ToolResult(c.id, True, {"confirmed": True} if c.name == "confirm" else {}))
+    assert names(out) == ["confirm", "say", "remember"] and "मेटफॉर्मिन" in out[0].args["question"] and \
+        out[2].args.get("medication") == "Metformin 500 mg", out
+    out = _go(brain(), "I already took it.", "मैंने दवाई ली।", "auto", DOSES, lambda c: ToolResult(c.id, True, {"confirmed": False}))
+    assert "remember" not in names(out)
+
+
+def test_guardian_comes_from_the_household(monkeypatch):
+    monkeypatch.delenv("MAGA_GUARDIAN")
+    monkeypatch.delenv("MAGA_GUARDIAN_HI")
+    p = B.persona("maga")
+    assert B.guardian(p) == "son" and B.guardian(p, True) == "बेटे"  # no family name known: generic, never 'Ravi'
+    fam = ContextPack([ContextItem("Siddarth is her son, phone +91 99999 00001, aliases: सिद्धार्थ", "person", "p1", 1.0)])
+    assert B.household_guardian(fam) == ("Siddarth", "सिद्धार्थ")
+
+    def fn(model, tools, force, msgs):
+        if len(msgs) == 1:
+            yield "माँ, आराम से बैठिए।"
+    scripted(monkeypatch, fn)
+    b = brain()
+
+    async def go():
+        t = Turn("maga", "amma", "s1", "I fainted", "hi-IN", 0, "मैं बेहोश हो गई थी")
+        out = []
+        async for x in b.respond(t, fam, "auto", Verdict("emergency", "fainted")):
+            out.append(x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", ToolResult(x.id, True, {"confirmed": True}))
+        return out
+    out = asyncio.run(go())
+    assert out[-1].name == "call_contact" and out[-1].args == {"name": "Siddarth"}, out
+    assert any(isinstance(x, ToolCall) and x.name == "confirm" and "सिद्धार्थ" in x.args["question"] for x in out)
+
+
+def test_old_emergency_is_over(monkeypatch):
+    seen = {}
+
+    def fn(model, tools, force, msgs):
+        seen["text"] = msgs[-1]["content"][0]["text"]
+        yield "माँ, मेटफॉर्मिन रात को खाने के बाद लेनी है।"
+    scripted(monkeypatch, fn)
+    old = ContextPack([ContextItem("Amma fainted at 3:10 AM; Maga alerted the family", "episode", "e1", 1.0)])
+    _go(brain(), "Tell me about my medicines", "मेरी दवाइयों के बारे में बताओ", "auto", old, lambda c: ToolResult(c.id, True))
+    assert "Any emergency in the notes above is over" in seen["text"]

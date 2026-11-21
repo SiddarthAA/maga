@@ -441,6 +441,32 @@ def wants_health(turn: Turn) -> bool:
     return bool(HEALTH_WORDS.search(text) and HEALTH_ASK.search(text)) and not DOSE_TAKEN.search(text) and not DOSE_STATUS.search(text)
 
 
+DOSE_SAY = re.compile(r"(दवा|दवाई|दवाइयाँ|गोली|गोलियाँ|टैबलेट|मेडिसिन)[^।?.]{0,20}?\s(ली|लिया|ले ली|खा ली|ली है|ली थी|लिया था)(?![\u0900-\u0963])|"
+                      r"\bi(?:'ve| have)? (already )?(took|taken|had) (it|them|my|the|today'?s|this morning'?s|tonight'?s)\b|"
+                      r"\balready took\b|\bi took (it|them)\b", re.I)
+_SLOT_WORDS = [(re.compile(r"सुबह|morning|breakfast", re.I), (5, 12)), (re.compile(r"दोपहर|afternoon|lunch", re.I), (12, 16)),
+               (re.compile(r"शाम|evening", re.I), (16, 20)), (re.compile(r"रात|night|dinner|bedtime", re.I), (19, 24))]
+_DOSE_LINE = re.compile(r"^Today \((?P<who>[^)]*)\): (?P<med>.+?) - (?P<st>taken(?: late)?|missed|not logged yet|not taken yet|no dose logged)"
+                        r"(?: at (?P<at>[\d:]+ ?[AP]M))?.*?(?:due (?P<due>[\d:, ]+))?\.?$")
+
+
+def dose_lines(context: ContextPack | None) -> list[dict]:
+    """Today's dose log from the context engine's dose_status items: [{med, status, at, due}]."""
+    out = []
+    for i in (context.items if context else []):
+        if i.kind == "dose_status" and (m := _DOSE_LINE.match(i.text.strip())):
+            due = re.search(r"due ([\d:, ]+)", i.text)
+            out.append({"med": m["med"].strip(), "status": "taken" if m["st"].startswith("taken") else
+                        "missed" if m["st"] == "missed" else "none", "at": (m["at"] or "").strip(), "due": due.group(1).strip() if due else ""})
+    return out
+
+
+def wants_dose_check(turn: Turn) -> bool:
+    """'मैंने आज की दवाई ली' / 'I already took it' with or without '?': a dose to check against the log first."""
+    text = f"{turn.text}\n{turn.native}"
+    return bool(DOSE_SAY.search(text) or DOSE_TAKEN.search(text) or DOSE_STATUS.search(text)) and not DOSE_NEXT.search(text)
+
+
 def took_dose(turn: Turn, context: ContextPack | None = None) -> bool:
     """'ले ली', 'हाँ खा ली', 'I took it': a medicine taken (bare phrases count; Maga only asks that about medicine)."""
     text = f"{turn.text}\n{turn.native}"
@@ -611,8 +637,26 @@ def lang_key(lang: str) -> str:
     return "hi-IN" if l.startswith("hi") else "kn-IN" if l.startswith("kn") else "en-IN"
 
 
+import contextvars
+
+_HOUSEHOLD = contextvars.ContextVar("household_guardian", default=None)  # (latin, devanagari) for this turn
+_SON = re.compile(r"^\s*(?:-\s*)?(?:\[[^\]]*\]\s*)?([A-Z][\w.]*(?:\s[A-Z][\w.]*)?)\b.{0,40}?\b(?i:son|daughter)\b")
+
+
+def household_guardian(context: ContextPack | None) -> tuple[str, str] | None:
+    """Her son/daughter from her people notes ('Siddarth is her son… aliases सिद्धार्थ'): (Latin name, Devanagari form)."""
+    for i in (context.items if context else []):
+        if i.kind in ("person", "relation", "profile") and (m := _SON.search(i.text)):
+            dev = _DEV_RUN.search(i.text)
+            return m.group(1), dev.group(0) if dev else m.group(1)
+    return None
+
+
 def guardian(p: dict, hindi: bool = False) -> str:
-    """The son's name (Latin for tool args, Devanagari for Hindi speech); MAGA_GUARDIAN(_HI) in .env override the persona."""
+    """The son's name: the household's son/daughter (set per turn from her people notes), else MAGA_GUARDIAN(_HI),
+    else the persona's generic word ('son' / 'बेटे'). Never a hardcoded name (Ravi was offered to a family without one)."""
+    if h := _HOUSEHOLD.get():
+        return h[1] if hindi else h[0]
     latin = os.environ.get("MAGA_GUARDIAN") or p.get("guardian", "")
     if not hindi:
         return latin
@@ -828,7 +872,9 @@ class LLMBrain:
         self._pushed: dict[str, tuple] = {}
         self._last_act: dict[str, float] = {}
         self._trace_path: dict[str, Path] = {}
-        self._last_out: dict[str, dict] = {}  # session -> the last auto loop's outcome (family tasks report it)
+        self._last_out: dict[str, dict] = {}
+        self._dev_names: dict[str, str] = {}  # medicine names learned from the experts' transliterator
+        self._learning = False  # session -> the last auto loop's outcome (family tasks report it)
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
         self.last_task: dict[tuple, tuple] = {}  # (tenant, user) -> (goal, app) of the last guide, for 'तुम ही कर दो'
@@ -1068,6 +1114,35 @@ class LLMBrain:
         except Exception as e:  # tracing must never break the run
             log.warning("auto trace failed: %r", e)
 
+    def _learn_names(self, context: ContextPack | None, p: dict) -> None:
+        """Medicine names in her notes that the Devanagari dictionary doesn't know: ask the experts' cached transliterator
+        in the background (one fast call per new name), so later Hindi replies say एम्लोडिपिन, not Amlodipine."""
+        names = set()
+        for i in (context.items if context else []):
+            if i.kind in ("medication", "dose_status") and (m := re.search(r"(?:\):\s*)?([A-Z][a-zA-Z]{3,})(?=\s+\d|\s*-|\s*\()", i.text)):
+                names.add(m.group(1))
+        todo = [n for n in names if n.lower() not in (p.get("deva") or {}) and n not in self._dev_names]
+        if not todo or self._learning:
+            return
+        try:
+            from experts.runtime import to_devanagari
+        except Exception:
+            return
+
+        async def go():
+            try:
+                got = await to_devanagari(todo)
+                self._dev_names.update({k: v for k, v in got.items() if v and v != k})
+            except Exception:
+                pass
+            finally:
+                self._learning = False
+        try:
+            asyncio.get_running_loop().create_task(go())
+            self._learning = True
+        except RuntimeError:
+            pass
+
     def cancel(self, session_or_task: str) -> None:
         """The son cancelled a family task (POST /v1/tasks/{id}/cancel): the running loop stops at its next step.
         Pass her session id (or the task id given to run_task)."""
@@ -1095,11 +1170,14 @@ class LLMBrain:
 
     async def respond(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
         buf, last, em, prev = "", None, verdict.risk == "emergency", ""
+        _HOUSEHOLD.set(household_guardian(context))
         self._expect[turn.session] = False
         p = persona(turn.tenant)
         hi = turn.lang.startswith("hi")
         try:
-            async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p, turn, names_hi(context, p)):
+            self._learn_names(context, p)
+            async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p, turn,
+                                            {**self._dev_names, **names_hi(context, p)}):
                 if isinstance(x, ToolCall):
                     em = em or (x.name == "alert_family" and x.args.get("severity") == "critical")  # incl. an expert red flag
                     if x.name in ACTION_TOOLS:
@@ -1131,6 +1209,9 @@ class LLMBrain:
             s += "\n" + EMERGENCY_NOTE.format(reason=verdict.reason, family=guardian(p)) + "\n"
         elif verdict.risk in ("scam", "suspicious"):
             s += "\n" + SCAM_NOTE.format(risk=verdict.risk, reason=verdict.reason) + "\n"
+        if verdict.risk != "emergency":
+            s += ("\n(Any emergency in the notes above is over: do not bring it back or keep telling her to rest or lie down. "
+                  "Answer only what she asks now.)\n")
         s += f'\nShe said: "{turn.text}"'
         if turn.native and turn.native != turn.text:
             s += f'\nHer exact words: "{turn.native}"'
@@ -1166,14 +1247,13 @@ class LLMBrain:
                 did.append(call.name)
                 await self._wait(call)
                 return
-            if verdict.risk == "safe" and took_dose(turn, context):  # 'ले ली': note it for the reminder loop and the son
-                yield (line := lines["dose_noted"])
-                said += line
-                call = ToolCall(_id(), "remember", {"fact": f"{turn.user} took their medicine at {time.strftime('%H:%M')} "
-                                                           f"(said: \"{turn.native or turn.text}\")", "kind": "dose_event", "taken": True})
-                yield call
-                did.append("remember")
-                await self._wait(call)
+            if verdict.risk == "safe" and wants_dose_check(turn) and (dose_lines(context) or not wants_dose_log(turn)):
+                # 'मैंने दवाई ली' / 'I took it' (STT drops the '?'): today's log first, then ask; questions with no log in the
+                # context go to the health expert's dose-log rules below
+                async for x in self._dose_check(turn, context, p, lines):
+                    said += x if isinstance(x, str) else ""
+                    yield x
+                did.append("dose_check")
                 return
             safe, key = verdict.risk == "safe", (turn.tenant, turn.user)
             enabled = self._enabled.get(turn.session) or enabled_experts(context)
@@ -1522,6 +1602,44 @@ class LLMBrain:
                 return
             async for x in self._screen(steps, settle=True, want=t[0]):
                 yield x
+
+    async def _dose_check(self, turn: Turn, context: ContextPack | None, p: dict, lines: dict):
+        """Her 'I took it' / 'did I take it' (STT drops the '?'): a pending reminder takes it as the answer; otherwise the
+        log decides. Logged taken -> say when; not logged -> ask 'shall I note it?' (a confirm; yes = a dose_event)."""
+        text = f"{turn.text}\n{turn.native}"
+        sit = " ".join(i.text for i in (context.items if context else []) if i.kind == "situation")
+        pending = re.search(r"दवाई ले ली\?|reminder", sit, re.I) and not re.search(r"ले ली\?'? -> (yes|no)", sit)
+        rows = dose_lines(context)
+        hours = next((rng for rx, rng in _SLOT_WORDS if rx.search(text)), None)
+        named = [r for r in rows if r["med"].split()[0].lower() in text.lower()]
+        def in_slot(r):
+            hh = [int(x.split(":")[0]) for x in re.findall(r"\d{1,2}:\d\d", r["due"])]
+            return any(hours[0] <= h < hours[1] for h in hh) if hours and hh else True
+        pick = named or [r for r in rows if in_slot(r)]
+        taken = [r for r in pick if r["status"] == "taken"]
+        if (pending and DOSE_TAKEN.search(text)) or (not rows and DOSE_TAKEN.search(text) and not DOSE_STATUS.search(text)):
+            yield lines["dose_noted"]  # the answer to the reminder (or no log to check): note it
+            c = ToolCall(_id(), "remember", {"fact": f"{turn.user} took their medicine at {time.strftime('%H:%M')} "
+                                                     f"(said: \"{turn.native or turn.text}\")", "kind": "dose_event", "taken": True})
+            yield c
+            await self._wait(c)
+            return
+        if taken:
+            r = taken[-1]
+            yield lines["dose_was_taken"].format(med=r["med"], at=r["at"] or "")
+            return
+        med = pick[0]["med"] if len(pick) == 1 else ""
+        q = ToolCall(_id(), "confirm", {"question": lines["dose_not_logged"].format(med=med).replace("  ", " ")})
+        yield q
+        if (a := await self._wait(q)).ok and a.data.get("confirmed"):
+            yield lines["dose_noted"]
+            c = ToolCall(_id(), "remember", {"fact": f"{turn.user} took {med or 'their medicine'} at {time.strftime('%H:%M')} "
+                                                     f"(said: \"{turn.native or turn.text}\")", "kind": "dose_event", "taken": True,
+                                             **({"medication": med} if med else {})})
+            yield c
+            await self._wait(c)
+        else:
+            yield lines["cancelled"]
 
     async def _ride(self, turn: Turn, r: dict, p: dict, lines: dict, approve=None, on_step=None, intro: bool = True):
         """Rides (DECISIONS 50): the expert's plan -> one calm line -> auto mode on the ride app -> stop at Book for her yes
@@ -1913,4 +2031,8 @@ async def suggest_line(user: str, nudge: str, lang: str = "hi-IN", tenant: str =
     text = " ".join(text.split()).strip('"')
     if not text:
         text = f"{w['addr']}, {nudge.rstrip('?.।')}?"
-    return deva(text, p) if key == "hi-IN" else text
+    if key == "hi-IN":
+        en = who(p, Turn(tenant, user, "suggest", "", "en-IN", 0))["addr"]
+        text = re.sub(rf"\b{re.escape(en)}\b", w["addr"], text, flags=re.I) if en else text
+        return deva(text, p)
+    return text
