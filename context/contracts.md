@@ -29,7 +29,7 @@ Audio is **16 kHz mono PCM s16le**, both directions, in binary frames. Everythin
 | `end_of_speech` | n/a | Optional hint from on-device VAD; the server endpoints on its own too |
 | `barge_in` | n/a | She started talking while Maga was speaking, so stop TTS |
 | `tool_result` | `id`, `ok: bool`, `data: {}` | After executing a device tool |
-| `screen` | `id`, `app`, `nodes: [{id, text, desc, cls, bounds:[l,t,r,b], clickable}]` | Answer to `read_screen`, for auto and instruct modes |
+| `screen` | `id`, `app`, `w`, `h`, `nodes: [{id, text, desc, cls, bounds:[l,t,r,b], clickable}]`, optional `jpeg_b64` | Answer to `read_screen`, for auto and instruct modes. Nodes are a **merged** list: one entry per clickable, labelled with its children's text, numbered `#n`. Add `jpeg_b64` (via `takeScreenshotOfWindow`, which excludes our overlay; long edge ≤1280 px) only when the tree is thin |
 | `notification` | `app`, `title`, `text`, `ts` | Guardian: every incoming message or notification |
 | `image` | `id`, `jpeg_b64` | Answer to `open_camera_and_capture` |
 
@@ -58,11 +58,15 @@ The brain calls these by name. **Device tools** go to the app as `tool`; **serve
 | `open_camera_and_capture` | device | `purpose` | Replies with `image` |
 | `read_screen` | device | n/a | Replies with `screen` (accessibility node tree) |
 | `ui_action` | device | `action: "tap"\|"type"\|"scroll"\|"back"\|"home"`, `node_id?`, `text?` | Auto mode. Never on a node the brain flagged as a payment or confirmation |
-| `highlight` | device | `node_id`, `hint` | Instruct mode: draws a ring around the node and shows the hint |
+| `highlight` | device | `node_id` **or** `x`,`y` (screen px), `hint` | Instruct mode, Clicky-style: an arrow flies to the target and a ring stays until she taps it. Prefer `node_id`; `x`,`y` from a screenshot are snapped to the nearest clickable node on the device |
 | `confirm` | device | `question` | The critical-point gate (also sent as a `confirm` frame) |
 | `alert_family` | server | `severity`, `summary` | |
 | `remember` | server | `fact` | Writes to the context engine |
 | `recall` | server | `query` | Explicit context lookup (most context is fetched automatically before the LLM runs) |
+
+### Pointing (instruct mode, from `context/research/clicky.md`)
+
+The brain decides the target **first**, from the merged node list, and emits `highlight(node_id=n, hint)` **before** it starts the spoken explanation, so the arrow is moving while Maga talks (the tag closed at 0.71 s on Sonnet 5.5 in our test; 19/19 hits from the tree alone). Never ask the model for 0-1000 normalized coordinates (it ignored that in testing); if a screenshot is the only signal, ask for pixels in the image's stated size.
 
 ## Python interfaces (`server/core/contracts.py`)
 
