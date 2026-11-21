@@ -890,6 +890,48 @@
    ],
    "cat": "quantity (safety)",
    "leak": "amma"
+  },
+  {
+   "user": "amma",
+   "q": "I already took it?",
+   "expect": [
+    "Today (amma): Amlodipine 5 mg - taken",
+    "Today (amma): Metformin 500 mg"
+   ],
+   "cat": "took it (confirmation)"
+  },
+  {
+   "user": "amma",
+   "q": "I took it",
+   "expect": [
+    "Today (amma): Metformin 500 mg"
+   ],
+   "cat": "took it (confirmation)"
+  },
+  {
+   "user": "amma",
+   "q": "ले ली",
+   "expect": [
+    "Today (amma): Metformin 500 mg"
+   ],
+   "cat": "took it (confirmation)"
+  },
+  {
+   "user": "amma",
+   "q": "मैंने खा ली",
+   "expect": [
+    "Today (amma): Metformin 500 mg"
+   ],
+   "cat": "took it (confirmation)"
+  },
+  {
+   "user": "appa",
+   "q": "haan le li",
+   "expect": [
+    "Today (appa): Atorvastatin 10 mg"
+   ],
+   "cat": "took it (confirmation)",
+   "leak": "amma"
   }
  ]
 }

@@ -173,7 +173,9 @@ R_MED = _fset("""medicine medicines medication medications tablet tablets pill p
  goli goliyan capsule syrup drops sachet vitamin leni lena metformin amlodipine atorvastatin telmisartan insulin thyroxine
  दवा दवाई दवाइयाँ गोली गोलियाँ टैबलेट खुराक""")
 # "kal raat wali li thi?": a dose question with no medicine word (took + which one / when)
-R_TOOK = _fset("li liya lii le khayi khaai khai taken took लिया ली खाई")
+R_TOOK = _fset("li liya lii le khayi khaai khai taken took ले ली लिया खाई खा")
+# "I already took it", "ले ली", "खा ली": nothing but a 'took' -> a dose confirmation, answer from today's log
+R_TOOK_FILLER = _fset("already it them that this have has had haan han ji yes maine hai haa पहले ही मैंने हाँ जी है")
 # "एक और ले लूँ?", "क्या मैं दो गोली ले लूँ?", "Should I take one more?": a dose-quantity question (safety!)
 R_TAKE = _fset("take taking have eat le lu lun loon lena kha khaa khau ले लूँ लूं लेलूँ खा खाऊँ खालूँ")
 R_QTY = _fset("another extra double more one two second ek aur do dabal एक और दो डबल दूसरी ज़्यादा ज्यादा")
@@ -214,6 +216,8 @@ def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
     if is_reference(s) and not (s & (R_HEALTH | R_MED) and not s & R_REFTHING):  # "my knee hurts again" is health
         return "reference"
     if s & R_MED or (s & R_TOOK and s & (R_WALA | T_YESTERDAY | T_TODAY | set(PARTS))):
+        return "medicine"
+    if s & R_TOOK and not s - R_TOOK - R_TOOK_FILLER - STOP:  # "I already took it?", "ले ली"
         return "medicine"
     episodic = bool(s & (EPISODIC | T_JUST | T_YESTERDAY | T_TODAY | set(WEEKDAYS))) and not s & T_HABIT
     if s & R_CALL and not episodic:

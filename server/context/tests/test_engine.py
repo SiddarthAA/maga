@@ -325,3 +325,21 @@ def test_dose_quantity_routes_to_medicine_and_emergencies_expire(tmp_path):
     cold = eng.retrieve_sync("t", "amma", "what were we talking about?", 800, now=at(21, 30)).render()
     assert "faint" in hot and "faint" not in cold  # 10 minutes later it's context; 2.5 hours later it isn't
     assert "faint" in eng.retrieve_sync("t", "amma", "why did I feel faint earlier?", 800, now=at(21, 30)).render()
+
+
+def test_took_it_routes_to_medicine_and_maga_lines_are_not_learned(tmp_path, monkeypatch):
+    from context import extract
+    from context.engine import classify
+    for q in ("I already took it?", "I took it", "ले ली", "खा ली", "haan le li"):
+        assert classify(fold(q)) == "medicine", q
+    assert classify(fold("I took a photo of the temple")) != "medicine"
+    seen = {}
+    monkeypatch.setattr(extract, "call", lambda user, kind, text, *a, **k: seen.setdefault("text", text) and {})
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    fid = eng.write_sync("t", "amma", "Conversation at 21:00:\namma: Who sent this message?\n"
+                         "Maga: Ravi ne bheja hoga, main Ravi ko call karun?\nAction: read_screen (ok)", "episode")
+    extract.enrich(eng, "t", "amma", fid)
+    assert "amma: Who sent this message?" in seen["text"] and "Action: read_screen" in seen["text"]
+    assert "Maga:" not in seen["text"] and "Ravi" not in seen["text"]  # her words and actions only

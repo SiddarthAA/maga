@@ -1,10 +1,10 @@
 {
- "n": 66,
+ "n": 71,
  "dose_logs": 55,
  "pass": 1,
- "tokens": 386.1515151515151,
- "p50": 12.480519013479352,
- "p95": 18.19325494579971,
+ "tokens": 390.0422535211268,
+ "p50": 12.293386971578002,
+ "p95": 17.674139002338052,
  "leaks": 0,
  "stale": 0,
  "by_cat": {
@@ -77,6 +77,11 @@
    "n": 6,
    "pass": 1,
    "tokens": 417.1666666666667
+  },
+  "took it (confirmation)": {
+   "n": 5,
+   "pass": 1,
+   "tokens": 441.4
   }
  },
  "rows": [
@@ -805,6 +810,61 @@
    "leaks": [],
    "intent": "medicine",
    "tokens": 449
+  },
+  {
+   "user": "amma",
+   "q": "I already took it?",
+   "cat": "took it (confirmation)",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 441
+  },
+  {
+   "user": "amma",
+   "q": "I took it",
+   "cat": "took it (confirmation)",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 441
+  },
+  {
+   "user": "amma",
+   "q": "ले ली",
+   "cat": "took it (confirmation)",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 439
+  },
+  {
+   "user": "amma",
+   "q": "मैंने खा ली",
+   "cat": "took it (confirmation)",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 449
+  },
+  {
+   "user": "appa",
+   "q": "haan le li",
+   "cat": "took it (confirmation)",
+   "ok": true,
+   "missing": [],
+   "stale": [],
+   "leaks": [],
+   "intent": "medicine",
+   "tokens": 437
   }
  ]
 }

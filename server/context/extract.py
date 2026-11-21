@@ -64,6 +64,7 @@ events (free text only): things that HAPPENED in this conversation. A dose she s
 ('मैंने दवाई ले ली', 'took my BP tablet') -> dose_taken/dose_missed with medication = the exact name from her
 medicines below (if she doesn't name it, the one due nearest to the recorded time). A call or visit ('Siddarth ka
 phone aaya tha', 'Lakshmi came over') -> call/visit with person = the name. text = one English sentence.
+Never record what the assistant (Maga) said, suggested or offered as a fact about her life.
 For structured records (person/routine/medication/preference): facts = [], relations = [] and events = []."""
 
 
@@ -135,7 +136,11 @@ def enrich(engine, tenant: str, user: str, fid: int, where: str | None = None) -
     with own.lock:
         own.fresh()
         meds = [own.text[f] for f in own.profile_rows if own.kind[f] == "medication"]
-    out = call(user, kind, text, observed, existing, meds)
+    # never learn from Maga's own lines: a wrong name she said ("offered to call Ravi") would feed itself back.
+    # Facts come from her lines and from tool/action lines only.
+    said = text if kind not in FREE_TEXT else "\n".join(
+        ln for ln in text.splitlines() if not re.match(r"\s*(maga|assistant)\s*:", ln, re.I))
+    out = call(user, kind, said, observed, existing, meds)
     user_for_writes = user
     user = where or user  # keywords/entities go to the file that holds the fact
     if out.get("keywords"):

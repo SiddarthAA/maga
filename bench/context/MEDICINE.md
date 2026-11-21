@@ -10,7 +10,7 @@ DECISIONS 57: medicine is one of the two demo cases. This set checks that the **
 - 55 dose logs over 7 days (taken, late, missed, nothing logged).
 - 'Now' is Sunday 21:30.
 
-**Questions:** 66 in English, Hinglish and Devanagari, asked as Amma, Appa or the son. Examples: 'aaj ki dawai li?', 'subah wali goli li?', 'kal raat wali li thi?', 'BP ki goli kab leni hai?', 'which tablet is for sugar', 'How many doses did Amma miss this week?'.
+**Questions:** 71 in English, Hinglish and Devanagari, asked as Amma, Appa or the son. Examples: 'aaj ki dawai li?', 'subah wali goli li?', 'kal raat wali li thi?', 'BP ki goli kab leni hai?', 'which tablet is for sugar', 'How many doses did Amma miss this week?'.
 
 **Scoring.** A question passes only if all of these hold:
 
@@ -20,7 +20,7 @@ DECISIONS 57: medicine is one of the two demo cases. This set checks that the **
 
 ## Result
 
-**100% of 66 questions** have every needed fact, at **386 tokens** per pack. Retrieval p50 is **12.5 ms** (p95 18.2 ms). There are **0 leaks** to the other parent and **0 stale doses**.
+**100% of 71 questions** have every needed fact, at **390 tokens** per pack. Retrieval p50 is **12.3 ms** (p95 17.7 ms). There are **0 leaks** to the other parent and **0 stale doses**.
 
 | category | questions | pass | tokens |
 |---|---|---|---|
@@ -38,11 +38,17 @@ DECISIONS 57: medicine is one of the two demo cases. This set checks that the **
 | son asks | 7 | 100% | 393 |
 | unseen | 10 | 100% | 373 |
 | quantity (safety) | 6 | 100% | 417 |
+| took it (confirmation) | 5 | 100% | 441 |
 
 ## Round 2: quantity questions and emergency expiry (e2e d82e822)
 
 - 'एक और ले लूँ?', 'क्या मैं दो गोली ले लूँ?' and 'Should I take one more?' routed to the call intent, with none of her medicines or today's doses in the pack (X-ray 0/3). 'take/le lu/kha lu' together with 'another/extra/double/one more/एक और/दो' now routes to medicine with today's log, ahead of the reference rule. The set has 6 more questions in the 'quantity (safety)' category.
 - Emergency carryover: an episode, event, action or fact about a fainting, chest pain or critical alert stays in packs for 30 minutes. After that it leaves the recent block and the ranked list unless the question is about health or mentions the emergency.
+
+## Round 3: 'I already took it' and assistant lines (e2e c6e7997)
+
+- 'I already took it?', 'I took it', 'ले ली', 'खा ली' (only a 'took', nothing else) routed to general chat with no dose log (X-ray 0/3). They now route to medicine with today's log. The set has 5 more questions in the 'took it (confirmation)' category.
+- Feedback loop: the background extraction no longer sees Maga's own lines. It learns only from her lines and from tool/action lines, so a wrong name Maga said ('offered to call Ravi') can't come back as a fact. The prompt also says so.
 
 ## Before and after
 
