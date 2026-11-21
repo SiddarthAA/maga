@@ -14,6 +14,7 @@ import os
 import re
 import time
 import uuid
+from collections import deque
 from contextlib import aclosing, suppress
 from time import perf_counter
 
@@ -26,14 +27,14 @@ from . import store
 
 log = logging.getLogger("api.session")
 
-DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open_camera_and_capture",
+DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open_camera_and_capture", "media_control",
                 "read_screen", "ui_action", "highlight"}
 TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60, "highlight": 30}  # highlight answers when she taps
 DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
 WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (DECISIONS #31)
-MEDIA_TOOLS = {"play_youtube", "open_app"}  # never re-open the mic after these: the room/video would be heard as her
+MEDIA_TOOLS = {"play_youtube", "open_app", "media_control"}  # never re-open the mic after these: the room/video would be heard as her
 YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक")
 NO = re.compile(r"\b(no|nope|don'?t|do not|cancel|stop|nahi|nahin|mat)\b|नहीं|नही|मत|रुको")
 LOUD = 800  # peak amplitude that counts as her voice (for ttfa's start point)
@@ -112,6 +113,63 @@ def peak(pcm: bytes) -> int:
     return max(max(a), -min(a)) if a else 0
 
 
+# --- situation: what Maga knows about right now (contracts.md 'Situation', DECISIONS #32) -------------
+
+QUIET_ACTIONS = {"read_screen", "highlight", "ui_action", "remember", "recall"}  # loop steps, not things she'd recall
+
+
+def short(text: str, n: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def did(call: ToolCall, r: ToolResult) -> str:
+    """One line per action, e.g. "played 'Hanuman Chalisa' on YouTube"."""
+    a = call.args or {}
+    s = {
+        "play_youtube": f"played '{a.get('query') or a.get('video_id', '')}' on YouTube",
+        "call_contact": f"called {a.get('name') or a.get('number', '')}",
+        "open_app": f"opened {a.get('package', '')}",
+        "open_photos": f"showed photos of {a.get('person') or a.get('album') or 'the family'}",
+        "media_control": f"media {a.get('action', '')}",
+        "open_camera_and_capture": f"took a photo ({a.get('purpose', '')})",
+        "confirm": f"asked '{short(a.get('question', ''), 50)}' -> {'yes' if r.data.get('confirmed') else 'no'}",
+        "alert_family": f"alerted the family ({a.get('severity', '')}): {short(a.get('summary', ''), 50)}",
+    }.get(call.name, f"{call.name} {short(json.dumps(a, ensure_ascii=False), 40)}")
+    return s if r.ok else f"{s} (failed: {short(r.data.get('error', ''), 30)})"
+
+
+class Situation:
+    """Per (tenant, user), so it survives a reconnect: the app in front, media state, last turns and actions."""
+    def __init__(self):
+        self.front: dict = {}
+        self.media: dict = {}
+        self.turns: deque = deque(maxlen=6)    # (her words in English, Maga's reply)
+        self.actions: deque = deque(maxlen=5)  # did() lines
+
+    def items(self) -> list[ContextItem]:
+        while len(text := "\n".join(out := self._lines())) > 800 and len(self.turns) > 1:
+            self.turns.popleft()  # ~200 tokens: drop the oldest turns first
+        return [ContextItem(t, "situation", "situation", 1.0) for t in out]
+
+    def _lines(self) -> list[str]:
+        out = []
+        if self.front:
+            out.append(f"On her screen now: {self.front.get('label') or self.front.get('app')} ({self.front.get('app', '')})")
+        if self.media:
+            title = f"'{short(self.media['title'], 60)}'" if self.media.get("title") else "media"
+            out.append(f"Media: {title} in {self.media.get('app', '')} is {self.media.get('state', '')}")
+        if self.turns:
+            out.append("Recent turns: " + " | ".join(f"she: {short(h, 70)} / Maga: {short(m, 70) or '(no words)'}"
+                                                     for h, m in self.turns))
+        if self.actions:
+            out.append("Recent actions (oldest first): " + "; ".join(self.actions))
+        return out
+
+
+SITUATIONS: dict[tuple[str, str], Situation] = {}
+
+
 class Session:
     def __init__(self, ws: WebSocket, v, tenant: str, user: str):
         self.ws, self.v, self.tenant, self.user = ws, v, tenant, user
@@ -134,6 +192,9 @@ class Session:
         self.mic_open = False                 # idle = drop her audio; opened by start, listen, barge_in or a window
         self.window: asyncio.Task | None = None
         self.media = False                    # this turn started media (YouTube, an app)
+        self.sit = SITUATIONS.setdefault((tenant, user), Situation())
+        self.said = ""                        # Maga's words this turn (for the situation)
+        self.play_end = 0.0                   # when the app will finish playing the audio sent so far (perf_counter)
 
     # --- io ----------------------------------------------------------------
 
@@ -144,6 +205,11 @@ class Session:
     async def send_bytes(self, b: bytes):
         async with self.lock:
             await self.ws.send_bytes(b)
+        self.played(b)
+
+    def played(self, pcm: bytes):
+        """Track when the app's playback of what we've sent ends (16 kHz s16le = 32 bytes/ms)."""
+        self.play_end = max(self.play_end, perf_counter()) + len(pcm) / 32000
 
     async def state(self, status: str):
         await self.send(type="state", status=status)
@@ -161,7 +227,8 @@ class Session:
             await self.state("listening")
 
     async def close_window(self, window_ms: int):
-        await asyncio.sleep(window_ms / 1000)
+        # the app starts its window when Maga's audio finishes playing, which is later than we finish sending it
+        await asyncio.sleep(max(0.0, self.play_end - perf_counter()) + window_ms / 1000)
         if self.mic_open and self.last_voice is None:  # she said nothing: back to idle (if she is talking, the final closes it)
             await self.go_idle()
 
@@ -192,7 +259,8 @@ class Session:
         if time.time() - LIVE["warmed"] >= WARM_EVERY_S:  # she just opened the app: warm while she starts talking
             self.spawn(warm(self.v, engine=False))
         self.spawn(self.listen())
-        await self.open_mic()
+        self.mic_open = True  # accept audio right after start (probe, old clients); the button shows idle until a tap
+        await self.state("idle")
         try:
             while True:
                 m = await self.ws.receive()
@@ -265,6 +333,10 @@ class Session:
                         fut.set_result(ToolResult(cid, ev == "tapped", {"tapped": ev == "tapped", "event": ev}))
         elif t == "notification":
             self.spawn(self.on_notification(msg))
+        elif t == "foreground":
+            self.sit.front = {k: msg.get(k) for k in ("app", "label", "ts")}
+        elif t == "media":
+            self.sit.media = {k: msg.get(k) for k in ("app", "state", "title")}
         elif t == "start":
             self.mode, self.lang = msg.get("mode", self.mode), msg.get("lang", self.lang)
 
@@ -343,6 +415,7 @@ class Session:
             await self.ws.send_text(json.dumps({"type": "audio_start"}))
             await self.ws.send_bytes(pcm)
             await self.ws.send_text(json.dumps({"type": "audio_end"}))
+            self.played(pcm)
 
     # --- one turn ----------------------------------------------------------
 
@@ -366,7 +439,7 @@ class Session:
         turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
                     native=tr.text, lang=self.lang, ts=time.time())
         self.history.append(f"{self.user}: {turn.text}")
-        self.alerted, self.replied, self.media = False, False, False
+        self.alerted, self.replied, self.media, self.said = False, False, False, ""
         LIVE["warmed"] = time.time()  # a real turn warms everything too
         await self.state("thinking")
         if ACK_AFTER_S and hasattr(self.v.tts, "ack"):
@@ -375,7 +448,9 @@ class Session:
         s = store.settings(self.tenant, self.user)  # parental controls ride along as one context item
         rule = (f"Family settings: auto mode may open only {', '.join(s.get('allowed_apps') or ['any app'])}; "
                 f"spend limit {s.get('spend_limit', 0)} rupees; payments always need her confirmation.")
-        pack = ContextPack([ContextItem(rule, "settings", "settings", 1.0), *pack.items], pack.tokens + len(rule) // 4, pack.ms)
+        sit = self.sit.items()  # where she is, what's playing, what we just said and did (before this utterance)
+        pack = ContextPack([*sit, ContextItem(rule, "settings", "settings", 1.0), *pack.items],
+                           pack.tokens + sum(len(i.text) for i in sit) // 4 + len(rule) // 4, pack.ms)
         if verdict.risk == "emergency":  # alert now, don't wait for the model to decide
             self.alerted = True
             await self.alert("critical", f"Emergency: {self.user} said \"{turn.native or turn.text}\". {verdict.reason}".strip())
@@ -388,6 +463,7 @@ class Session:
             await self.say(line(SORRY, self.lang))
         finally:
             self.replied = True  # turn over (or cancelled): a late ack would talk after her answer
+            self.sit.turns.append((turn.text, self.said))
         self.touch()
         if self.expects_reply(verdict) and not self.media:
             await self.open_mic(WINDOW_MS)
@@ -438,6 +514,8 @@ class Session:
                 seg[1].cancel()
             if said:
                 self.history.append(f"Maga: {said}")
+            if llm:
+                self.said = said
 
     @staticmethod
     async def close(seg):
@@ -474,10 +552,15 @@ class Session:
     async def tool(self, call: ToolCall) -> ToolResult:
         with timed(self.id, f"tool:{call.name}"):
             try:
-                return await self._tool(call)
+                r = await self._tool(call)
             except Exception as e:
                 log.exception("tool %s failed", call.name)
-                return ToolResult(call.id, False, {"error": repr(e)})
+                r = ToolResult(call.id, False, {"error": repr(e)})
+        if call.name not in QUIET_ACTIONS:
+            line_ = did(call, r)
+            self.sit.actions.append(line_)
+            self.history.append(f"Maga did: {line_}")  # actions go into the episode too
+        return r
 
     async def _tool(self, call: ToolCall) -> ToolResult:
         a = call.args or {}

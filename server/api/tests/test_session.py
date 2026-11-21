@@ -38,8 +38,8 @@ def test_turn_frames_in_order(client):
         out = frames(ws, done)
         out += frames(ws, idle)
     kinds = [k if k != "state" else f"state:{m['status']}" for k, m in out]
-    seq = ["state:listening", "transcript", "state:thinking", "say", "state:speaking", "audio_start", "bytes", "audio_end", "state:idle"]
-    idx = [kinds.index(s) for s in seq]
+    seq = ["state:idle", "transcript", "state:thinking", "say", "state:speaking", "audio_start", "bytes", "audio_end", "state:idle"]
+    idx = [kinds.index(s) if i < len(seq) - 1 else len(kinds) - 1 - kinds[::-1].index(s) for i, s in enumerate(seq)]
     assert idx == sorted(idx), kinds
     finals = [m for k, m in out if k == "transcript" and m["final"]]
     assert finals[0]["text"] == stubs.StubSTT.native
@@ -231,6 +231,7 @@ def test_audio_while_idle_makes_no_turn(client, monkeypatch):
     monkeypatch.setattr(stubs.StubSTT, "stream", stream)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)        # connected: idle
         speak(ws)
         frames(ws, idle)        # turn over: the server says idle
         speak(ws, 50)           # the room / YouTube while idle: dropped, no turn
@@ -286,3 +287,36 @@ def test_confirm_answered_by_voice(client, monkeypatch):
         speak(ws)  # she says "haan, book karo"
         frames(ws, idle)
     assert seen["r"].data == {"confirmed": True, "via": "voice"}
+
+
+def test_situation_reaches_the_pack_and_media_frames_update_it(client, monkeypatch):
+    from api import session
+    session.SITUATIONS.clear()
+    packs = []
+
+    async def respond(self, turn, context, mode, verdict):
+        packs.append([i.text for i in context.items if i.kind == "situation"])
+        if len(packs) == 1:
+            yield "bhajan laga rahi hoon"
+            yield stubs.ToolCall(id="y1", name="play_youtube", args={"query": "Hanuman Chalisa"})
+        else:
+            yield "chala rahi hoon"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        tool = frames(ws, lambda k, m: k == "tool")[-1][1]
+        ws.send_json({"type": "tool_result", "id": tool["id"], "ok": True, "data": {}})
+        frames(ws, idle)
+        ws.send_json({"type": "foreground", "app": "com.google.android.youtube", "label": "YouTube", "ts": 1})
+        ws.send_json({"type": "media", "app": "com.google.android.youtube", "state": "paused", "title": "Hanuman Chalisa"})
+        ws.send_json({"type": "listen"})
+        speak(ws)
+        frames(ws, idle)
+    assert packs[0] == []  # nothing yet on the first turn
+    sit = "\n".join(packs[1])
+    assert "On her screen now: YouTube" in sit and "Media: 'Hanuman Chalisa' in com.google.android.youtube is paused" in sit
+    assert "played 'Hanuman Chalisa' on YouTube" in sit and "she: Hello Maga / Maga: bhajan laga rahi hoon" in sit
+    assert len(sit) <= 800
+    episode = client.app.state.v.engine.written[-1]
+    assert episode[3] == "episode" and "Maga did: played 'Hanuman Chalisa' on YouTube" in episode[2]
