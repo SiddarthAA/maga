@@ -176,8 +176,8 @@ fun OnboardScreen() {
     LaunchedEffect(i) {
         if (i < steps.size) {
             Maga.onboard(steps[i].key, steps[i].line)
-            MagaA11yService.instance?.guideSettings(true)
-        } else MagaA11yService.instance?.guideSettings(false)
+            Maga.guiding = true
+        } else { Maga.guiding = false; MagaA11yService.instance?.guideSettings(false) }
     }
     LaunchedEffect(Unit) {
         while (true) {

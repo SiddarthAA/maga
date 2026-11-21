@@ -30,7 +30,9 @@ class VoiceService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, "voice").setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Maga").setContentText("मैं यहीं हूँ, बात करने के लिए टैप करें").setContentIntent(open).setOngoing(true).build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        // a mic service may only start while she's using the app; a system restart from the background must not crash
+        val ok = runCatching { startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }.isSuccess
+        if (!ok) { stopSelf(); return START_NOT_STICKY }
         Maga.init(this)
         Maga.mic.start()
         return START_STICKY

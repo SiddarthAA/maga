@@ -108,7 +108,9 @@ class MainActivity : ComponentActivity() {
         Maga.init(this)
         if (!Maga.paired) Maga.screen.value = Screen.Pair   // fresh install: the son's QR first
         debugIntent(intent)
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(arrayOf(
+        // during pairing and onboarding the steps ask one permission at a time; otherwise catch up on the rest
+        if (Maga.screen.value != Screen.Pair && Maga.screen.value != Screen.Onboard && intent.getStringExtra("screen") == null)
+            registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(arrayOf(
             Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_CONTACTS, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS,
             Manifest.permission.RECEIVE_SMS))

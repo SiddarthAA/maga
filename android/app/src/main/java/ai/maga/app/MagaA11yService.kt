@@ -91,7 +91,7 @@ class MagaA11yService : AccessibilityService() {
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { pointer.removeCallbacks(sendFg); pointer.postDelayed(sendFg, 500) }
-        if (guiding && pointed == null) { pointer.removeCallbacks(guideStep); pointer.postDelayed(guideStep, 450) }
+        if (Maga.guiding && pointed == null) { pointer.removeCallbacks(guideStep); pointer.postDelayed(guideStep, 450) }
         val target = pointed ?: return
         if (e.packageName == packageName || SystemClock.uptimeMillis() - pointedAt < 700) return
         when (e.eventType) {
@@ -249,9 +249,8 @@ class MagaA11yService : AccessibilityService() {
 
     // ---- onboarding: the arrow inside Settings (tap 'Maga', then the switch) ----
 
-    private var guiding = false
     private val guideStep = Runnable {
-        if (!guiding || pointed != null) return@Runnable
+        if (!Maga.guiding || pointed != null) return@Runnable
         val root = windows.mapNotNull { it.root }.firstOrNull { it.packageName == "com.android.settings" || it.packageName == "com.google.android.permissioncontroller" } ?: return@Runnable
         fun find(n: AccessibilityNodeInfo, ok: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
             if (!n.isVisibleToUser) return null
@@ -269,7 +268,7 @@ class MagaA11yService : AccessibilityService() {
     }
 
     /** While onboarding, point at the right row and switch in Settings as each page appears. */
-    fun guideSettings(on: Boolean) { guiding = on; if (!on && pointedId == -2) clearHighlight() }
+    fun guideSettings(on: Boolean) { Maga.guiding = on; if (!on && pointedId == -2) clearHighlight() }
 
     // ---- YouTube: skip pre-roll ads and the player's accessibility prompt ----
 
@@ -360,6 +359,7 @@ class MagaA11yService : AccessibilityService() {
 
     @SuppressLint("ClickableViewAccessibility")
     fun syncOrb() {
+        if (Maga.foreground && pointedId == -2) clearHighlight()   // the Settings guide arrow never follows her back into Maga
         if (Maga.foreground || SystemClock.uptimeMillis() < orbHiddenUntil) { orb?.let(wm::removeView); orb = null; orbLp = null; hideBubble.run(); return }
         if (orb != null) return
         val dm = resources.displayMetrics

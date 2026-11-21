@@ -113,6 +113,8 @@ object Maga {
     fun rh() = if (female) "रही" else "रहा"
     /** How Maga addresses her (settings.address, e.g. "माँ"). */
     @Volatile var address = "माँ"
+    /** Onboarding is on: the accessibility service points at the right row and switch inside Settings. */
+    @Volatile var guiding = false
     @Volatile private var lastSayAt = 0L
     private var tts: android.speech.tts.TextToSpeech? = null
 
