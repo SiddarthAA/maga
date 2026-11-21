@@ -14,7 +14,7 @@ async def handler(ws):
     if ws.request.path.startswith("/drive"):
         async for msg in ws:
             for a in list(app):
-                await a.send(msg)
+                await a.send(msg)   # text or binary, passed through
         return
     app.add(ws)
     print("app connected", ws.request.path, flush=True)
@@ -41,8 +41,8 @@ async def handler(ws):
 async def main():
     if sys.argv[1:2] == ["send"]:
         async with websockets.connect("ws://localhost:8702/drive") as ws:
-            for m in sys.argv[2:]:
-                await ws.send(m)
+            for m in sys.argv[2:]:   # "@pcm:<file>" sends the file's bytes as one binary frame (TTS audio)
+                await ws.send(open(m[5:], "rb").read() if m.startswith("@pcm:") else m)
         return
     async with websockets.serve(handler, "0.0.0.0", 8702):
         await asyncio.Future()

@@ -67,11 +67,12 @@ object Maga {
     @Volatile var talking = false               // she started a conversation (tap) and hasn't gone quiet
     @Volatile private var deferred: String? = null
     @Volatile private var lastFrame = 0L
+    @Volatile private var quietUntil = 0L     // mic closes after this unless she keeps talking
+    private var windowMs = 0L                 // a server listening window, started once Maga stops speaking
 
     private val main = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
     private var ws: WebSocket? = null
-    private var lastHeard = 0L   // last time she said something; ends the conversation after a quiet spell
 
     fun init(ctx: Context) {
         if (::app.isInitialized) return
@@ -123,16 +124,18 @@ object Maga {
     private fun handle(o: JSONObject) {
         when (o.optString("type")) {
             "transcript" -> {
-                heard.value = o.optString("text"); lastHeard = System.currentTimeMillis()
+                heard.value = o.optString("text")
+                quietUntil = maxOf(quietUntil, System.currentTimeMillis() + 8000)   // she's mid-sentence: keep the mic
                 said.value = ""   // her new turn: drop the old reply
             }
             "say" -> {   // backend sends the full reply so far, so replace
                 said.value = o.optString("text")
-                MagaA11yService.instance?.caption(said.value)
+                // unsolicited speech (she isn't in a conversation) is a guardian warning
+                MagaA11yService.instance?.caption(said.value, unsolicited = !talking)
             }
             "audio_start" -> setStatus("speaking")
             "audio_end" -> {}
-            "state" -> setStatus(o.optString("status"))
+            "state" -> onState(o)
             "tool" -> Tools.run(o.optString("id"), o.optString("name"), o.optJSONObject("args") ?: JSONObject())
             "confirm" -> showAsk(o.optString("id"), o.optString("question"))
             "alert" -> alerts.value = listOf(o) + alerts.value
@@ -140,11 +143,22 @@ object Maga {
         }
     }
 
-    /** The server says "listening" whenever it's ready; we only show it while she's in a conversation. */
+    /**
+     * DECISIONS #31: the mic streams only after her tap/hold, the wake word, or a server `listening` that carries
+     * `window_ms` (Maga just asked her something). `idle` ends it. A bare `listening` never opens the mic.
+     */
+    private fun onState(o: JSONObject) {
+        val s = o.optString("status")
+        if (s == "idle") talking = false
+        if (s == "listening" && !talking && o.has("window_ms")) { talking = true; windowMs = o.optLong("window_ms", 6000) }
+        setStatus(s)
+    }
+
     private fun setStatus(s: String) {
         // while audio is still playing she should see "speaking"; apply the server's latest state when it drains
         if (s == "speaking") deferred = null else if (player.busy) { deferred = s; return }
         val v = if (s == "listening" && !talking) "idle" else s
+        if (v == "listening" && windowMs > 0) { quietUntil = System.currentTimeMillis() + windowMs; windowMs = 0 }
         status.value = v
         MagaA11yService.instance?.onStatus(v)
     }
@@ -167,14 +181,16 @@ object Maga {
             send(frame("end_of_speech")); setStatus("thinking")
             // nothing heard (silence) or the server went quiet: don't leave her staring at "thinking"
             val at = lastFrame
-            main.postDelayed({ if (status.value == "thinking" && lastFrame == at) setStatus("listening") }, 8000)
+            main.postDelayed({ if (status.value == "thinking" && lastFrame == at) { talking = false; setStatus("idle") } }, 8000)
         }
     }
 
+    /** Her tap, hold or wake word: tell the server a turn starts, then stream (12 s of silence ends it). */
     fun listen() {
         connect()
+        send(frame("listen"))
         talking = true
-        lastHeard = System.currentTimeMillis()
+        quietUntil = System.currentTimeMillis() + 12_000
         if (!mic.running) app.startForegroundService(Intent(app, VoiceService::class.java))
         setStatus("listening")
     }
@@ -240,8 +256,8 @@ object Maga {
                         sum += s * s
                     }
                     level.value = (sqrt(sum / (n / 2)) / 6000.0).coerceIn(0.0, 1.0).toFloat()
-                    // ponytail: fixed 20 s quiet timeout ends the conversation; server VAD does real endpointing
-                    if (System.currentTimeMillis() - lastHeard > 20_000) { talking = false; main.post { setStatus("idle") } }
+                    // nothing heard in the window: close the mic (server VAD does the real endpointing)
+                    if (System.currentTimeMillis() > quietUntil) { talking = false; main.post { setStatus("idle") } }
                 }
                 rec.stop(); rec.release()
             }.apply { name = "maga-mic" }.start()
@@ -291,10 +307,11 @@ object Maga {
         private val END = ByteArray(0)
         @Volatile private var dropping = false
         @Volatile var busy = false
+        private val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
         private val track: AudioTrack = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioAttributes(attrs)
             .setAudioFormat(AudioFormat.Builder().setSampleRate(16000)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
@@ -309,7 +326,10 @@ object Maga {
                     val b = q.take()
                     if (b === END) {
                         Thread.sleep(track.bufferSizeInFrames / 16L + 60) // let the buffer drain
-                        if (q.isEmpty()) { busy = false; main.post { val d = deferred ?: "listening"; deferred = null; if (status.value == "speaking") setStatus(d) } }
+                        if (q.isEmpty()) {
+                            busy = false; focus(false)
+                            main.post { val d = deferred ?: if (talking) "listening" else "idle"; deferred = null; if (status.value == "speaking") setStatus(d) }
+                        }
                         continue
                     }
                     if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
@@ -318,9 +338,16 @@ object Maga {
             }.apply { name = "maga-tts" }.start()
         }
 
-        fun begin() { dropping = false; busy = true }
+        fun begin() { dropping = false; busy = true; focus(true) }
+
+        // transient duck focus: YouTube lowers its volume under Maga instead of pausing (DECISIONS #31)
+        private val am by lazy { app.getSystemService(android.media.AudioManager::class.java) }
+        private val focusReq by lazy {
+            android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
+        }
+        private fun focus(on: Boolean) { runCatching { if (on) am.requestAudioFocus(focusReq) else am.abandonAudioFocusRequest(focusReq) } }
         fun write(b: ByteArray) { if (!dropping) q.put(b) }
         fun end() { if (!dropping) q.put(END) }
-        fun stop() { dropping = true; busy = false; q.clear(); track.pause(); track.flush() }
+        fun stop() { dropping = true; busy = false; q.clear(); track.pause(); track.flush(); focus(false) }
     }
 }

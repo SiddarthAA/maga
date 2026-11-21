@@ -102,8 +102,10 @@ class MagaA11yService : AccessibilityService() {
 
     // ---- read_screen -----------------------------------------------------------------------
 
-    fun sendScreen(id: String) {
+    fun sendScreen(id: String, attempt: Int = 0) {
         val (app, arr, win) = dump()
+        // right after her tap the next activity may not have a window yet (only system windows): let it settle
+        if (app.isBlank() && attempt < 4) { pointer.postDelayed({ sendScreen(id, attempt + 1) }, 300); return }
         val size = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         val frame = Maga.frame("screen").put("id", id).put("app", app).put("w", size.width()).put("h", size.height()).put("nodes", arr)
         val labelled = (0 until arr.length()).count { arr.getJSONObject(it).let { n -> n.getBoolean("clickable") && n.getString("text").isNotBlank() } }
@@ -249,6 +251,7 @@ class MagaA11yService : AccessibilityService() {
 
     /** Called after play_youtube opens the video: watch ~20 s for a Skip button and tap it. */
     fun skipAds(ms: Long = 20_000) {
+        hideBubble.run()
         adsUntil = SystemClock.uptimeMillis() + ms
         pointer.removeCallbacks(adWatch)
         pointer.postDelayed(adWatch, 800)
@@ -335,10 +338,11 @@ class MagaA11yService : AccessibilityService() {
     private var bubble: TextView? = null
     private val hideBubble = Runnable { bubble?.let(wm::removeView); bubble = null }
 
-    fun caption(text: String) {
+    fun caption(text: String, unsolicited: Boolean) {
         bubble?.removeCallbacks(hideBubble)
-        // the pointer's own hint bubble carries the step while a ring is up
-        if (Maga.foreground || text.isBlank() || pointed != null) return hideBubble.run()
+        // the pointer's own hint bubble carries the step while a ring is up; over YouTube only guardian warnings show
+        val overVideo = rootInActiveWindow?.packageName == "com.google.android.youtube" && !unsolicited
+        if (Maga.foreground || text.isBlank() || pointed != null || overVideo) return hideBubble.run()
         val d = resources.displayMetrics.density
         val b = bubble ?: TextView(this).apply {
             textSize = 22f; setTextColor(0xFF1B1B1B.toInt()); maxLines = 4
