@@ -38,7 +38,9 @@ from .embed import embedder
 DATA = Path(os.environ.get("CONTEXT_DIR", Path(__file__).resolve().parents[1] / "data/context"))
 DAY = 86400.0
 READ_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ctx-read")
-WRITE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ctx-write")  # Haiku calls, off the read pool
+WRITE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ctx-write")  # LLM calls, off the read pool
+# prefetch gets its own thread: a retrieve running on READ_POOL that waits on an embed queued on READ_POOL could deadlock
+PREFETCH_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ctx-prefetch")
 
 SCHEMA = """
 pragma journal_mode=wal; pragma synchronous=normal;
@@ -285,6 +287,7 @@ class Engine:
         self.lock = threading.Lock()
         self.log = True
         self.extract = os.environ.get("CONTEXT_EXTRACT", "1") == "1"
+        self._prefetching = False
 
     def ns(self, tenant: str, user: str) -> NS:
         key = (_safe(tenant), _safe(user))
@@ -310,7 +313,16 @@ class Engine:
     def prefetch(self, tenant: str, user: str, partial_text: str = "", budget_tokens: int = 800) -> None:
         """Fire-and-forget: open the namespace, load its matrices, and retrieve on a partial transcript.
         A later retrieve() with the same (folded) text returns the memoized pack."""
-        READ_POOL.submit(self.retrieve_sync, tenant, user, partial_text, budget_tokens, log=False)
+        if self._prefetching:  # partials arrive faster than we need them; drop while one is in flight
+            return
+        self._prefetching = True
+
+        def run():
+            try:
+                self.retrieve_sync(tenant, user, partial_text, budget_tokens, log=False)
+            finally:
+                self._prefetching = False
+        PREFETCH_POOL.submit(run)
 
     # --- read path ---
     def retrieve_sync(self, tenant: str, user: str, query: str, budget_tokens: int = 800, *, now: float | None = None,

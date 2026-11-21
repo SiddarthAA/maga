@@ -84,3 +84,15 @@ def test_forget_hides_every_version(tmp_path):
     assert not any("Thyroxine" in i.text for i in eng.retrieve_sync("t1", "amma", "thyroxine tablet", 800, cut=0).items)
     eng.write_sync("t1", "amma", "", "person", {"id": 1, "deleted": True})  # the write-based form
     assert not any("98450" in i.text for i in eng.retrieve_sync("t1", "amma", "call Ravi", 800, cut=0).items)
+
+
+def test_prefetch_then_retrieve_hits_memo(tmp_path):
+    eng = seeded(tmp_path)
+    for _ in range(20):  # a burst of partials must neither deadlock nor pile up
+        eng.prefetch("t1", "amma", "call my son")
+    for _ in range(100):
+        if not eng._prefetching:
+            break
+        time.sleep(0.01)
+    p = eng.retrieve_sync("t1", "amma", "Call my son?", 800)
+    assert p.trace["memo"] and "Ravi" in p.render()
