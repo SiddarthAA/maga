@@ -4,6 +4,7 @@ Run: cd server && uv run uvicorn api.app:app --port 8700 --env-file ../.env
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -87,9 +88,20 @@ async def remember(table: str, row: dict):
         log.exception("context write failed for %s:%s", table, row["id"])
 
 
+async def warm(v):
+    """Load the embedder and pre-synthesize the 'haan maa' acks so the first turn isn't the slow one."""
+    try:
+        await v.engine.retrieve("maga", "amma", "hello", 100)
+        if hasattr(v.tts, "warm"):
+            await v.tts.warm("hi-IN")  # disk-cached after the first run
+    except Exception:
+        log.exception("warm-up failed; first turn will be slower")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.v = stubs.load()
+    app.state.warm = asyncio.create_task(warm(app.state.v))
     for table, i in store.init():
         await remember(table, store.one(f"select * from {table} where id=?", i))
     yield

@@ -5,9 +5,12 @@ with tool calls run as they arrive and fed back through brain.tool_result.
 """
 from __future__ import annotations
 
+import array
 import asyncio
+import inspect
 import json
 import logging
+import os
 import time
 import uuid
 from contextlib import suppress
@@ -24,9 +27,11 @@ log = logging.getLogger("api.session")
 
 DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open_camera_and_capture",
                 "read_screen", "ui_action", "highlight"}
-TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60}
+TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60, "highlight": 30}  # highlight answers when she taps
 DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
+ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
+LOUD = 800  # peak amplitude that counts as her voice (for ttfa's start point)
 EPISODE_IDLE_S = 90  # a conversation ends after this much quiet (or on disconnect); then it becomes an episode
 
 # ponytail: canned per-language lines, addressed to "amma"; move into the persona pack if a second tenant needs them
@@ -43,6 +48,17 @@ def line(table: dict, lang: str) -> str:
     return table.get(lang, table["en-IN"])
 
 
+def accepted(fn, **kw) -> dict:
+    """The optional kwargs (session, keyterms) this provider's stream() takes; the contract only fixes the positional ones."""
+    params = inspect.signature(fn).parameters
+    return {k: v for k, v in kw.items() if k in params}
+
+
+def peak(pcm: bytes) -> int:
+    a = array.array("h", pcm[: len(pcm) & ~1])
+    return max(max(a), -min(a)) if a else 0
+
+
 class Session:
     def __init__(self, ws: WebSocket, v, tenant: str, user: str):
         self.ws, self.v, self.tenant, self.user = ws, v, tenant, user
@@ -55,8 +71,9 @@ class Session:
         self.turn_task: asyncio.Task | None = None
         self.tasks: set[asyncio.Task] = set()
         self.history: list[str] = []
-        self.heard_at: float | None = None    # first audio frame of the current utterance
+        self.last_voice: float | None = None  # last loud mic frame: where her speech really ended
         self.eos_at: float | None = None      # end_of_speech hint for the current utterance
+        self.replied = True                   # first reply audio of this turn went out (gates the ack)
         self.ttfa_from: float | None = None   # end of her speech, until the first audio byte of the reply
         self.alerted = False                  # emergency already alerted this turn
         self.lock = asyncio.Lock()
@@ -160,30 +177,30 @@ class Session:
     # --- listening ---------------------------------------------------------
 
     async def utterance(self):
-        self.heard_at = None
         while (b := await self.audio.get()) is not None:
-            self.heard_at = self.heard_at or perf_counter()
+            if peak(b) >= LOUD:
+                self.last_voice = perf_counter()
             yield b
 
     async def listen(self):
+        # voice logs stt_first_partial / endpoint / stt_final itself; we pass it the session id and name hints
+        kw = accepted(self.v.stt.stream, session=self.id, keyterms=self.keyterms())
         while True:
             partial = False
             try:
-                async for tr in self.v.stt.stream(self.utterance(), self.lang):
+                async for tr in self.v.stt.stream(self.utterance(), self.lang, **kw):
                     if not tr.final:
                         if not partial:
                             partial = True
                             if hasattr(self.v.engine, "prefetch"):  # warm her namespace while she's still talking
                                 self.v.engine.prefetch(self.tenant, self.user, tr.text)
-                            mark(self.id, "stt_first_partial", (perf_counter() - (self.heard_at or perf_counter())) * 1000)
                         await self.send(type="transcript", text=tr.text, final=False)
                         continue
                     if not (tr.text or "").strip():
                         continue
-                    now = perf_counter()
-                    if self.eos_at:
-                        mark(self.id, "stt_final", (now - self.eos_at) * 1000)
-                    self.ttfa_from, self.eos_at, partial = self.eos_at or now, None, False
+                    self.ttfa_from = min(t for t in (self.last_voice, self.eos_at, perf_counter()) if t)
+                    self.eos_at = self.last_voice = None
+                    partial = False
                     await self.send(type="transcript", text=tr.text, final=True)
                     if self.turn_task and not self.turn_task.done():
                         self.turn_task.cancel()  # she spoke again: the new utterance wins
@@ -192,7 +209,29 @@ class Session:
                 raise
             except Exception:
                 log.exception("stt stream failed; restarting")
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(2)
+
+    def keyterms(self) -> list[str]:
+        """Names, aliases and medicines to bias STT ("Ravi", "Metformin")."""
+        terms = []
+        for p in store.rows("select name, aliases from people where tenant=? and user=?", self.tenant, self.user):
+            terms += [p["name"], *p["aliases"]]
+        terms += [r["title"] for r in store.rows("select title from routines where tenant=? and user=?", self.tenant, self.user)]
+        return list(dict.fromkeys(terms))[:50]
+
+    async def ack_later(self):
+        """An instant 'haan maa' (voice's cached clip) when the real reply is slow to start."""
+        await asyncio.sleep(ACK_AFTER_S)
+        if self.replied:
+            return
+        pcm = await self.v.tts.ack(self.lang)
+        async with self.lock:  # whole clip under one lock so reply audio can't interleave
+            if self.replied or not pcm:
+                return
+            mark(self.id, "ack", (perf_counter() - self.ttfa_from) * 1000 if self.ttfa_from else 0)
+            await self.ws.send_text(json.dumps({"type": "audio_start"}))
+            await self.ws.send_bytes(pcm)
+            await self.ws.send_text(json.dumps({"type": "audio_end"}))
 
     # --- one turn ----------------------------------------------------------
 
@@ -216,8 +255,10 @@ class Session:
         turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
                     native=tr.text, lang=self.lang, ts=time.time())
         self.history.append(f"{self.user}: {turn.text}")
-        self.alerted = False
+        self.alerted, self.replied = False, False
         await self.state("thinking")
+        if ACK_AFTER_S and hasattr(self.v.tts, "ack"):
+            self.spawn(self.ack_later())
         verdict, pack = await asyncio.gather(self.check(turn.text, "user"), self.retrieve(turn.text))
         s = store.settings(self.tenant, self.user)  # parental controls ride along as one context item
         rule = (f"Family settings: auto mode may open only {', '.join(s.get('allowed_apps') or ['any app'])}; "
@@ -247,7 +288,7 @@ class Session:
             async for item in stream:
                 if first and llm:
                     first = False
-                    mark(self.id, "llm_first_token", (perf_counter() - t0) * 1000)
+                    mark(self.id, "brain_first_item", (perf_counter() - t0) * 1000)  # brain logs llm_* itself
                 if isinstance(item, ToolCall):
                     if seg:  # finish saying what came before the action, then act
                         await self.close(seg)
@@ -258,6 +299,7 @@ class Session:
                 if not item:
                     continue
                 said += item
+                self.replied = self.replied or llm  # the brain is talking: its audio is ~300 ms out, skip the ack
                 await self.send(type="say", text=said)
                 if seg is None:
                     q: asyncio.Queue[str | None] = asyncio.Queue()
@@ -267,7 +309,7 @@ class Session:
                 await self.close(seg)
                 seg = None
             if llm:
-                mark(self.id, "llm_done", (perf_counter() - t0) * 1000)
+                mark(self.id, "brain_done", (perf_counter() - t0) * 1000)
         finally:
             if seg:
                 seg[1].cancel()
@@ -284,14 +326,13 @@ class Session:
             while (c := await q.get()) is not None:
                 yield c
 
-        t0, started = perf_counter(), False
+        started = False
         try:
-            async for pcm in self.v.tts.stream(text(), self.lang, self.voice):
+            async for pcm in self.v.tts.stream(text(), self.lang, self.voice, **accepted(self.v.tts.stream, session=self.id)):
                 if not started:
-                    started = True
+                    started, self.replied = True, True
                     now = perf_counter()
-                    mark(self.id, "tts_first_byte", (now - t0) * 1000)
-                    if self.ttfa_from:
+                    if self.ttfa_from:  # voice logs tts_first_byte itself
                         mark(self.id, "ttfa", (now - self.ttfa_from) * 1000)
                         self.ttfa_from = None
                     await self.state("speaking")

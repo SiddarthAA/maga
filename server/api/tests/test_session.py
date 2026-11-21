@@ -120,3 +120,25 @@ def test_idle_conversation_becomes_episode(client, monkeypatch):
             time.sleep(0.02)
         assert engine.written[-1][3] == "episode" and "Hello Maga" in engine.written[-1][2]
     assert [w[3] for w in engine.written].count("episode") == 1  # nothing left to flush on disconnect
+
+
+def test_slow_reply_gets_an_ack_first(client, monkeypatch):
+    from api import session
+
+    async def ack(self, lang):
+        return b"\x01\x00" * 10
+
+    async def respond(self, turn, context, mode, verdict):
+        await asyncio.sleep(0.2)
+        yield "namaste amma"
+    monkeypatch.setattr(session, "ACK_AFTER_S", 0.02)
+    monkeypatch.setattr(stubs.StubTTS, "ack", ack, raising=False)
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        out = frames(ws, lambda k, m: k == "say")
+        out += frames(ws, done)
+    kinds = [(k, m) if k == "bytes" else k for k, m in out]
+    i = kinds.index("audio_start")
+    assert kinds[i:i + 3] == ["audio_start", ("bytes", 20), "audio_end"] and kinds.index("say") > i
