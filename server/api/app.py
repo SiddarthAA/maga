@@ -8,6 +8,7 @@ import asyncio
 import inspect
 import logging
 import os
+import re
 import secrets
 import time
 import urllib.parse
@@ -17,7 +18,7 @@ from typing import Literal
 
 from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, WebSocket
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from . import proactive, store, stubs
 from .session import CONNECTED, Session, keep_warm, warm
@@ -631,6 +632,18 @@ async def forget_memory(tenant: str, user: str, fid: str):
     return {"ok": True}
 
 
+# --- context X-ray: what the engine fetched for each turn (round 6) -------------------------
+
+@app.get("/v1/tenants/{tenant}/users/{user}/context-traces")
+async def context_traces(tenant: str, user: str, limit: int = 20):
+    get_user(tenant, user)
+    f = getattr(app.state.v.engine, "traces", None)
+    if not callable(f):
+        raise HTTPException(503, "the context engine doesn't record traces yet")
+    r = f(tenant, user, limit=max(1, min(limit, 200)))
+    return await r if inspect.isawaitable(r) else r
+
+
 # --- letters: every daily summary that was sent ---------------------------------------------
 
 @app.get("/v1/tenants/{tenant}/summaries")
@@ -641,6 +654,82 @@ def summaries(tenant: str, since: float = 0, guardian: str | None = None):
 
 
 # --- experts (DECISIONS 40-42; the experts session owns server/experts) --------------------
+
+# Make an expert (round 6): the son gives a goal and sources; experts.create builds it live in a thread.
+
+class SourceIn(BaseModel):
+    kind: Literal["wikipedia", "web", "youtube"]
+    ref: str
+
+    @model_validator(mode="after")
+    def safe_ref(self):
+        ref = self.ref.strip()
+        u = urllib.parse.urlparse(ref)
+        is_url = u.scheme in ("http", "https") and bool(u.netloc)
+        if self.kind in ("web", "youtube") and not is_url:
+            raise ValueError(f"{self.kind} source must be an http(s) URL")
+        if self.kind == "wikipedia" and not is_url and (
+                not ref or len(ref) > 200 or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", ref)  # file:, c:, javascript:...
+                or any(c in ref for c in "/\\") or ref.startswith((".", "~"))):
+            raise ValueError("wikipedia source must be an article title or an http(s) URL")  # never a file path
+        self.ref = ref
+        return self
+
+
+class ExpertSpec(BaseModel):
+    name: str = Field(pattern=r"^[a-z0-9-]{1,24}$")
+    title: str = Field("", max_length=80)
+    goal: str = Field(min_length=1, max_length=1000)
+    sources: list[SourceIn] = Field(min_length=1, max_length=6)
+    may_do: list[str] = Field([], max_length=20)
+    never: list[str] = Field([], max_length=20)
+    users: list[str] = Field([], max_length=20)
+
+
+JOBS: dict[str, dict] = {}  # ponytail: in memory, lost on restart; persist if builds outlive a backend restart
+
+
+async def build_expert(job: dict, tenant: str, spec: dict):
+    import experts
+
+    def progress(step, detail=""):  # called from the worker thread
+        job["steps"].append({"step": step, "detail": detail, "ts": time.time()})
+    try:
+        row = await asyncio.to_thread(experts.create, spec, progress)
+        job.update(state="done", expert=row)
+        for u in spec["users"]:  # the son built it for them: switch it on
+            on = store.settings(tenant, u).get("experts_enabled") or []
+            store.set_settings(tenant, u, {"experts_enabled": [*on, spec["name"]] if spec["name"] not in on else on})
+    except Exception as e:
+        log.exception("expert build %s failed", spec["name"])
+        job.update(state="error", error=f"{type(e).__name__}: {str(e)[:300]}")
+
+
+@app.post("/v1/experts", status_code=202)
+async def make_expert(spec: ExpertSpec, tenant: str = "maga"):
+    for u in spec.users:
+        get_user(tenant, u)
+    try:
+        import experts
+    except ImportError:
+        experts = None
+    if not callable(getattr(experts, "create", None)):
+        raise HTTPException(503, "experts.create isn't available yet (the experts session is building it)")
+    if any(j["state"] == "running" for j in JOBS.values()):
+        raise HTTPException(409, "an expert is already being built; wait for it to finish")
+    if spec.name in {c["name"] for c in await asyncio.to_thread(experts.list)}:
+        raise HTTPException(409, f"an expert named {spec.name!r} already exists")
+    jid = secrets.token_hex(6)
+    job = JOBS[jid] = {"job": jid, "name": spec.name, "state": "running", "steps": [], "started": time.time()}
+    job["task"] = asyncio.create_task(build_expert(job, tenant, spec.model_dump()))
+    return {"job": jid}
+
+
+@app.get("/v1/experts/jobs/{jid}")
+def expert_job(jid: str):
+    job = must(JOBS.get(jid), "job")
+    return {k: v for k, v in job.items() if k != "task"}
+
 
 @app.get("/v1/experts")
 async def list_experts():
