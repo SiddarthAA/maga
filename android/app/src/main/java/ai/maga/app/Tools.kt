@@ -88,7 +88,13 @@ object Tools {
             "open_app" -> {
                 val pkg = args.optString("package").ifBlank { findApp(args.optString("name")) } ?: return fail("app not found")
                 val i = Maga.app.packageManager.getLaunchIntentForPackage(pkg) ?: return fail("not installed: $pkg")
-                if (Maga.launch(i)) ok(JSONObject().put("package", pkg)) else fail("launch failed")
+                if (!args.optBoolean("fresh")) return if (Maga.launch(i)) ok(JSONObject().put("package", pkg)) else fail("launch failed")
+                // fresh: a clean restart (e.g. Uber stuck on 'Something went wrong'): home first, then a new task that
+                // clears the old one, so the app can't resume the stuck screen
+                a11y?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (Maga.launch(i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) ok(JSONObject().put("package", pkg).put("fresh", true)) else fail("launch failed")
+                }, 500)
             }
             "confirm" -> Maga.showAsk(id, args.optString("question"), args.optString("kind"), args.optString("medication"))
             "media_control" -> {
