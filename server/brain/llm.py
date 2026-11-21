@@ -75,7 +75,9 @@ def _oa_messages(system: str, messages: list[dict]) -> list[dict]:
 async def _openai(model, system, messages, tools, force, max_tokens):
     global _oa
     import openai
-    _oa = _oa or openai.AsyncOpenAI()
+    if _oa is None:  # long keep-alive so a pause between her turns doesn't drop the TLS connection
+        import httpx
+        _oa = openai.AsyncOpenAI(http_client=httpx.AsyncClient(timeout=60, limits=httpx.Limits(keepalive_expiry=600)))
     kw = dict(model=model, stream=True, max_completion_tokens=max_tokens, messages=_oa_messages(system, messages))
     if tools:
         kw["tools"] = [{"type": "function", "function": t} for t in tools]
