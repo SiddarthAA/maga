@@ -3,7 +3,7 @@ the auto gate, and instruct pointing (opening the app first, settling, tags neve
 import asyncio
 import time
 
-from core.contracts import ContextPack, ToolCall, ToolResult, Turn, Verdict
+from core.contracts import ContextItem, ContextPack, ToolCall, ToolResult, Turn, Verdict
 from brain import brain as B
 
 
@@ -56,7 +56,7 @@ def test_chunks_and_asked_call(monkeypatch):
     scripted(monkeypatch, fn)
     b = brain()
     out = run(b, "auto", says_yes(True), text="Call Ravi")  # she asked: no confirm
-    assert out == ["अम्मा, अभी Ravi को call कर रहा हूँ।", " ठीक है", ToolCall("c1", "call_contact", {"name": "Ravi"})]
+    assert out == ["अम्मा, अभी रवि को कॉल कर रहा हूँ।", " ठीक है", ToolCall("c1", "call_contact", {"name": "Ravi"})]
     assert len(b.history["s1"]) == 2
 
 
@@ -68,7 +68,7 @@ def test_unasked_call_needs_her_yes(monkeypatch):
     scripted(monkeypatch, fn)
     out = run(brain(), "auto", says_yes(False), text="I feel lonely today")
     assert names(out) == ["say", "confirm", "say"], out  # asked, she said no, so no call_contact at all
-    assert "Ravi" in out[1].args["question"]
+    assert "रवि" in out[1].args["question"]  # Devanagari safety net on the confirm card too
     out = run(brain(), "auto", says_yes(True), text="I feel lonely today")
     assert names(out) == ["say", "confirm", "call_contact"], out
 
@@ -163,11 +163,11 @@ def test_instruct_opens_settings_and_points(monkeypatch):
     out = run(brain(), "instruct", lambda c: ToolResult(c.id, True, next(screens) if c.name == "read_screen" else {"tapped": True}),
               text="How do I make the letters bigger in settings?")
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
-    assert seq[:7] == ["read_screen", "चलिए Settings खोलते हैं, अम्मा।", "open_app", "read_screen", "read_screen", "read_screen",
-                       "नीचे Display दबाइए।"], seq
+    assert seq[:7] == ["read_screen", "चलिए सेटिंग्स खोलते हैं, माँ।", "open_app", "read_screen", "read_screen", "read_screen",
+                       "नीचे डिस्प्ले दबाइए।"], seq
     assert out[2].args == {"package": SETTINGS}
     hl = [x.args for x in out if isinstance(x, ToolCall) and x.name == "highlight"]
-    assert hl == [{"node_id": 2, "hint": "Display"}, {"node_id": 2, "hint": "यहाँ"}, {"node_id": 1, "hint": "खींचिए"}], hl
+    assert hl == [{"node_id": 2, "hint": "डिस्प्ले"}, {"node_id": 2, "hint": "यहाँ"}, {"node_id": 1, "hint": "खींचिए"}], hl
     assert seq[-1] == "शाबाश अम्मा!" and not any("[" in x for x in seq if isinstance(x, str))
 
 
@@ -182,8 +182,8 @@ def test_instruct_timeout_repeats_hint_once(monkeypatch):
     out = run(brain(), "instruct", lambda c: ToolResult(c.id, True, HOME) if c.name == "read_screen" else
               ToolResult(c.id, *next(taps)) if c.name == "highlight" else ToolResult(c.id, True))
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
-    assert seq == ["read_screen", "नीचे Display दबाइए।", "highlight", "read_screen", "अम्मा, जो गोला दिख रहा है, वहाँ दबाइए।",
-                   "highlight", "read_screen", "कोई बात नहीं अम्मा, बाद में फिर से करेंगे।"], seq
+    assert seq == ["read_screen", "नीचे डिस्प्ले दबाइए।", "highlight", "read_screen", "माँ, जो गोला दिख रहा है, वहाँ दबाइए।",
+                   "highlight", "read_screen", "कोई बात नहीं माँ, बाद में फिर से करेंगे।"], seq
 
 
 def test_tags_coords_and_jpeg_size():
@@ -248,7 +248,7 @@ def test_howto_goes_straight_to_guide(monkeypatch):
     assert [x.name for x in out if isinstance(x, ToolCall)][:3] == ["read_screen", "open_app", "read_screen"], out
     assert any(isinstance(x, ToolCall) and x.name == "highlight" for x in out)
     out = asyncio.run(go("auto"))  # auto: the same rule goes to ui_task, which acts instead of pointing
-    assert "Wi-Fi बंद हो गया।" in out
+    assert "वाई-फ़ाई बंद हो गया।" in out
     assert B.phone_task(Turn("maga", "amma", "s", "Hi Maga, how are you?", "hi-IN", 0)) is None
     assert B.phone_task(Turn("maga", "amma", "s", "Play bhajans", "hi-IN", 0, "भजन लगा दो")) is None
     assert B.phone_task(Turn("maga", "amma", "s", "Open WhatsApp", "hi-IN", 0)) == ("com.whatsapp",)
@@ -262,7 +262,7 @@ def test_silent_action_gets_one_line_first(monkeypatch):
             yield "WRONG: nothing after the action"
     scripted(monkeypatch, fn)
     out = run(brain(), "auto", says_yes(True), text="Play bhajans")
-    assert out == ["भजन लगा रहा हूँ, अम्मा।", ToolCall("y", "play_youtube", {"query": "morning bhajan"})], out
+    assert out == ["भजन लगा रहा हूँ, माँ।", ToolCall("y", "play_youtube", {"query": "morning bhajan"})], out
 
 
 def test_blocked_app_stops_the_guide(monkeypatch):
@@ -288,7 +288,7 @@ def test_blocked_app_stops_the_guide(monkeypatch):
             return out
         out = asyncio.run(go())
         seq = [x.name if isinstance(x, ToolCall) else x for x in out]
-        assert seq[:3] == ["read_screen", "चलिए Settings खोलते हैं, अम्मा।", "open_app"] and len(seq) == 4, seq
+        assert seq[:3] == ["read_screen", "चलिए सेटिंग्स खोलते हैं, माँ।", "open_app"] and len(seq) == 4, seq
         assert line in seq[3]  # one line, no read_screen polling after the failed launch
 
 
@@ -313,10 +313,10 @@ def test_guide_never_ends_silently(monkeypatch):
         return ToolResult(c.id, True, {"tapped": True})
     out = run(brain(), "instruct", dev, text="How do I make the letters bigger in Settings?")
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
-    assert seq[:6] == ["read_screen", "चलिए Settings खोलते हैं, अम्मा।", "open_app", "read_screen", "read_screen", "read_screen"], seq
+    assert seq[:6] == ["read_screen", "चलिए सेटिंग्स खोलते हैं, माँ।", "open_app", "read_screen", "read_screen", "read_screen"], seq
     # [POINT:none] with no words -> one 'can't see' line and one more look, then it points; [DONE] alone -> a closing line
-    assert "अम्मा, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।" in seq and "highlight" in seq, seq
-    assert seq[-1] == "हो गया अम्मा, शाबाश!", seq
+    assert "माँ, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।" in seq and "highlight" in seq, seq
+    assert seq[-1] == "हो गया माँ, शाबाश!", seq
 
 
 def test_what_is_this_opens_camera_first(monkeypatch):
@@ -338,9 +338,80 @@ def test_what_is_this_opens_camera_first(monkeypatch):
         return out
     out = asyncio.run(go(t, dev))
     assert [x.name if isinstance(x, ToolCall) else x for x in out] == [
-        "ठीक है अम्मा, camera खोलता हूँ, दवाई सामने रखिए।", "open_camera_and_capture", "अम्मा, यह Bisleri पानी की बोतल है, दवाई नहीं।"], out
+        "ठीक है माँ, कैमरा खोलता हूँ, दवाई सामने रखिए।", "open_camera_and_capture", "अम्मा, यह बिसलेरी पानी की बोतल है, दवाई नहीं।"], out
     out = asyncio.run(go(t, lambda c: ToolResult(c.id, False, {"error": "timeout"})))  # no picture: say so, no model call
-    assert out[-1] == "माफ़ कीजिए अम्मा, photo नहीं आ पाई। एक बार फिर से पूछिए।"
+    assert out[-1] == "माफ़ कीजिए माँ, फ़ोटो नहीं आ पाई। एक बार फिर से पूछिए।"
     look = lambda text, native="": B.wants_look(Turn("maga", "amma", "s", text, "hi-IN", 0, native))
     assert look("What is this?") and look("x", "ये पढ़ो") and look("x", "ye kya hai") and look("Read this for me")
     assert not look("How do I read this message?") and not look("Call Ravi") and not look("What is the time?")
+
+
+def test_hindi_is_devanagari_and_tone(monkeypatch):
+    p = B.persona("maga")
+    assert B.deva("Ravi को call कर रहा हूँ, YouTube पर video चलेगा। OK?", p) == "रवि को कॉल कर रहा हूँ, यूट्यूब पर वीडियो चलेगा। ठीक है?"
+    assert B.deva("good morning माँ, Wi-Fi चालू है", p) == "गुड मॉर्निंग माँ, वाई-फ़ाई चालू है"
+    assert B.deva("Navigate up दबाइए", p) == "Navigate up दबाइए"  # unknown words stay for the TTS normalizer
+    # persona: माँ + आप, a son's calm tone, no endearments; every fixed Hindi line already Devanagari
+    assert "माँ" in p["system"] and "आप" in p["system"] and "darling" in p["system"] and "flirty" in p["system"]
+    import re
+    for k, v in p["lines"]["hi-IN"].items():
+        assert "अम्मा" not in v and not re.search("[A-Za-z]", re.sub(r"\{\w+\}", "", v)), (k, v)
+
+    def fn(model, tools, force, msgs):
+        if model == "fast" and len(msgs) == 1:
+            yield "Ravi का video WhatsApp पर आया है।"
+    scripted(monkeypatch, fn)
+    assert run(brain(), "auto", says_yes(True), text="any news?") == ["रवि का वीडियो व्हाट्सऐप पर आया है।"]
+    b = brain()
+
+    async def en():  # English replies are left alone
+        t = Turn("maga", "amma", "s1", "any news?", "en-IN", 0)
+        return [x async for x in b.respond(t, ContextPack(), "auto", Verdict("safe"))]
+    assert asyncio.run(en()) == ["Ravi का video WhatsApp पर आया है।"]
+
+
+SITUATION = ContextPack([ContextItem("media: YouTube 'Hanuman Chalisa' paused", "situation", "situation", 1.0),
+                         ContextItem("Maga played 'Hanuman Chalisa' on YouTube (ok)", "situation", "situation", 1.0),
+                         ContextItem("Ravi is her son", "person", "p1", 1.0)])
+
+
+def test_situation_media_control_and_recap(monkeypatch):
+    seen = {}
+
+    def fn(model, tools, force, msgs):
+        assert "media_control" in tools
+        seen["text"] = msgs[-1]["content"][0]["text"]
+        yield "हम हनुमान चालीसा सुन रहे थे, माँ।"
+    scripted(monkeypatch, fn)
+    b = brain()
+
+    async def go(text, native, pack=SITUATION):
+        t = Turn("maga", "amma", "s1", text, "hi-IN", 0, native)
+        out = []
+        async for x in b.respond(t, pack, "auto", Verdict("safe")):
+            out.append(x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", ToolResult(x.id, True))
+        return out
+    # paused video + a bare "play it": media_control play straight away (speak first), no LLM, no new search
+    out = asyncio.run(go("Play it again", "फिर से चलाओ"))
+    assert [x.name if isinstance(x, ToolCall) else x for x in out] == ["फिर से चला रहा हूँ, माँ।", "media_control"] and out[1].args == {"action": "play"}
+    out = asyncio.run(go("Stop it", "रोक दो"))  # pause first, then the short line
+    assert [x.name if isinstance(x, ToolCall) else x for x in out] == ["media_control", "रोक दिया है, माँ।"] and out[0].args == {"action": "pause"}
+    assert b.expects_reply("s1") is False
+    # "what were we doing?" goes to the model with the situation in its own section, apart from memory
+    out = asyncio.run(go("What were we doing?", "हम क्या कर रहे थे?"))
+    assert out == ["हम हनुमान चालीसा सुन रहे थे, माँ।"]
+    assert "Right now" in seen["text"] and "Hanuman Chalisa' paused" in seen["text"] and "[person] Ravi is her son" in seen["text"]
+    # no media in the situation: "चलाओ" isn't hijacked
+    asyncio.run(go("Play it", "चलाओ", ContextPack()))
+    assert "Right now" not in seen["text"]
+
+
+def test_devanagari_contact_name_goes_out_latin(monkeypatch):
+    def fn(model, tools, force, msgs):
+        if model == "fast" and len(msgs) == 1:
+            yield ToolCall("c1", "call_contact", {"name": "रवि"})
+    scripted(monkeypatch, fn)
+    out = run(brain(), "auto", says_yes(True), text="Call Ravi")
+    assert out[-1].args == {"name": "Ravi"}

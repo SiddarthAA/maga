@@ -47,6 +47,9 @@ TOOLS = [
     _tool("play_youtube", "Play videos or music on YouTube, e.g. bhajans.",
           {"query": {"type": "string", "description": "what to play, in English, e.g. 'morning bhajan', 'Hanuman Chalisa'"}}, ("query",)),
     _tool("open_photos", "Show photos, optionally of one person or one album.", {"person": S, "album": S}),
+    _tool("media_control", "Control the video or song already open on her phone (see the Right now notes): resume a paused "
+          "video with play instead of searching again; pause; next; previous.",
+          {"action": {"type": "string", "enum": ["play", "pause", "next", "previous"]}}, ("action",)),
     _tool("open_app", "Open an app by its Android package name: Settings com.android.settings, WhatsApp com.whatsapp, "
           "YouTube com.google.android.youtube, Uber com.ubercab, Phone com.google.android.dialer, Messages "
           "com.google.android.apps.messaging, Google Maps com.google.android.apps.maps, Chrome com.android.chrome.",
@@ -70,7 +73,7 @@ GUIDE = _tool("guide", "Teach her to do something on her phone herself: you poin
 DEEPER = _tool("think_deeper", "Hand this turn to a more thoughtful voice. Use it whenever she shares feelings (lonely, sad, worried), "
                "wants a real conversation, advice, an explanation or a story: anything beyond a greeting, a quick answer or an action "
                "she asked for. Call it at once, saying nothing, and call no other tool with it.")
-NO_FOLLOWUP = {"call_contact", "play_youtube", "open_photos", "open_app", "ui_task", "guide"}  # the action is the answer
+NO_FOLLOWUP = {"call_contact", "play_youtube", "open_photos", "open_app", "media_control", "ui_task", "guide"}  # the action is the answer
 QUIET = {"alert_family", "remember"}  # no second round needed if the model already spoke
 
 MODE_NOTE = {
@@ -212,6 +215,53 @@ CAMERA_NOTE = ("This is the picture from her camera. Tell her simply what it is.
 def wants_look(turn: Turn) -> bool:
     text = f"{turn.text}\n{turn.native}"
     return bool(LOOK.search(text)) and not HOWTO.search(text)
+
+
+_LATIN = re.compile(r"[A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*)?")
+
+
+def deva(text: str, p: dict) -> str:
+    """Hindi safety net: rewrite Latin loanwords left in a hi-IN reply in Devanagari, from the persona's small dictionary
+    (two-word phrases first). Unknown Latin words stay; the TTS-side normalizer gets those."""
+    d = p.get("deva") or {}
+
+    def one(m):
+        w = m.group(0)
+        if w.lower() in d:
+            return d[w.lower()]
+        first, _, rest = w.partition(" ")
+        return d.get(first.lower(), first) + (" " + (d.get(rest.lower(), rest)) if rest else "")
+    return _LATIN.sub(one, text) if d else text
+
+
+def _latin_name(name: str, p: dict) -> str | None:
+    """'रवि' -> 'Ravi' via the persona's Devanagari dictionary, when the model wrote a contact name in Devanagari."""
+    return next((k.title() for k, v in (p.get("deva") or {}).items() if v == name.strip()), None)
+
+
+# Media already open (backend's situation items say so): bare "play it / चलाओ / रोक दो" controls it, no new search.
+PLAY_BARE = re.compile(r"^\W*(please\s+)?(play|resume|continue|start)(\s+(it|that|this|the video|the song))?(\s+again)?\W*$|"
+                       r"^\W*((इसे|उसे|वो|वही|फिर से|दोबारा)\s*)*(चलाओ|चला दो|चलाइए|लगाओ|लगा दो|लगाइए|चालू करो|चालू कर दो|शुरू करो)\W*$", re.I)
+PAUSE_BARE = re.compile(r"^\W*(please\s+)?(pause|stop)(\s+(it|that|this|the video|the song))?\W*$|"
+                        r"^\W*((इसे|उसे|वो)\s*)*(रोको|रोक दो|रोक दीजिए|रोकिए|बंद करो|बंद कर दो|पॉज़ करो)\W*$", re.I)
+
+
+def media_state(context: ContextPack) -> str | None:
+    """'paused' | 'playing' from the situation items, if backend reported media."""
+    text = " ".join(i.text for i in (context.items if context else []) if i.kind == "situation")
+    m = re.search(r"\b(paused|playing)\b", text, re.I)
+    return m.group(1).lower() if m else None
+
+
+def media_intent(turn: Turn, context: ContextPack) -> str | None:
+    state = media_state(context)
+    if not state:
+        return None
+    if any(PLAY_BARE.search(t) for t in (turn.text, turn.native) if t):
+        return "play"
+    if any(PAUSE_BARE.search(t) for t in (turn.text, turn.native) if t):
+        return "pause"
+    return None
 
 
 def phone_task(turn: Turn) -> tuple[str | None] | None:
@@ -362,6 +412,18 @@ class LLMBrain:
 
     # --- one turn ------------------------------------------------------------------
 
+    @staticmethod
+    async def _mark_hindi(items, p: dict):
+        """Devanagari safety net on every spoken line and every on-screen string (confirm question, highlight hint)."""
+        async for x in items:
+            if isinstance(x, ToolCall):
+                for k in ("question", "hint"):
+                    if isinstance(x.args.get(k), str):
+                        x.args[k] = deva(x.args[k], p)
+                yield x
+            else:
+                yield deva(x, p)
+
     def expects_reply(self, session: str) -> bool:
         """After respond() finishes: did Maga end the turn waiting for her answer (a question, an emergency check-in)?
         False after an action (music, an app, a call) or a plain answer. Backend opens the short listening window on True."""
@@ -370,8 +432,10 @@ class LLMBrain:
     async def respond(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
         buf, last = "", None
         self._expect[turn.session] = False
+        p = persona(turn.tenant)
+        hi = turn.lang.startswith("hi")
         try:
-            async for x in self._turn(turn, context, mode, verdict):
+            async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p) if hi else self._turn(turn, context, mode, verdict):
                 if isinstance(x, ToolCall):
                     if (out := ANYTAG.sub("", buf)).strip():
                         yield (last := out)
@@ -388,8 +452,13 @@ class LLMBrain:
             self._expect[turn.session] = _expects(last, verdict)
 
     def _user_text(self, turn: Turn, context: ContextPack, verdict: Verdict, p: dict) -> str:
-        notes = context.render() if context and context.items else "(nothing relevant)"
-        s = f"Now: {time.strftime('%A %d %B, %I:%M %p')}.\nMemory notes about her (may be incomplete):\n{notes}\n"
+        items = context.items if context else []
+        now = "\n".join(f"- {i.text}" for i in items if i.kind == "situation")
+        notes = "\n".join(f"- [{i.kind}] {i.text}" for i in items if i.kind != "situation") or "(nothing relevant)"
+        s = f"Now: {time.strftime('%A %d %B, %I:%M %p')}.\n"
+        if now:
+            s += f"Right now (her phone, and what you two just said and did):\n{now}\n"
+        s += f"Memory notes about her (may be incomplete):\n{notes}\n"
         if verdict.risk == "emergency":
             s += "\n" + EMERGENCY_NOTE.format(reason=verdict.reason, family=p.get("family", "her family")) + "\n"
         elif verdict.risk in ("scam", "suspicious"):
@@ -415,6 +484,18 @@ class LLMBrain:
                 call = ToolCall(_id(), "alert_family", {"severity": "critical", "summary": f"Emergency: she said \"{turn.native or turn.text}\" ({verdict.reason})"})
                 yield call
                 await self._wait(call)
+            if verdict.risk == "safe" and (act := media_intent(turn, context)):  # resume/pause what's open, no new search
+                call = ToolCall(_id(), "media_control", {"action": act})
+                if act == "play":  # speak, then play; pause first, then speak, so Maga never talks over her video
+                    yield (line := lines["resume"])
+                    yield call
+                else:
+                    yield call
+                    yield (line := lines["paused"])
+                said += line
+                did.append(call.name)
+                await self._wait(call)
+                return
             if verdict.risk == "safe" and wants_look(turn):  # rule route: open the camera now, then the strong model looks
                 yield (line := lines["camera_medicine" if MEDICINE.search(f"{turn.text} {turn.native}") else "camera"])
                 said += line
@@ -470,6 +551,9 @@ class LLMBrain:
                             yield x
                         parts.append({"tool_result": (c.id, json.dumps(out, ensure_ascii=False))})
                         continue
+                    for k in ("name", "person"):  # names go to the phone's contact/photo lookup in Latin, as stored
+                        if isinstance(c.args.get(k), str) and (latin := _latin_name(c.args[k], p)):
+                            c.args[k] = latin
                     if c.name == "call_contact":  # placed only if she asked for a call this turn; otherwise she confirms first
                         offered, ok = True, not called
                         if ok and not asked_to_call(turn):

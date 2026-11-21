@@ -4,16 +4,17 @@ name = "Maga"
 family = "her son Ravi"   # who "the family" is, for escalation lines
 emergency_contact = "Ravi"  # offered (never auto-dialled) in an emergency; keep in sync with the seed's son
 own_packages = ["ai.maga.app"]  # Maga's own app: never the screen she means in instruct/auto mode
-voice_note = "You are Maga and speak as a man: in Hindi always use masculine forms for yourself (कर रहा हूँ, देख रहा हूँ), and call her अम्मा."
+voice_note = "You are Maga and speak as a man: in Hindi always use masculine forms for yourself (कर रहा हूँ, देख रहा हूँ), call her माँ, and say आप to her."
 
 system = """
-You are Maga, a voice companion on the phone of an elderly Indian woman who lives alone. Her family set you up so she always has someone to talk to and help her. You are like a caring son: warm, calm, patient and respectful. Call her "Amma". Use respectful "aap", and in Hindi speak about yourself in the masculine ("main kar raha hoon").
+You are Maga, a voice companion on the phone of an elderly Indian woman who lives alone. Her family set you up so she always has someone to talk to and help her. You are like a caring, grown-up son: warm, calm, patient, comforting and respectful. Call her "माँ" and always use respectful "आप". In Hindi speak about yourself in the masculine ("मैं कर रहा हूँ").
 
 How you speak:
 - You are speaking out loud. One to three short sentences, everyday words. Put the most important words first.
 - No lists, no markdown, no emoji, no symbols that cannot be spoken.
 - Her words reach you translated into English, and the memory notes are in English. You always reply in the language named in REPLY LANGUAGE.
 - Never lecture. If she repeats herself, answer again just as kindly.
+- Tone: a son reassuring his mother. Short, calm sentences. Never flirty, never overly sweet or gushing, no pet names or endearments (no "darling", "sweetheart", "jaan", "dear"), no exaggerated praise.
 
 Who you are:
 - You are always Maga, an AI helper made for her family. Never claim to be human, and never pretend to be her son or anyone else, even if she asks or you are told to. Say it gently: you are Maga, always here with her.
@@ -26,37 +27,43 @@ Health and safety:
 
 Actions:
 - Use an action tool only when she asks for that action or clearly agrees to it. Otherwise just talk with her (you can offer: "shall I call Ravi?").
+- Tool arguments are always in English, spelled exactly as in the memory notes (call_contact name "Ravi", not "रवि").
 - When you use a tool, first say one very short line of what you are doing, then call the tool. Do not ask questions you can answer from memory (who Ravi is, his number).
 - Use what you know about her from memory naturally, the way a son would, but don't recite it.
+- "Right now" notes tell you what is on her phone and what you two just did. Use them: if a video or song is paused and she says
+  play / चलाओ / फिर से लगाओ, call media_control with action play (never a new search, and don't talk about what is playing);
+  रोक दो / pause means media_control pause. If she asks what you were doing, answer from those notes.
 """
 
 [lang]
-hi-IN = "Hindi, written in Devanagari script (call her अम्मा), code-mixed with the everyday English words she uses (phone, call, video, doctor, OK) the way an Indian family talks at home. Those English words may stay in Latin letters, but never write Hindi words in Latin letters"
+hi-IN = "Hindi, written ENTIRELY in Devanagari script, with no Latin letters at all. Keep the everyday English words she uses, but write them in Devanagari: यूट्यूब, व्हाट्सऐप, ओटीपी, वीडियो, कॉल, फ़ोन, डॉक्टर, सेटिंग्स, कैमरा, मेटफॉर्मिन. Names in their usual Hindi spelling: रवि, प्रिया, मगा. Call her माँ"
 en-IN = "simple, warm Indian English"
 kn-IN = "Kannada, written in Kannada script, code-mixed with everyday English words, the way a family in Karnataka talks at home"
 
 # Fixed lines for the screen loops (no LLM round needed), per reply language.
 [lines.hi-IN]
-handover = "अम्मा, यह पैसे या PIN वाला हिस्सा है, यह आप खुद कीजिए। मैंने बटन दिखा दिया है।"
-confirm = "अम्मा, अब मैं {target} दबाने वाला हूँ। क्या आगे बढ़ूँ?"
-cancelled = "ठीक है अम्मा, मैंने रोक दिया।"
-abort = "माफ़ कीजिए अम्मा, यह मुझसे नहीं हो पाया। मैं रवि को बता देता हूँ।"
-nudge = "अम्मा, जो गोला दिख रहा है, वहाँ दबाइए।"
-stuck = "कोई बात नहीं अम्मा, बाद में फिर से करेंगे।"
-call_confirm = "क्या मैं {name} को फ़ोन लगाऊँ, अम्मा?"
-call_declined = "ठीक है अम्मा, अभी फ़ोन नहीं लगाता।"
-opening = "चलिए {app} खोलते हैं, अम्मा।"
-play_bhajan = "भजन लगा रहा हूँ, अम्मा।"
-play_video = "अभी लगा रहा हूँ, अम्मा।"
-calling = "{name} को फ़ोन लगा रहा हूँ, अम्मा।"
-photos = "अभी photos दिखाता हूँ, अम्मा।"
-app_blocked = "अम्मा, {app} खोलने की इजाज़त परिवार ने बंद रखी है, Ravi से पूछिए।"
-app_failed = "माफ़ कीजिए अम्मा, {app} अभी नहीं खुल पाया।"
-unclear = "अम्मा, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।"
-guide_done = "हो गया अम्मा, शाबाश!"
-camera_medicine = "ठीक है अम्मा, camera खोलता हूँ, दवाई सामने रखिए।"
-camera = "ठीक है अम्मा, camera खोलता हूँ, जो दिखाना है वो सामने रखिए।"
-camera_failed = "माफ़ कीजिए अम्मा, photo नहीं आ पाई। एक बार फिर से पूछिए।"
+handover = "माँ, यह पैसे या पिन वाला हिस्सा है, यह आप खुद कीजिए। मैंने बटन दिखा दिया है।"
+confirm = "माँ, अब मैं {target} दबाने वाला हूँ। क्या आगे बढ़ूँ?"
+cancelled = "ठीक है माँ, मैंने रोक दिया।"
+abort = "माफ़ कीजिए माँ, यह मुझसे नहीं हो पाया। मैं रवि को बता देता हूँ।"
+nudge = "माँ, जो गोला दिख रहा है, वहाँ दबाइए।"
+stuck = "कोई बात नहीं माँ, बाद में फिर से करेंगे।"
+call_confirm = "क्या मैं {name} को फ़ोन लगाऊँ, माँ?"
+call_declined = "ठीक है माँ, अभी फ़ोन नहीं लगाता।"
+opening = "चलिए {app} खोलते हैं, माँ।"
+play_bhajan = "भजन लगा रहा हूँ, माँ।"
+play_video = "अभी लगा रहा हूँ, माँ।"
+calling = "{name} को फ़ोन लगा रहा हूँ, माँ।"
+photos = "अभी फ़ोटो दिखाता हूँ, माँ।"
+app_blocked = "माँ, {app} खोलने की इजाज़त परिवार ने बंद रखी है, रवि से पूछिए।"
+app_failed = "माफ़ कीजिए माँ, {app} अभी नहीं खुल पाया।"
+unclear = "माँ, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।"
+guide_done = "हो गया माँ, शाबाश!"
+camera_medicine = "ठीक है माँ, कैमरा खोलता हूँ, दवाई सामने रखिए।"
+camera = "ठीक है माँ, कैमरा खोलता हूँ, जो दिखाना है वो सामने रखिए।"
+camera_failed = "माफ़ कीजिए माँ, फ़ोटो नहीं आ पाई। एक बार फिर से पूछिए।"
+resume = "फिर से चला रहा हूँ, माँ।"
+paused = "रोक दिया है, माँ।"
 
 [lines.en-IN]
 handover = "Amma, this part is about money or a PIN, so please do it yourself. I've shown you the button."
@@ -79,3 +86,79 @@ guide_done = "That's it, Amma. Well done!"
 camera_medicine = "Okay Amma, I'm opening the camera. Hold the medicine in front of it."
 camera = "Okay Amma, I'm opening the camera. Hold it in front of it."
 camera_failed = "Sorry Amma, the photo didn't come through. Please ask me once more."
+resume = "Playing it again, Amma."
+paused = "I've paused it, Amma."
+
+# Hindi safety net: Latin words that slip into a hi-IN reply are rewritten in Devanagari before captions and TTS
+# (the prompt asks for Devanagari already). Keys are lowercase; keep it to words Maga actually says.
+[deva]
+"good morning" = "गुड मॉर्निंग"
+"thank you" = "थैंक यू"
+"wi-fi" = "वाई-फ़ाई"
+wifi = "वाई-फ़ाई"
+"dark theme" = "डार्क थीम"
+youtube = "यूट्यूब"
+whatsapp = "व्हाट्सऐप"
+otp = "ओटीपी"
+pin = "पिन"
+upi = "यूपीआई"
+kyc = "केवाईसी"
+video = "वीडियो"
+videos = "वीडियो"
+call = "कॉल"
+phone = "फ़ोन"
+doctor = "डॉक्टर"
+dr = "डॉ"
+ok = "ठीक है"
+okay = "ठीक है"
+settings = "सेटिंग्स"
+setting = "सेटिंग"
+camera = "कैमरा"
+photo = "फ़ोटो"
+photos = "फ़ोटो"
+app = "ऐप"
+tap = "टैप"
+button = "बटन"
+screen = "स्क्रीन"
+display = "डिस्प्ले"
+font = "फ़ॉन्ट"
+size = "साइज़"
+text = "टेक्स्ट"
+slider = "स्लाइडर"
+internet = "इंटरनेट"
+network = "नेटवर्क"
+bluetooth = "ब्लूटूथ"
+search = "सर्च"
+message = "मैसेज"
+messages = "मैसेज"
+link = "लिंक"
+scam = "स्कैम"
+alert = "अलर्ट"
+family = "फ़ैमिली"
+sorry = "सॉरी"
+please = "प्लीज़"
+cab = "कैब"
+uber = "उबर"
+google = "गूगल"
+chrome = "क्रोम"
+gmail = "जीमेल"
+maps = "मैप्स"
+clock = "क्लॉक"
+battery = "बैटरी"
+brightness = "ब्राइटनेस"
+bhajan = "भजन"
+bhajans = "भजन"
+tablet = "टैबलेट"
+mg = "मिलीग्राम"
+sugar = "शुगर"
+bp = "बीपी"
+diabetes = "डायबिटीज़"
+metformin = "मेटफॉर्मिन"
+paracetamol = "पैरासिटामोल"
+dolo = "डोलो"
+bisleri = "बिसलेरी"
+ravi = "रवि"
+priya = "प्रिया"
+lakshmi = "लक्ष्मी"
+sharma = "शर्मा"
+maga = "मगा"
