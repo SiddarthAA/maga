@@ -28,6 +28,14 @@
 
 This supersedes `brief.md` wherever they differ. `brief.md` still holds the principles (consent, honest numbers, reliability, latency, safety) and the hackathon rules. Written 2026-11-21; build window is **~8 hours**, then polish, videos and slides before the Sunday 2 PM freeze.
 
+## Demo-day checklist (real data swap)
+
+1. Put real photos in `server/data/family/photos/<Person>/` (gitignored). Until then, `GET /v1/tenants/maga/photos` serves the committed placeholders.
+2. Write `server/data/seed.local.json` with the real `users`, `people`, `routines` and `settings` (people/routine rows may carry `"user"`; settings is `{user: {k: v}}`). Changing it wipes and reseeds the maga tenant on the next backend start; alerts and consent are kept.
+3. **Delete `server/data/context/maga/`** at the same time, so the fake family leaves the context engine, then restart the backend.
+4. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` so alerts buzz the son's phone.
+5. Switch the app to the Pixel and run every demo beat 3 times.
+
 ## The problem
 
 Phone assistants work for people who already know what they want and how to ask. They fail people who don't, like an elderly parent living alone. The hard part isn't the voice. It's **knowing the person**: who "Ravi" is, which pills she takes at night, that she always watches bhajans in the morning, and that the "KYC update" SMS is a scam. That's a **context** problem.
