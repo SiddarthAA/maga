@@ -104,3 +104,14 @@ def test_onboarding_steps_and_spoken_lines(client, monkeypatch):
         ws.send_json({"type": "onboard", "step": "mic"})
         out = frames(ws, idle)
     assert [m["text"] for k, m in out if k == "say"] == ["माँ, माइक की अनुमति दीजिए।"] and got["speaker"] == "son"
+
+
+def test_family_facing_words():
+    from api import store
+    from api.tasks import _text
+    assert _text("Driver Ramesh Kumar car KA 01 AB 1234") == "Driver Ramesh Kumar, car KA 01 AB 1234."
+    assert _text({"driver": "Ramesh Kumar", "plate": "KA 01 AB 1234", "eta": "4 min"}) == \
+        "Driver Ramesh Kumar, car KA 01 AB 1234, arriving in 4 min."
+    assert store.app_name("com.whatsapp") == "WhatsApp" and store.app_name("sms") == "Messages"
+    assert store.app_name("com.example.chat", "Chatty") == "Chatty" and store.clock_hhmm("21:00") == "9:00 PM"
+    assert store.clock_hhmm("08:05") == "8:05 AM"

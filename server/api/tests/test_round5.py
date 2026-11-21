@@ -61,7 +61,7 @@ def test_letters_store_sent_summaries(client):
     assert client.get(f"{B}/summaries").json() == []  # only sent ones are letters
     client.post(f"{B}/summary-now")
     letters = client.get(f"{B}/summaries", params={"since": time.time() - 60}).json()
-    assert len(letters) == 1 and letters[0]["guardian"] == "ravi" and letters[0]["text"].startswith("[Maga summary]")
+    assert len(letters) == 1 and letters[0]["guardian"] == "ravi" and letters[0]["text"].startswith("Maga's daily letter, ")
 
 
 def test_action_refs_links_and_a_routine_nudge(client, monkeypatch):

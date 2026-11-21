@@ -76,7 +76,7 @@ def test_local_seed_and_telegram(tmp_path, monkeypatch):
             if sent:
                 break
             time.sleep(0.02)
-    assert sent == [{"chat_id": "42", "text": "[Maga alert] critical: chest pain"}]
+    assert sent == [{"chat_id": "42", "text": "Maga alert: chest pain"}]  # no severity words for the family
 
 
 def test_households_and_profile_feed_the_engine(client):

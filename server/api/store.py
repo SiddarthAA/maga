@@ -121,8 +121,8 @@ def delete(table: str, **where) -> int:
         return c.execute(f"delete from {table} where {' and '.join(f'{k}=?' for k in where)}", list(where.values())).rowcount
 
 
-MARKER = "[Maga alert]"  # every alert we send out carries this; notifications containing it are our own echo
-SUMMARY_MARKER = "[Maga summary]"
+MARKER = "Maga alert:"  # every alert we send out starts with this; notifications containing it are our own echo
+SUMMARY_MARKER = "Maga's daily letter"
 DEDUPE_S = 120             # same user + severity + text inside this window = the same alert
 TG_MIN_GAP_S = 10          # at most one Telegram message per user per this many seconds
 TG_LAST: dict[tuple[str, str], float] = {}
@@ -239,6 +239,53 @@ def init() -> list[tuple[str, int]]:
     return new
 
 
+# --- family-facing words: plain sentences, her name, the app's name, 12-hour time (no packages/severities) ----
+
+APP_NAMES = {
+    "sms": "Messages", "com.google.android.apps.messaging": "Messages", "com.android.mms": "Messages",
+    "com.android.messaging": "Messages", "com.samsung.android.messaging": "Messages", "com.whatsapp": "WhatsApp",
+    "com.whatsapp.w4b": "WhatsApp Business", "org.telegram.messenger": "Telegram", "org.telegram.messenger.web": "Telegram",
+    "org.thoughtcrime.securesms": "Signal", "com.facebook.orca": "Messenger", "com.google.android.dialer": "Phone",
+    "com.android.dialer": "Phone", "com.samsung.android.dialer": "Phone", "com.android.server.telecom": "Phone",
+    "com.truecaller": "Truecaller", "com.google.android.gm": "Gmail", "com.microsoft.office.outlook": "Outlook",
+    "com.google.android.youtube": "YouTube", "com.ubercab": "Uber", "com.olacabs.customer": "Ola",
+}
+
+
+def app_name(pkg: str, label: str = "") -> str:
+    if pkg in APP_NAMES:
+        return APP_NAMES[pkg]
+    return label or (pkg.rsplit(".", 1)[-1].capitalize() if pkg else "her phone")
+
+
+def clock(ts: float | None = None) -> str:
+    """'1:12 AM'."""
+    return time.strftime("%I:%M %p", time.localtime(ts)).lstrip("0")
+
+
+def clock_hhmm(hhmm: str) -> str:
+    """'21:00' -> '9:00 PM'."""
+    try:
+        return clock(time.mktime(time.strptime(f"2000-01-01 {hhmm}", "%Y-%m-%d %H:%M")))
+    except ValueError:
+        return hhmm
+
+
+def who(tenant: str, user: str) -> dict:
+    """{name: 'Amma', she: 'She', her: 'her', him: 'her'} from her profile (settings.pronoun: her | his | their)."""
+    u = one("select name from users where tenant=? and id=?", tenant, user) or {}
+    name = (u.get("name") or user).strip()
+    name = name[:1].upper() + name[1:]
+    p = settings(tenant, user).get("pronoun", "their")
+    she, him = {"her": ("She", "her"), "his": ("He", "him")}.get(p, ("They", "them"))
+    return {"name": name, "she": she, "her": p, "him": him}
+
+
+def short(text: str, n: int = 60) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
 def log_activity(tenant: str, user: str, kind: str, text: str) -> None:
     """What happened today, for the 8 PM summary: action | dose_taken | dose_missed | reminder | scam."""
     insert("activity", tenant=tenant, user=user, kind=kind, text=text, ts=time.time())
@@ -256,7 +303,7 @@ def telegram(severity: str, text: str, raw: bool = False) -> None:
     def go():
         try:
             r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage",
-                           json={"chat_id": chat, "text": text if raw else f"{MARKER} {severity}: {text}"}, timeout=10)
+                           json={"chat_id": chat, "text": text if raw else f"{MARKER} {text}"}, timeout=10)
             if r.status_code != 200:
                 log.warning("telegram sendMessage -> HTTP %s", r.status_code)
         except Exception as e:  # never log the URL: it carries the token

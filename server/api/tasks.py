@@ -38,7 +38,7 @@ def step(tid: str, text: str):
 
 def tell_son(t: dict, text: str):
     if store.telegram_on(t["tenant"]):
-        store.telegram("", f"{store.MARKER} task: {text}", raw=True)
+        store.telegram("", f"{store.MARKER} {text}", raw=True)
 
 
 def create(v, tenant: str, user: str, expert: str, request: str, asker: str) -> dict:
@@ -48,7 +48,9 @@ def create(v, tenant: str, user: str, expert: str, request: str, asker: str) -> 
     store.insert("tasks", id=tid, tenant=tenant, user=user, expert=expert, request=request, asker=asker,
                  state="queued" if live else "offline", steps=[], created=now, updated=now)
     if not live:
-        step(tid, "Her phone isn't connected to Maga right now, so nothing was done. Try again when her app is open.")
+        w = store.who(tenant, user)
+        step(tid, f"{w['name']}'s phone isn't connected to Maga right now, so nothing was done. Try again when "
+                  f"{w['her']} Maga app is open.")
         return get(tid)
     t = asyncio.create_task(run(v, live[0], tid))
     TASKS.add(t)
@@ -64,7 +66,8 @@ async def run(v, s, tid: str):
             return
         f = getattr(v.brain, "run_task", None)
         if not callable(f):
-            update(tid, state="failed", error="Maga's brain can't run family tasks yet (brain.run_task is missing).")
+            log.warning("brain.run_task is missing; family task %s can't run", tid)
+            update(tid, state="failed", error="Maga can't do this kind of task yet.")
             return
         task = {"id": tid, "expert": t["expert"], "request": t["request"], "asker": t["asker"]}
         declined = []
@@ -75,7 +78,8 @@ async def run(v, s, tid: str):
             fut = APPROVALS[tid] = loop.create_future()
             update(tid, state="needs_approval", approval={"question": question, "detail": detail, "fare": detail.get("fare")})
             step(tid, f"Waiting for your OK: {question}")
-            tell_son(get(tid), f"{question} Open Maga for Family to approve.")
+            tell_son(get(tid), f"Maga needs your OK for {store.who(t['tenant'], t['user'])['name']}: {question} "
+                               f"Open Maga for Family to approve.")
             try:
                 ok = bool(await asyncio.wait_for(fut, APPROVE_TIMEOUT_S))
             except TimeoutError:
@@ -96,14 +100,22 @@ async def run(v, s, tid: str):
             update(tid, state="declined", result=task.get("result"))
             return
         update(tid, state="done", result=task.get("result") or "Done.")
-        tell_son(get(tid), f"Done: {t['request']}. {_text(task.get('result'))}".strip())
+        tell_son(get(tid), f"Done for {store.who(t['tenant'], t['user'])['name']}: {t['request']}. {_text(task.get('result'))}".strip())
     except Exception as e:
         log.exception("family task %s failed", tid)
-        update(tid, state="failed", error=f"{type(e).__name__}: {str(e)[:200]}")
+        update(tid, state="failed", error=f"Maga couldn't finish this: {str(e)[:150] or type(e).__name__}.")
+
+
+RESULT_WORDS = {"driver": "Driver {}", "car": "car {}", "plate": "car {}", "vehicle": "{}", "trip": "{}", "eta": "arriving in {}",
+                "fare": "fare {}", "total": "total {}", "order": "{}", "title": "{}"}
 
 
 def _text(r) -> str:
-    return r if isinstance(r, str) else ", ".join(f"{k}: {v}" for k, v in (r or {}).items())
+    """A task result in one plain line: 'Driver Ramesh Kumar, car KA 01 AB 1234, arriving in 4 min.'"""
+    if isinstance(r, dict):
+        r = ", ".join(RESULT_WORDS.get(k, "{}").format(v) for k, v in r.items() if v not in (None, ""))
+    r = re.sub(r"(Driver [^,]+?) (car |vehicle )", r"\1, \2", str(r or "")).strip()
+    return r + "." if r and r[-1] not in ".!?" else r
 
 
 async def medicine(v, s, t: dict):
@@ -117,13 +129,16 @@ async def medicine(v, s, t: dict):
     if re.search(r"\b(mark|taken|took|gave|given)\b", req):
         r = proactive.Reminder(v, t["tenant"], t["user"], med["data"], (med["data"].get("times") or ["09:00"])[0])
         await r.dose_event("taken", via=f"marked by {t['asker'] or 'family'}")
-        step(t["id"], f"Marked {r.label} as taken")
-        update(t["id"], state="done", result=f"{r.label} marked taken")
+        w = store.who(t["tenant"], t["user"])
+        step(t["id"], f"Marked {w['name']}'s {r.label} as taken.")
+        update(t["id"], state="done", result=f"{w['name']}'s {r.label} is marked as taken.")
         return
     update(t["id"], state="running")
     r = proactive.remind_now(v, t["tenant"], t["user"], med)
-    step(t["id"], f"Reminding her to take {r.label} now")
-    update(t["id"], state="done", result=f"Reminder for {r.label} started; you'll get an alert if she doesn't take it in 30 minutes")
+    w = store.who(t["tenant"], t["user"])
+    step(t["id"], f"Maga is reminding {w['name']} to take {r.label} now.")
+    update(t["id"], state="done", result=f"Maga reminded {w['name']} to take {r.label}. You'll hear from Maga if "
+                                         f"{w['she'].lower()} hasn't taken it in 30 minutes.")
 
 
 def approve(tid: str, approved: bool) -> dict | None:

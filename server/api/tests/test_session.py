@@ -197,7 +197,8 @@ def test_guardian_feedback_loop_gives_one_alert(client, monkeypatch):
         out += frames(ws, idle)
     assert "alert" not in [k for k, _ in out]
     assert len(client.get("/v1/tenants/maga/alerts").json()) == 1
-    assert len(sent) == 1 and sent[0].startswith("[Maga alert] critical:")
+    assert len(sent) == 1 and sent[0].startswith("Maga alert: Maga stopped a scam message to Amma on Messages at ")
+    assert "com.google" not in sent[0] and "critical" not in sent[0] and sent[0].endswith("They were told not to reply.")
 
 
 def test_alert_dedupe_and_telegram_rate_limit(client, monkeypatch):

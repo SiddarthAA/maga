@@ -606,7 +606,9 @@ class Session:
                            pack.tokens + sum(len(i.text) for i in sit) // 4 + len(rule) // 4, pack.ms)
         if verdict.risk == "emergency":  # alert now, don't wait for the model to decide
             self.alerted = True
-            await self.alert("critical", f"Emergency: {self.user} said \"{turn.native or turn.text}\". {verdict.reason}".strip())
+            w = store.who(self.tenant, self.user)
+            await self.alert("critical", f"{w['name']} may need help: at {store.clock()} {w['she'].lower()} said "
+                                         f"\"{store.short(turn.native or turn.text, 80)}\". Maga is with {w['him']} now; please call {w['him']}.")
         try:
             await self.reply(self.v.brain.respond(turn, pack, self.mode, verdict))
         except asyncio.CancelledError:
@@ -777,15 +779,17 @@ class Session:
         if app not in CHECKED_APPS:  # media, system, launcher, YouTube...: not a scam channel
             return
         v = await self.check(text, "notification", sender=str(n.get("title", "")), app=app)
-        what = f"message to {self.user} via {n.get('app_label') or app}: \"{text}\" {v.reason}".strip()
+        w, appn, quote = store.who(self.tenant, self.user), store.app_name(app, n.get("app_label", "")), store.short(text, 60)
         if v.risk != "scam":  # keep its links: 'open the link Siddarth sent' must resolve (never a scam's)
             for url in re.findall(r"https?://[^\s<>\"']+", text):
                 self.sit.links.append({"url": url, "sender": str(n.get("title", "")), "app": n.get("app_label") or app, "ts": time.time()})
                 self.history.append(f"Link from {n.get('title', '')} via {n.get('app_label') or app}: {url}")
             if v.risk == "suspicious":  # silent: no speech, no Telegram, one low-priority row in the family list
-                store.add_alert(self.tenant, self.user, "info", f"Unusual {what}", notify=False)
+                store.add_alert(self.tenant, self.user, "info", f"A message to {w['name']} on {appn} at {store.clock()} looked "
+                                                                f"unusual (\"{quote}\"). Maga is keeping an eye on it.", notify=False)
             return
-        a = await self.alert("critical", f"Possible scam {what}")
+        a = await self.alert("critical", f"Maga stopped a scam message to {w['name']} on {appn} at {store.clock()} "
+                                         f"(\"{quote}\"). {w['she']} was told not to reply.")
         if a.get("deduped"):  # same message flagged moments ago: she has already been warned
             return
         now = time.time()

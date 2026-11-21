@@ -59,7 +59,8 @@ def test_reminder_escalates_to_the_guardian(client):
     assert not r["connected"]
     assert until(lambda: client.get(f"{B}/alerts").json())
     a = client.get(f"{B}/alerts").json()[0]
-    assert a["severity"] == "attention" and a["text"] == "Amma hasn't taken their night medicine (Metformin 500 mg)."
+    assert a["severity"] == "attention" and a["text"] == \
+        "Amma hasn't taken their night medicine, Metformin 500 mg, due at 9:00 PM. Maga reminded them twice."
     assert any(w[3] == "dose_event" and w[4]["status"] == "missed" for w in client.app.state.v.engine.written)
     assert client.get(f"{B}/users/amma/doses").json()[0]["status"] == "missed"
     assert client.post(f"{B}/users/amma/remind-now", params={"med": "insulin"}).status_code == 404
@@ -73,8 +74,9 @@ def test_summary_now(client):
     store.log_activity("maga", "amma", "action", "played 'Hanuman Chalisa' on YouTube")
     out = client.post(f"{B}/summary-now", params={"send": False}).json()["guardians"]
     text = out["ravi"]
-    assert text.startswith("[Maga summary]") and "Amma:" in text and "1 taken, 1 missed (Amlodipine 5 mg (morning))" in text
-    assert "Scams blocked: 1" in text and "Hanuman Chalisa" in text and len(text.splitlines()) <= 10
+    assert text.startswith("Maga's daily letter, ") and "Amma:" in text and "Amma missed Amlodipine 5 mg (morning)." in text
+    assert "Amma took 1 medicine dose with Maga today." in text and "Maga stopped 1 scam message." in text
+    assert "Hanuman Chalisa" in text and len(text.splitlines()) <= 10 and "via" not in text
 
 
 def test_language_follows_her_each_turn(client, monkeypatch):

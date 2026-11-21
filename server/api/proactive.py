@@ -107,10 +107,10 @@ async def run(r: Reminder, retry_s: float = RETRY_S, escalate_s: float = ESCALAT
                 await nudge(r, second=True)
         r.status = "missed"
         await r.dose_event("missed")
-        user = store.one("select * from users where tenant=? and id=?", r.tenant, r.user) or {}
-        pron = store.settings(r.tenant, r.user).get("pronoun", "their")
+        w = store.who(r.tenant, r.user)
         store.add_alert(r.tenant, r.user, "attention",
-                        f"{user.get('name') or r.user} hasn't taken {pron} {r.slot} medicine ({r.label}).")
+                        f"{w['name']} hasn't taken {w['her']} {r.slot} medicine, {r.label}, due at {store.clock_hhmm(r.at)}. "
+                        f"Maga reminded {w['him']} twice.")
     finally:
         session.REMINDERS.get(key, []).remove(r)
 
@@ -225,16 +225,21 @@ def day_facts(tenant: str, user: str, since: float) -> dict:
 
 
 def plain(name: str, f: dict) -> str:
-    """No-LLM fallback (also what tests see)."""
+    """No-LLM fallback (also what tests see): short plain sentences, the thing to act on first."""
     out = [f"{name}:"]
-    out.append(f"- Medicines: {len(f['doses_taken'])} taken, {len(f['doses_missed'])} missed"
-               + (f" ({'; '.join(f['doses_missed'])})" if f["doses_missed"] else ""))
+    missed = [re.sub(r" via .*$", "", m) for m in f["doses_missed"]]
+    if missed:
+        out.append(f"{name} missed {'; '.join(missed)}.")
+    n = len(f["doses_taken"])
+    out.append(f"{name} took {n} medicine dose{'s' if n != 1 else ''} with Maga today." if n else "")
     if f["scams_warned"]:
-        out.append(f"- Scams blocked: {len(f['scams_warned'])}")
+        k = len(f["scams_warned"])
+        out.append(f"Maga stopped {k} scam message{'s' if k != 1 else ''}.")
     if f["actions"]:
-        out.append(f"- Did: {'; '.join(f['actions'][-3:])}")
-    out.append(f"- Talked with Maga {len(f['she_said'])} times" if f["she_said"] else "- Quiet day with Maga")
-    return "\n".join(out)
+        out.append(f"With Maga: {'; '.join(f['actions'][-3:])}.")
+    if not (missed or n or f["scams_warned"] or f["actions"]):
+        out.append("Quiet day." if not f["she_said"] else f"{name} chatted with Maga {len(f['she_said'])} times.")
+    return "\n".join(line for line in out if line)
 
 
 async def write_summary(v, name: str, f: dict) -> str:
@@ -263,7 +268,7 @@ async def summary(v, tenant: str, send: bool = True) -> dict[str, str]:
         if not elders:
             continue
         parts = [await write_summary(v, u["name"] or u["id"], day_facts(tenant, u["id"], since)) for u in elders]
-        text = f"{store.SUMMARY_MARKER} {time.strftime('%d %b')}\n\n" + "\n\n".join(parts)
+        text = f"{store.SUMMARY_MARKER}, {time.strftime('%d %B').lstrip('0')}\n\n" + "\n\n".join(parts)
         for g in (u for u in users if u["role"] == "guardian"):
             out[g["id"]] = text
             if send:
