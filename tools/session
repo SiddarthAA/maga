@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Start (or resume) the Claude session for one vertical in its own git worktree.
-#   tools/session <lead|frontend|backend|brain|context|voice|experts>
+#   tools/session <lead|frontend|backend|brain|context|voice|experts|web>
 # The worktree is a sibling of the main checkout (<repo>-<handle>) on branch <handle>,
 # so tools/board knows the session by its branch. .env is symlinked from the main checkout.
 set -eu
-h="${1:?usage: tools/session <lead|frontend|backend|brain|context|voice|experts>}"
-case "$h" in lead|frontend|backend|brain|context|voice|experts) ;; *) echo "unknown handle: $h" >&2; exit 2 ;; esac
+h="${1:?usage: tools/session <lead|frontend|backend|brain|context|voice|experts|web>}"
+case "$h" in lead|frontend|backend|brain|context|voice|experts|web) ;; *) echo "unknown handle: $h" >&2; exit 2 ;; esac
 
 main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
 wt="$main"
