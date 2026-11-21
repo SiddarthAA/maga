@@ -28,6 +28,8 @@ from context.embed import embedder  # noqa: E402
 from context.engine import Engine, _describe  # noqa: E402
 
 MEM0 = WORK / "mem0"
+os.environ.setdefault("MEM0_TELEMETRY", "False")
+os.environ.setdefault("MEM0_DIR", str(MEM0 / "home"))
 WORKERS = int(os.environ.get("H2H_WORKERS", "5"))  # RAM/rate cap: one Mem0 instance (local qdrant) per worker
 LOG = MEM0 / "ingest_log.json"
 
@@ -38,7 +40,8 @@ def mem0_for(name: str):
         "llm": {"provider": "openai", "config": {"model": "gpt-5.4-mini"}},
         "embedder": {"provider": "openai", "config": {"model": "text-embedding-3-small"}},
         "vector_store": {"provider": "qdrant", "config": {"path": str(MEM0 / name), "collection_name": name,
-                                                          "embedding_model_dims": 1536, "on_disk": True}}})
+                                                          "embedding_model_dims": 1536, "on_disk": True}},
+        "history_db_path": str(MEM0 / f"{name}.history.db")})
 
 
 def locomo_pick():
@@ -85,8 +88,21 @@ def ingest():
             log["locomo"][ci] = {"add_calls": calls, "seconds": round(time.time() - t0, 1)}
         print(f"mem0 ingested conversation c{ci}: {calls} add calls in {time.time() - t0:.0f}s", flush=True)
 
-    with ThreadPoolExecutor(WORKERS) as ex:
-        list(ex.map(one_conv, need))
+    if len(sys.argv) > 2:  # child process: one conversation (Mem0's local stores don't share well across threads)
+        one_conv(int(sys.argv[2]))
+        json.dump(log["locomo"], open(MEM0 / f"log_c{sys.argv[2]}.json", "w"))
+        return
+    import subprocess
+    procs, todo = [], list(need)
+    while todo or procs:
+        while todo and len(procs) < WORKERS:
+            ci = todo.pop(0)  # each child gets its own Mem0 home: its local migrations store can't be shared
+            env = os.environ | {"MEM0_DIR": str(MEM0 / f"home_c{ci}"), "MEM0_TELEMETRY": "False"}
+            procs.append(subprocess.Popen([sys.executable, __file__, "ingest", str(ci)], env=env))
+        time.sleep(2)
+        procs = [p for p in procs if p.poll() is None]
+    for f in MEM0.glob("log_c*.json"):
+        log["locomo"] |= json.load(open(f))
     # household: Mem0 has no shared family scope, so shared kinds go to every member's memory
     d = json.load(open(HERE / "data/household.json"))
     m, t0, calls = mem0_for("household"), time.time(), 0

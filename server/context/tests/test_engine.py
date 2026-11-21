@@ -255,3 +255,16 @@ def test_context_xray_traces(tmp_path):
     assert tr[1]["items"][0]["why"] == "graph" and "Ravi" in tr[1]["items"][0]["text"]  # the contact card
     assert tr[0]["intent"] == "howto" and tr[0]["items"] == []
     assert not eng.traces("t2", "amma")  # per user, per tenant
+
+
+def test_backend_ref_shape_without_type(tmp_path):
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    ep = ("Conversation at 2026-11-21 07:05:\n"
+          'Action: played \'Shree Hanuman Chalisa\' on YouTube (ok) | ref {"video_id": "AETFvQonfV8", '
+          '"title": "Shree Hanuman Chalisa", "url": "https://youtu.be/AETFvQonfV8", "app": "youtube"}\n'
+          'Action: called Ravi (ok) | ref {"name": "Ravi", "number": "+91 90000 11111", "person_id": 3}')
+    eng.write_sync("t", "amma", ep, "episode", {"ts": time.time() - 600})
+    p = eng.retrieve_sync("t", "amma", "वो वाला वीडियो फिर से लगाओ", 800)
+    assert "video_id=AETFvQonfV8" in p.items[0].text and "played 'Shree Hanuman Chalisa'" in p.items[0].text

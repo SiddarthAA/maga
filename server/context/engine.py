@@ -1157,6 +1157,9 @@ PART_HOURS = {"morning": (4, 12), "afternoon": (12, 16), "evening": (16, 21), "n
 
 
 def _ref_type(tool, ref: dict) -> str:
+    if not ref.get("type") and not tool:  # backend's refs carry no type: infer it from the keys
+        return ("youtube" if ref.get("video_id") else "contact" if ref.get("number") or ref.get("person_id")
+                else "maps" if ref.get("query") and (ref.get("mode") or ref.get("place")) else "link" if ref.get("url") else "")
     t = str(ref.get("type") or tool or "").lower()
     return next((k for k in REF_TYPES if k in t), "contact" if "call" in t else ("maps" if "cab" in t else t))
 
@@ -1178,14 +1181,15 @@ def _action_text(user: str, meta: dict) -> str:
     verb = {"play_youtube": "Played", "call_contact": "Called", "open_link": "Opened the link", "open_maps": "Looked up",
             "book_cab": "Booked a cab to", "open_photos": "Showed photos of", "open_app": "Opened"}.get(tool, tool)
     where = {"play_youtube": " on YouTube"}.get(tool, "")
-    text = f"{user}: {verb} '{title}'{where}".rstrip()
+    text = f"{user}: {meta['line']}" if meta.get("line") else f"{user}: {verb} '{title}'{where}".rstrip()
     if ref.get("channel"):
         text += f" ({ref['channel']})"
     if ref.get("from"):
         text += f", sent by {ref['from']}"
     if args.get("type"):
         text += f", {args['type']}"
-    refs = " ".join(f"{k}={ref[k]}" for k in ("type", "id", "url", "query", "contact_id") if ref.get(k))
+    refs = " ".join(f"{k}={ref[k]}" for k in ("type", "id", "video_id", "url", "query", "contact_id", "person_id",
+                                                "number") if ref.get(k))
     res = meta.get("result")
     return text + (f" [ref {refs}]" if refs else "") + (f" -> {res}" if isinstance(res, str) and res else "") + "."
 
