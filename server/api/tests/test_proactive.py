@@ -1,0 +1,110 @@
+import sys
+import time
+from types import SimpleNamespace
+
+from api import stubs
+from api.tests.test_session import done, frames, idle, speak
+
+B = "/v1/tenants/maga"
+MED = {"name": "Metformin", "dose": "500 mg", "times": ["21:00"], "food": "after dinner", "spoken": "मेटफॉर्मिन पाँच सौ"}
+
+
+def until(cond, s=3.0):
+    t = time.time()
+    while time.time() - t < s:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_reminder_spoken_and_confirmed_on_the_card(client):
+    client.post(f"{B}/users/amma/profile/medications", json=MED)
+    engine = client.app.state.v.engine
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        r = client.post(f"{B}/users/amma/remind-now", params={"med": "metformin", "retry_s": 5, "escalate_s": 10}).json()
+        assert r["connected"] and r["medication"] == "Metformin 500 mg" and r["slot"] == "night"
+        out = frames(ws, lambda k, m: k == "confirm")
+        assert [m for k, m in out if k == "say"][0]["text"] == "माँ, रात की दवाई का समय हो गया। मेटफॉर्मिन पाँच सौ लीजिए।"
+        assert out[-1][1]["question"] == "दवाई ले ली?"
+        ws.send_json({"type": "tool_result", "id": out[-1][1]["id"], "ok": True, "data": {"confirmed": True}})
+        frames(ws, idle)
+    assert until(lambda: any(w[3] == "dose_event" for w in engine.written))
+    ev = next(w for w in engine.written if w[3] == "dose_event")
+    assert ev[4]["medication"] == "Metformin" and ev[4]["status"] == "taken"
+    assert client.get(f"{B}/alerts").json() == []
+
+
+def test_reminder_taken_by_voice(client, monkeypatch):
+    client.post(f"{B}/users/amma/profile/medications", json=MED)
+    monkeypatch.setattr(stubs.StubSTT, "native", "हाँ मैंने दवाई ले ली")
+    monkeypatch.setattr(stubs.StubSTT, "english", "Yes, I took the medicine")
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        client.post(f"{B}/users/amma/remind-now", params={"med": "met", "retry_s": 5, "escalate_s": 10})
+        frames(ws, lambda k, m: k == "confirm")
+        speak(ws)  # the confirm opened a voice window
+        frames(ws, idle)
+    assert until(lambda: any(w[3] == "dose_event" and w[4]["status"] == "taken" for w in client.app.state.v.engine.written))
+
+
+def test_reminder_escalates_to_the_guardian(client):
+    client.post(f"{B}/users/amma/profile/medications", json=MED)
+    r = client.post(f"{B}/users/amma/remind-now", params={"med": "Metformin", "retry_s": 0.05, "escalate_s": 0.1}).json()
+    assert not r["connected"]
+    assert until(lambda: client.get(f"{B}/alerts").json())
+    a = client.get(f"{B}/alerts").json()[0]
+    assert a["severity"] == "attention" and a["text"] == "Amma hasn't taken their night medicine (Metformin 500 mg)."
+    assert any(w[3] == "dose_event" and w[4]["status"] == "missed" for w in client.app.state.v.engine.written)
+    assert client.post(f"{B}/users/amma/remind-now", params={"med": "insulin"}).status_code == 404
+
+
+def test_summary_now(client):
+    from api import store
+    store.log_activity("maga", "amma", "dose_taken", "Metformin 500 mg (night) via confirm")
+    store.log_activity("maga", "amma", "dose_missed", "Amlodipine 5 mg (morning)")
+    store.log_activity("maga", "amma", "scam", "warned her about a scam message via SMS")
+    store.log_activity("maga", "amma", "action", "played 'Hanuman Chalisa' on YouTube")
+    out = client.post(f"{B}/summary-now", params={"send": False}).json()["guardians"]
+    text = out["ravi"]
+    assert text.startswith("[Maga summary]") and "Amma:" in text and "1 taken, 1 missed (Amlodipine 5 mg (morning))" in text
+    assert "Scams blocked: 1" in text and "Hanuman Chalisa" in text and len(text.splitlines()) <= 10
+
+
+def test_language_follows_her_each_turn(client, monkeypatch):
+    seen = {}
+
+    async def stream(self, audio, lang):
+        seen["stt_lang"] = lang
+        async for _ in audio:
+            pass
+        yield stubs.Transcript(text="please call Ravi", final=True, lang="en-IN", english="please call Ravi")
+
+    async def respond(self, turn, context, mode, verdict):
+        seen["turn_lang"] = turn.lang
+        yield "Calling Ravi."
+
+    async def tts(self, text, lang, voice):
+        seen["tts_lang"] = lang
+        async for _ in text:
+            yield stubs._TONE
+    monkeypatch.setattr(stubs.StubSTT, "stream", stream)
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    monkeypatch.setattr(stubs.StubTTS, "stream", tts)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "auto"})
+        speak(ws)
+        frames(ws, done)
+    assert seen == {"stt_lang": "auto", "turn_lang": "en-IN", "tts_lang": "en-IN"}
+
+
+def test_experts_ask(client, monkeypatch):
+    monkeypatch.setitem(sys.modules, "experts", None)  # not built yet
+    assert client.post("/v1/experts/health/ask", json={"question": "x"}).status_code == 503
+    fake = SimpleNamespace(ask=lambda name, q, tenant=None, user=None: {"answer": f"{name}: {q}", "citations": ["wiki"]})
+    monkeypatch.setitem(sys.modules, "experts", fake)
+    r = client.post("/v1/experts/health/ask", json={"question": "Is Metformin taken after food?", "user": "amma"}).json()
+    assert r == {"answer": "health: Is Metformin taken after food?", "citations": ["wiki"]}

@@ -111,6 +111,7 @@ def delete(table: str, **where) -> int:
 
 
 MARKER = "[Maga alert]"  # every alert we send out carries this; notifications containing it are our own echo
+SUMMARY_MARKER = "[Maga summary]"
 DEDUPE_S = 120             # same user + severity + text inside this window = the same alert
 TG_MIN_GAP_S = 10          # at most one Telegram message per user per this many seconds
 TG_LAST: dict[tuple[str, str], float] = {}
@@ -224,8 +225,9 @@ def log_activity(tenant: str, user: str, kind: str, text: str) -> None:
 
 # --- alert delivery beyond the app ----------------------------------------------
 
-def telegram(severity: str, text: str) -> None:
-    """Fire-and-forget Bot API sendMessage when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set."""
+def telegram(severity: str, text: str, raw: bool = False) -> None:
+    """Fire-and-forget Bot API sendMessage when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set.
+    raw=True sends text as is (it must carry its own marker, e.g. the daily summary)."""
     tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if not (tok and chat):
         return
@@ -233,7 +235,7 @@ def telegram(severity: str, text: str) -> None:
     def go():
         try:
             r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage",
-                           json={"chat_id": chat, "text": f"{MARKER} {severity}: {text}"}, timeout=10)
+                           json={"chat_id": chat, "text": text if raw else f"{MARKER} {severity}: {text}"}, timeout=10)
             if r.status_code != 200:
                 log.warning("telegram sendMessage -> HTTP %s", r.status_code)
         except Exception as e:  # never log the URL: it carries the token

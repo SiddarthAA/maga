@@ -16,8 +16,8 @@ from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, WebSocket
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ValidationError, field_validator
 
-from . import store, stubs
-from .session import Session, keep_warm, warm
+from . import proactive, store, stubs
+from .session import CONNECTED, Session, keep_warm, warm
 
 log = logging.getLogger("api")
 
@@ -206,7 +206,8 @@ async def lifespan(app: FastAPI):
         sync_households(t["id"])
     for table, i in new:
         await remember(table, store.one(f"select * from {table} where id=?", i))
-    app.state.warm = [asyncio.create_task(warm(app.state.v)), asyncio.create_task(keep_warm(app.state.v))]
+    app.state.warm = [asyncio.create_task(warm(app.state.v)), asyncio.create_task(keep_warm(app.state.v)),
+                      asyncio.create_task(proactive.loop(app.state.v))]
     yield
 
 
@@ -518,6 +519,53 @@ def delete_profile(tenant: str, user: str, section: str, pid: int, bg: Backgroun
     store.delete("profile", tenant=tenant, user=user, id=pid)
     bg.add_task(forget, "profile", row)
     return {"ok": True}
+
+
+# --- proactive: reminders and the daily summary (DECISIONS #38) ------------------------------
+
+@app.post("/v1/tenants/{tenant}/users/{user}/remind-now")
+async def remind_now(tenant: str, user: str, med: str = "", retry_s: float = proactive.RETRY_S,
+               escalate_s: float = proactive.ESCALATE_S):
+    """Demo trigger: run a medicine reminder now (?med=metformin; retry_s/escalate_s shorten the +10/+30 min)."""
+    get_user(tenant, user)
+    m = must(proactive.find_med(tenant, user, med), "medication")
+    r = proactive.remind_now(app.state.v, tenant, user, m, retry_s, escalate_s)
+    return {"ok": True, "medication": r.label, "slot": r.slot,
+            "connected": bool(CONNECTED.get((tenant, user)))}
+
+
+@app.post("/v1/tenants/{tenant}/summary-now")
+async def summary_now(tenant: str, send: bool = True):
+    """Demo trigger: the 8 PM summary now. Returns {guardians: {id: text}}; send=false skips Telegram."""
+    must(store.one("select id from tenants where id=?", tenant), "tenant")
+    return {"guardians": await proactive.summary(app.state.v, tenant, send)}
+
+
+# --- experts (DECISIONS 40-42; the experts session owns server/experts) --------------------
+
+class AskIn(BaseModel):
+    question: str
+    tenant: str | None = None
+    user: str | None = None
+
+
+@app.post("/v1/experts/{name}/ask")
+async def expert_ask(name: str, q: AskIn):
+    try:
+        import experts
+        ask = experts.ask
+    except (ImportError, AttributeError):
+        raise HTTPException(503, "experts are not available yet")
+    try:
+        if inspect.iscoroutinefunction(ask):
+            r = await ask(name, q.question, tenant=q.tenant, user=q.user)
+        else:  # it calls models: keep it off the event loop
+            r = await asyncio.to_thread(ask, name, q.question, tenant=q.tenant, user=q.user)
+    except (KeyError, FileNotFoundError):
+        raise HTTPException(404, f"no expert {name!r}")
+    if isinstance(r, dict):
+        return r
+    return {"answer": getattr(r, "answer", str(r)), "citations": getattr(r, "citations", [])}
 
 
 # --- family photos: server/data/family/photos/<person>/*.jpg (gitignored) -----------

@@ -35,7 +35,8 @@ CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
 WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (DECISIONS #31)
 MEDIA_TOOLS = {"play_youtube", "open_app", "media_control"}  # never re-open the mic after these: the room/video would be heard as her
-YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक")
+TOOK = re.compile(r"ले ली|ले लिया|ले ली है|खा ली|खा लिया|\b(le li|le liya|kha li|kha liya|took (it|my|the)|taken|have taken)\b")
+YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक|" + TOOK.pattern)
 NO = re.compile(r"\b(no|nope|don'?t|do not|cancel|stop|nahi|nahin|mat)\b|नहीं|नही|मत|रुको")
 LOUD = 800  # peak amplitude that counts as her voice (for ttfa's start point)
 WARM_EVERY_S = 60  # while a session is open, keep OpenAI's connection + prompt cache and Sarvam's TLS warm
@@ -68,6 +69,8 @@ def accepted(fn, **kw) -> dict:
 # --- warm-up: the first turn after a quiet spell shouldn't pay for cold connections ---------------
 
 LIVE = {"sessions": 0, "warmed": 0.0}
+CONNECTED: dict[tuple[str, str], set] = {}  # (tenant, user) -> open Sessions: where proactive speech goes
+REMINDERS: dict[tuple[str, str], list] = {}  # (tenant, user) -> reminders still waiting for 'ले ली' (api.proactive)
 
 
 async def warm(v, engine: bool = True):
@@ -103,7 +106,7 @@ def own_echo(n: dict) -> bool:
     """A notification that is one of our own alerts coming back (Telegram on the same phone, or our app's own)."""
     app, title, text = str(n.get("app", "")), str(n.get("title", "")), str(n.get("text", ""))
     body = f"{title} {text}".lower()
-    if app == "ai.maga.app" or store.MARKER.lower() in body:
+    if app == "ai.maga.app" or any(m.lower() in body for m in (store.MARKER, store.SUMMARY_MARKER)):
         return True
     return app == "org.telegram.messenger" and ("maga alert" in body or title.strip().lower() in ("maga", "maganotifybot"))
 
@@ -186,7 +189,8 @@ class Session:
         self.ws, self.v, self.tenant, self.user = ws, v, tenant, user
         self.id = f"s-{uuid.uuid4().hex[:8]}"
         u = store.one("select lang, mode from users where tenant=? and id=?", tenant, user) or {}
-        self.lang, self.mode = u.get("lang", "hi-IN"), u.get("mode", "instruct")
+        self.lang, self.mode = u.get("lang", "hi-IN"), u.get("mode", "instruct")  # lang: what STT listens for ('auto' ok)
+        self.speak_lang = self.lang                                              # what Maga answers in: follows her, per turn
         self.voice = str(store.settings(tenant, user).get("voice", ""))
         self.audio: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.pending: dict[str, tuple[str, asyncio.Future]] = {}  # tool call id -> (tool name, result)
@@ -262,11 +266,12 @@ class Session:
             return
         if first.get("text") and json.loads(first["text"]).get("type") == "start":
             m = json.loads(first["text"])
-            self.mode, self.lang = m.get("mode", self.mode), m.get("lang", self.lang)
+            self.start(m)
         else:
             await self.on_frame(first)
         log.info("session %s %s/%s mode=%s lang=%s", self.id, self.tenant, self.user, self.mode, self.lang)
         LIVE["sessions"] += 1
+        CONNECTED.setdefault((self.tenant, self.user), set()).add(self)
         if time.time() - LIVE["warmed"] >= WARM_EVERY_S:  # she just opened the app: warm while she starts talking
             self.spawn(warm(self.v, engine=False))
         self.spawn(self.listen())
@@ -282,6 +287,7 @@ class Session:
             pass
         finally:
             LIVE["sessions"] -= 1
+            CONNECTED.get((self.tenant, self.user), set()).discard(self)
             for t in [*self.tasks, self.turn_task]:
                 if t:
                     t.cancel()
@@ -349,7 +355,7 @@ class Session:
         elif t == "media":
             self.sit.media = {k: msg.get(k) for k in ("app", "state", "title")}
         elif t == "start":
-            self.mode, self.lang = msg.get("mode", self.mode), msg.get("lang", self.lang)
+            self.start(msg)
 
     # --- listening ---------------------------------------------------------
 
@@ -382,6 +388,11 @@ class Session:
                     self.mic_open = False  # her turn is over; the mic reopens only on a tap or a question from Maga
                     if self.window:
                         self.window.cancel()
+                    if tr.lang in ("hi-IN", "en-IN"):  # DECISIONS #39: answer in the language she just used
+                        self.speak_lang = tr.lang
+                    took = TOOK.search(f"{tr.english or ''} {tr.text}".lower())
+                    for rem in REMINDERS.get((self.tenant, self.user), []) if took else []:
+                        rem.take("voice")  # 'मैंने दवाई ले ली' any time while a reminder is open
                     if self.answer_confirm(tr):
                         continue
                     if self.turn_task and not self.turn_task.done():
@@ -392,6 +403,27 @@ class Session:
             except Exception:
                 log.exception("stt stream failed; restarting")
                 await asyncio.sleep(2)
+
+    def start(self, m: dict):
+        self.mode = m.get("mode", self.mode)
+        self.lang = m.get("lang", self.lang)
+        if self.lang != "auto":
+            self.speak_lang = self.lang
+
+    async def remind(self, text: str, question: str) -> bool | None:
+        """Proactive: say it, then ask on the card and out loud (6 s voice window). True/False if she answered."""
+        if self.turn_task and not self.turn_task.done():
+            await asyncio.wait({self.turn_task})  # never talk over her
+
+        async def go():
+            await self.say(text)
+            r = await self.tool(ToolCall(f"rem-{uuid.uuid4().hex[:8]}", "confirm", {"question": question}))
+            return r.data.get("confirmed") if r.ok else None
+        self.turn_task = asyncio.create_task(go())
+        await asyncio.wait({self.turn_task})
+        await self.go_idle()
+        t = self.turn_task
+        return t.result() if t.done() and not t.cancelled() and not t.exception() else None
 
     def answer_confirm(self, tr) -> bool:
         """A pending confirm answered out loud ("haan" / "nahi") instead of on the card. 'No' wins over 'yes'."""
@@ -418,7 +450,7 @@ class Session:
         await asyncio.sleep(ACK_AFTER_S)
         if self.replied:
             return
-        pcm = await self.v.tts.ack(self.lang)
+        pcm = await self.v.tts.ack(self.speak_lang)
         async with self.lock:  # whole clip under one lock so reply audio can't interleave
             if self.replied or not pcm:
                 return
@@ -452,8 +484,9 @@ class Session:
 
     async def turn(self, tr):
         turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
-                    native=tr.text, lang=self.lang, ts=time.time())
+                    native=tr.text, lang=self.speak_lang, ts=time.time())
         self.history.append(f"{self.user}: {turn.text}")
+        store.log_activity(self.tenant, self.user, "turn", turn.text)
         self.alerted, self.replied, self.media, self.said = False, False, False, ""
         LIVE["warmed"] = time.time()  # a real turn warms everything too
         await self.state("thinking")
@@ -475,7 +508,7 @@ class Session:
             raise
         except Exception:
             log.exception("brain failed")
-            await self.say(line(SORRY, self.lang))
+            await self.say(line(SORRY, self.speak_lang))
         finally:
             self.replied = True  # turn over (or cancelled): a late ack would talk after her answer
             self.sit.turns.append((turn.text, self.said))
@@ -544,7 +577,7 @@ class Session:
 
         started = False
         try:
-            async for pcm in self.v.tts.stream(text(), self.lang, self.voice, **accepted(self.v.tts.stream, session=self.id)):
+            async for pcm in self.v.tts.stream(text(), self.speak_lang, self.voice, **accepted(self.v.tts.stream, session=self.id)):
                 if not started:
                     started, self.replied = True, True
                     now = perf_counter()
@@ -575,6 +608,7 @@ class Session:
             line_ = did(call, r)
             self.sit.actions.append(line_)
             self.history.append(f"Action: {line_}" + (" (ok)" if r.ok else ""))  # into the episode, context's format
+            store.log_activity(self.tenant, self.user, "action", line_)
         return r
 
     async def _tool(self, call: ToolCall) -> ToolResult:
@@ -644,7 +678,8 @@ class Session:
         if self.turn_task and not self.turn_task.done():
             await asyncio.wait({self.turn_task})  # don't talk over her current answer
         self.history.append(f"Maga warned {self.user} about a scam message: {text}")
-        self.turn_task = asyncio.create_task(self.say(line(SCAM_WARNING, self.lang)))
+        store.log_activity(self.tenant, self.user, "scam", f"warned her about a scam message via {n.get('app_label') or app}")
+        self.turn_task = asyncio.create_task(self.say(line(SCAM_WARNING, self.speak_lang)))
         await asyncio.wait({self.turn_task})
         self.touch()
         await self.go_idle()
