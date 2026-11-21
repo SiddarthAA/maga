@@ -72,3 +72,40 @@ def gate(act: dict, screen: dict) -> tuple[str, str] | None:
     if act.get("risk") not in (None, "", "none"):
         return "confirm", f"model flagged {act['risk']}"
     return None
+
+
+def flat(screen: dict | None) -> dict | None:
+    """read_screen now returns every interactive window (windows:[{type, title, pip, nodes}]): one node list, with pip set
+    when a picture-in-picture window is up. A plain {app, nodes} screen passes through."""
+    if not screen or not screen.get("windows"):
+        return screen
+    nodes = list(screen.get("nodes") or [])
+    seen = {str(n.get("id")) for n in nodes}
+    for w in screen["windows"]:
+        for n in w.get("nodes") or []:
+            if str(n.get("id")) not in seen:
+                nodes.append(n)
+                seen.add(str(n.get("id")))
+    pip = any(w.get("pip") or str(w.get("type", "")).lower() == "pip" for w in screen["windows"])
+    return {**screen, "nodes": nodes, "pip": screen.get("pip") or pip}
+
+
+BLOCKERS = [  # (kind, what she'd call it, words on screen); rules first, the LLM only for what these miss
+    ("rating", "a 'rate your driver' sheet", re.compile(r"rate your (driver|trip|ride)|how was your (trip|ride)|rate (this|the) (ride|trip)|"
+                                                       r"tip your driver|leave a tip|अपनी यात्रा को रेटिंग|रेटिंग दें", re.I)),
+    ("update", "an 'update the app' prompt", re.compile(r"update (available|now|required)|new version (is )?available|अपडेट करें", re.I)),
+    ("promo", "an offer popup", re.compile(r"limited[- ]time offer|special offer for you|exclusive offer|try .{1,20} free|subscribe now", re.I)),
+]
+DISMISS = re.compile(r"^(skip|not now|close|later|maybe later|remind me later|dismiss|no,? thanks|×|✕|x|बाद में|छोड़ें|बंद करें)$", re.I)
+
+
+def blocker(screen: dict) -> tuple[str, str, dict] | None:
+    """(kind, plain label, the ui_action that clears it) for a known blocker on screen, else None."""
+    if screen.get("pip"):
+        return "pip", "the Maps mini window", {"action": "close_pip"}
+    labels = [label(n) for n in screen.get("nodes", [])]
+    for kind, plain, rx in BLOCKERS:
+        if any(rx.search(t) for t in labels):
+            btn = next((n for n in screen.get("nodes", []) if DISMISS.match(str(n.get("text") or n.get("desc") or "").strip())), None)
+            return kind, plain, ({"action": "tap", "node_id": btn["id"]} if btn else {"action": "global", "name": "back"})
+    return None

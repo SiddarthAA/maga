@@ -105,7 +105,7 @@ AUTO_SYS = """You operate an Android phone for an elderly person, one action per
   say is the yes/no question for her, with the price or what will happen (for example: the cab is 182 rupees, shall I book it?).
 {voice}"""
 ACT = _tool("act", "Do exactly one action on the current screen.", {
-    "action": {"type": "string", "enum": ["tap", "type", "scroll", "back", "home", "open_app", "done", "ask_user"]},
+    "action": {"type": "string", "enum": ["tap", "type", "scroll", "back", "home", "close_pip", "open_app", "done", "ask_user"]},
     "node_id": {"type": "string", "description": "id of the target node, for tap, type and scroll"},
     "text": {"type": "string", "description": "text to type"},
     "direction": {"type": "string", "enum": ["up", "down"]},
@@ -772,6 +772,9 @@ class LLMBrain:
         self._enabled: dict[str, set] = {}
         self.pending: dict[str, dict] = {}  # session -> a slot Maga just asked for ('कहाँ जाना है?'): the next utterance fills it
         self._cancel: set = set()
+        self._task_of: dict[str, str] = {}  # session -> running family task id
+        self._pushed: dict[str, tuple] = {}
+        self._last_act: dict[str, float] = {}
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
         self.last_task: dict[tuple, tuple] = {}  # (tenant, user) -> (goal, app) of the last guide, for 'तुम ही कर दो'
@@ -906,10 +909,17 @@ class LLMBrain:
         expert = str(task.get("expert") or "").lower()
         hindi = lang_key(turn.lang) == "hi-IN"
         t = Turn(turn.tenant, turn.user, turn.session, req, turn.lang, time.time(), "", speaker=speaker(turn))
+        self._cancel.discard(turn.session)
+        if task.get("id"):
+            self._task_of[turn.session] = str(task["id"])
         async for x in self._mark_hindi(self._task(t, expert, task, p, lines, on_step, ask_family), p, t, {}):
             if isinstance(x, ToolCall) and x.name in ACTION_TOOLS:
                 self._pending_actions[x.id] = ((t.tenant, t.user), x)
             yield x
+        if self._cancelled(turn.session):
+            self._cancel.discard(turn.session)
+            self._cancel.discard(self._task_of.get(turn.session))
+        self._task_of.pop(turn.session, None)
         await _call(on_step, "Done")
 
     async def _task(self, t: Turn, expert: str, task: dict, p: dict, lines: dict, on_step, ask_family):
@@ -970,6 +980,18 @@ class LLMBrain:
                 await _call(on_step, f"Reminded her about {med}; not taken yet")
         else:
             await _call(on_step, f"Unknown task type '{expert}'")
+
+    def cancel(self, session_or_task: str) -> None:
+        """The son cancelled a family task (POST /v1/tasks/{id}/cancel): the running loop stops at its next step.
+        Pass her session id (or the task id given to run_task)."""
+        self._cancel.add(session_or_task)
+
+    def _cancelled(self, session: str) -> bool:
+        return session in self._cancel or self._task_of.get(session) in self._cancel
+
+    def on_screen(self, session: str, screen: dict) -> None:
+        """A 'screen' frame the app pushed on a window change (debounced 300 ms): the auto loop's settle uses it."""
+        self._pushed[session] = (time.time(), screen)
 
     def set_experts(self, session: str, names: list[str]) -> None:
         """Backend tells us which experts the son enabled for this parent (also sent as a settings item)."""
@@ -1351,11 +1373,16 @@ class LLMBrain:
 
     # --- screen loops ----------------------------------------------------------------
 
-    async def _screen(self, out: dict, settle: bool = False, want: str | None = None):
+    async def _screen(self, out: dict, settle: bool = False, want: str | None = None, session: str | None = None):
         """Yield read_screen; the screen dict (or None) lands in out['screen']. settle=True (after a tap or an app launch)
         re-reads every 0.6 s while the screen is still in transition: app '' or under 3 nodes, or not yet the app we opened.
         Capped at ~3 s (an app launch) / ~1.8 s (after a tap) in total, since one read takes ~1.4 s on the Pixel."""
         t0, cap = perf_counter(), 3.0 if want else 1.8
+        if settle and session and (pushed := self._pushed.get(session)) and pushed[0] > self._last_act.get(session, 0):
+            ps = scr.flat(pushed[1])  # the app already pushed the new screen after our action: no read_screen round trip
+            if ps and ps.get("nodes") is not None and ps.get("app") and len(ps["nodes"]) >= 3 and (not want or ps["app"] == want):
+                out["screen"] = ps
+                return
         for i in range(6 if want else 4 if settle else 1):
             if i:
                 if perf_counter() - t0 + 0.6 > cap:
@@ -1364,7 +1391,7 @@ class LLMBrain:
             call = ToolCall(_id(), "read_screen", {})
             yield call
             r = await self._wait(call)
-            s = out["screen"] = r.data if r.ok and r.data.get("nodes") is not None else None
+            s = out["screen"] = scr.flat(r.data) if r.ok and (r.data.get("nodes") is not None or r.data.get("windows")) else None
             if not (settle or want):
                 return
             if s is None:  # mid-launch the tree can be unreadable: retry like any other transition
@@ -1479,9 +1506,38 @@ class LLMBrain:
             return
         for step in range(1, BUDGET + 1):
             if step > 1:  # after an action the next screen may still be loading
-                async for x in self._screen(steps, settle=True):
+                async for x in self._screen(steps, settle=True, session=turn.session):
                     yield x
-            s = out["screen"] = steps["screen"]
+            s = out["screen"] = steps["screen"] = scr.flat(steps["screen"])
+            if s is None:
+                out["why"] = "could not read the screen"
+                break
+            if self._cancelled(turn.session):  # the son pressed Stop on a family task: stop at this step, kindly
+                yield lines["task_cancelled"]
+                await _call(on_step, "Stopped, as you asked")
+                out.update(ok=False, why="cancelled by the family")
+                return
+            recovered = 0  # observe -> recover: clear known blockers (rating sheet, Maps PiP, update/promo popups) first
+            while (b := scr.blocker(s)) and recovered < 3:
+                recovered += 1
+                call = ToolCall(_id(), "ui_action", b[2])
+                self._last_act[turn.session] = time.time()
+                yield call
+                r = await self._wait(call)
+                await _call(on_step, f"Closed {b[1]}" if r.ok else f"Tried to close {b[1]}")
+                done.append(f"closed {b[1]}")
+                async for x in self._screen(steps, settle=True, session=turn.session):
+                    yield x
+                s = out["screen"] = steps["screen"] = scr.flat(steps["screen"])
+                if s is None:
+                    break
+            if s is not None and (b := scr.blocker(s)):  # 3 tries and it's still there: stop and say where it's stuck
+                hi_label = {"rating": "रेटिंग वाली स्क्रीन", "pip": "मैप्स की छोटी खिड़की", "update": "ऐप अपडेट का संदेश",
+                            "promo": "ऑफ़र वाला पॉपअप"}.get(b[0], b[1])
+                yield lines["stuck_at"].format(where=hi_label if lang_key(turn.lang) == "hi-IN" else b[1])
+                await _call(on_step, f"Stuck on {b[1]} after 3 tries; stopped. Nothing was booked or paid.")
+                out.update(ok=False, why=f"stuck on {b[1]}")
+                return
             if s is None:
                 out["why"] = "could not read the screen"
                 break
@@ -1491,7 +1547,8 @@ class LLMBrain:
                 out["why"] = "the screen stopped changing"
                 break
             act = await self._ask(turn.session, system, f"GOAL: {goal}\nStep {step}/{BUDGET}. Recent actions: "
-                                  f"{'; '.join(done[-3:]) or 'none'}{' (the screen did NOT change)' if same else ''}\n"
+                                  f"{'; '.join(done[-3:]) or 'none'}"
+                                  f"{' (the screen did NOT change: if a sheet, popup or dialog is in the way, dismiss it first with close, skip, not now or back)' if same else ''}\n"
                                   f"Screen:\n{scr.render(s)}", ACT, "auto_step", model=self.strong if same else self.fast)
             a, say = act.get("action"), (act.get("say") or "").strip()
             log.info("auto step=%d app=%s nodes=%d model=%s act=%s", step, s.get("app"), len(s.get("nodes") or []),
@@ -1542,8 +1599,11 @@ class LLMBrain:
                 out["confirmed"] = True
             if a == "open_app":
                 call = ToolCall(_id(), "open_app", {"package": act.get("package", "")})
+            elif a in ("back", "home"):  # the device's global actions (contract: action 'global', name back|home)
+                call = ToolCall(_id(), "ui_action", {"action": "global", "name": a})
             else:
                 call = ToolCall(_id(), "ui_action", {k: act[k] for k in ("action", "node_id", "text", "direction") if act.get(k) not in (None, "")})
+            self._last_act[turn.session] = time.time()
             yield call
             r = await self._wait(call)
             n = scr.node(s, act.get("node_id")) or {}

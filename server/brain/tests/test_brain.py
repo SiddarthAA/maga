@@ -1109,3 +1109,69 @@ def test_there_is_the_last_maps_place_and_home_screen_is_a_command(monkeypatch):
     assert [x.name for x in out if isinstance(x, ToolCall)] == ["ui_action"] and out[-1].args == {"action": "global", "name": "home"}
     out = _go(b, "Go back", "पीछे जाओ", "auto", RIDE_ON, ok)
     assert out[-1].args == {"action": "global", "name": "back"}
+
+
+RATING_SHEET = {"app": "com.ubercab", "windows": [  # recorded shape: Uber's rating sheet over the home screen
+    {"type": "app", "title": "Uber", "nodes": [{"id": 0, "text": "Where to?"}, {"id": 1, "text": "Ride"}, {"id": 2, "text": "Package"}]},
+    {"type": "dialog", "title": "Rate your trip", "nodes": [{"id": 10, "text": "How was your trip with Ramesh?"},
+                                                           {"id": 11, "text": "★★★★★"}, {"id": 12, "text": "Skip", "clickable": True}]}]}
+MAPS_PIP = {"app": "com.ubercab", "windows": [
+    {"type": "app", "title": "Uber", "nodes": [{"id": 0, "text": "Where to?", "editable": True}, {"id": 1, "text": "Ride"}, {"id": 2, "text": "Account"}]},
+    {"type": "pip", "title": "Maps", "pip": True, "nodes": [{"id": 20, "desc": "Google Maps navigation"}]}]}
+CLEAR = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Where to?", "editable": True}, {"id": 1, "text": "Ride"}, {"id": 2, "text": "Account"}]}
+
+
+def _auto_with(monkeypatch, screens, act=None):
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            yield ToolCall("a", "act", act or {"action": "done", "risk": "none", "say": "हो गया।"})
+        elif "ui_task" in tools and len(msgs) == 1:
+            yield ToolCall("u", "ui_task", {"goal": "book a cab to the temple"})
+    scripted(monkeypatch, fn)
+    seen = iter(screens)
+    steps = []
+    b = brain()
+    out = _go(b, "Book a cab using the screen", "स्क्रीन से गाड़ी बुक करो", "auto", ContextPack(),
+              lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {}))
+    return out
+
+
+def test_recovers_from_rating_sheet_and_pip(monkeypatch):
+    out = _auto_with(monkeypatch, [RATING_SHEET, MAPS_PIP, CLEAR, CLEAR])
+    acts = [x.args for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    assert acts[:2] == [{"action": "tap", "node_id": 12}, {"action": "close_pip"}], acts  # Skip the sheet, then close the PiP
+    assert out[-1] == "हो गया।"
+
+
+def test_stuck_after_three_recoveries_says_where(monkeypatch):
+    out = _auto_with(monkeypatch, [RATING_SHEET] * 6)
+    acts = [x for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    assert len(acts) == 3, acts
+    assert "माँ, मैं यहाँ अटक गया हूँ: रेटिंग वाली स्क्रीन। मैंने कुछ बुक या पेमेंट नहीं किया है।" in out, out
+
+
+def test_family_task_cancel_stops_at_next_step(monkeypatch):
+    seen = iter([CHOOSE, TRIP, TRIP])
+    b_ref = {}
+
+    def dev(c):
+        if c.name == "open_app":
+            b_ref["b"].cancel("task-7")  # the son presses Stop while Uber opens
+        return ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {})
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide(TEMPLE, spoken=""))
+    scripted(monkeypatch, lambda *a: iter(()))
+    b = b_ref["b"] = brain()
+    steps = []
+
+    async def go():
+        t = Turn("maga", "amma", "s1", "", "hi-IN", 0)
+        out = []
+        async for x in b.run_task(t, {"id": "task-7", "expert": "ride", "request": "book an auto to the temple"}, steps.append, None):
+            out.append(x.strip() if isinstance(x, str) else x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", dev(x))
+        return out
+    out = asyncio.run(go())
+    assert "ui_action" not in names(out) and "माँ, रवि ने यह काम रोक दिया है। कोई बात नहीं।" in out
+    assert "Stopped, as you asked" in steps
