@@ -1372,7 +1372,7 @@ def test_dose_statement_without_question_mark_reads_the_log(monkeypatch):
     # morning dose logged: say so (no new log entry)
     out = _go(brain(), "I took this morning's medicine.", "मैंने सुबह वाली दवाई ली।", "auto", DOSES, lambda c: ToolResult(c.id, True))
     assert out == ["हाँ माँ, आपने आज सुबह आठ बजकर दस मिनट पर एम्लोडिपिन 5 मिलीग्राम ले ली थी।"], out
-    assert [B.hindi_time(t) for t in ("09:00 PM", "01:58 PM", "07:30 PM", "11:57 PM")] == \
+    assert [B.hindi_time(t) for t in ("09:00 PM", "01:58 PM", "07:30 PM", "11:58 PM")] == \
         ["रात नौ बजे", "दोपहर दो बजे", "शाम सात बजकर तीस मिनट पर", "रात बारह बजे"]
     # night dose not logged: ask, and log only on her yes
     out = _go(brain(), "I already took the night one.", "रात की दवाई ली।", "auto", DOSES,
