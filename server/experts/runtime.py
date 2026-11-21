@@ -290,7 +290,7 @@ def citations(answer: str, kb) -> list[dict]:
 
 async def stream(name: str, question: str, tenant: str | None = None, user: str | None = None,
                  session: str | None = None, asker: str | None = None, max_tokens: int = 450, lang: str | None = None,
-                 speaker: str = "son"):
+                 speaker: str = "son", origin: str = "parent", ctx: dict | None = None):
     """user = whose data (her medicines); asker = who is asking (default: user herself; 'siddarth' in the son's view).
     Runtime cards (youtube, groceries) yield only their result dict; lang ('hi-IN') steers them when the question is
     the English pivot."""
@@ -299,8 +299,15 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     card = load_card(name)
     if card.get("runtime"):
         from .actions import RUNTIMES
-        yield await RUNTIMES[card["runtime"]](card, question, tenant, user, lang, speaker=speaker)
+        yield await RUNTIMES[card["runtime"]](card, question, tenant, user, lang, speaker=speaker, origin=origin, ctx=ctx)
         return
+    if origin == "family" and not asker:
+        asker = "siddarth"  # the son's dashboard: talk about her in the third person
+    if card.get("dose_log"):
+        from .actions import dose_answer
+        if res := await dose_answer(card, question, tenant, user, origin, asker, speaker, lang, (ctx or {}).get("now")):
+            yield res
+            return
     t0 = time.perf_counter()
     flags = red_flags(card, question)
     mine = await _mine(card, question, tenant, user)  # ~0-30 ms; her data also steers retrieval ('my BP tablet' -> its name)
@@ -349,9 +356,12 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
 
 async def ask(name: str, question: str, tenant: str | None = None, user: str | None = None,
               session: str | None = None, asker: str | None = None, lang: str | None = None,
-              speaker: str = "son") -> dict:
-    """speaker = who Maga speaks as for this parent ('son' | 'daughter', Turn.speaker): Hindi self-gender follows."""
-    async for ev in stream(name, question, tenant, user, session, asker, lang=lang, speaker=speaker):
+              speaker: str = "son", origin: str = "parent", ctx: dict | None = None) -> dict:
+    """speaker = who Maga speaks as for this parent ('son' | 'daughter', Turn.speaker): Hindi self-gender follows.
+    origin = 'parent' (her voice) | 'family' (the son's dashboard: plain English for him, approvals go to him).
+    ctx = optional {installed_apps, spend_limit, places, now} from backend/brain (demo defaults for tenant maga)."""
+    async for ev in stream(name, question, tenant, user, session, asker, lang=lang, speaker=speaker, origin=origin,
+                           ctx=ctx):
         if isinstance(ev, dict):
             ev.pop("_prompt", None)
             return ev

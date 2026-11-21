@@ -19,6 +19,7 @@ apps:
   blinkit: com.grofers.customerapp
   zepto: com.zeptoconsumerapp
 default_app: blinkit
+demo_settings: {spend_limit: 500}   # the demo tenant's limit (backend seed); others pass ctx
 
 tools:
   - open_app

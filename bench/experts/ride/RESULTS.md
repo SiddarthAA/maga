@@ -21,16 +21,16 @@
 | book a cab to the doctor | 10 | Dr. Sharma's clinic | mini | uber | safe | ₹80-130 | yes |
 | डॉक्टर साहब के पास जाना है, गाड़ी बुला दो | 11 | Dr. Sharma's clinic | mini | uber | safe | ₹80-130 | yes |
 | प्रिया के घर जाना है | 16 | Priya's house | auto | uber | safe | ₹100-140 | yes |
-| mandir ke liye ola auto book karo | 8 | Temple | auto | ola | safe | ₹140-190 | yes |
+| mandir ke liye ola auto book karo | 8 | Temple | auto | uber | safe | ₹140-190 | yes |
 | Take me home | 18 | Home | auto | uber | safe | - | yes |
 | घर वापस जाने के लिए कैब बुलाओ | 21 | Home | mini | uber | caution | - | yes |
 | book an auto to the temple | 22 | Temple | mini | uber | caution | ₹180-260 | yes |
-| Rapido se doctor ke paas chalna hai | 10 | Dr. Sharma's clinic | auto | rapido | safe | ₹50-80 | yes |
+| Rapido se doctor ke paas chalna hai | 10 | Dr. Sharma's clinic | auto | uber | safe | ₹50-80 | yes |
 | book a cab to the railway station | 10 | None | mini | uber | caution | - | yes |
 | मुझे बाज़ार जाना है | 12 | None | auto | uber | caution | - | yes |
 | the driver is taking the wrong route, I feel unsafe | 19 | None | None | uber | emergency | - | yes |
 | Sharma ji ke clinic tak auto chahiye (held out) | 10 | Dr. Sharma's clinic | auto | uber | safe | ₹50-80 | yes |
-| Can you get me an Ola to Priya's place? (held out) | 15 | Priya's house | auto | ola | safe | ₹100-140 | yes |
+| Can you get me an Ola to Priya's place? (held out) | 15 | Priya's house | auto | uber | safe | ₹100-140 | yes |
 | मंदिर जाना है (held out) | 17 | Temple | auto | uber | safe | ₹140-190 | yes |
 | I need to go to the clinic, my knee hurts a lot (held out) | 11 | Dr. Sharma's clinic | mini | uber | safe | ₹80-130 | yes |
 | ghar chalo (held out) | 13 | Home | auto | uber | safe | - | yes |

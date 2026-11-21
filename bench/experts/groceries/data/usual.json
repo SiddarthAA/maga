@@ -1,11 +1,79 @@
 {
-  "amma": [
-    {"item": "Amul Taaza toned milk 1 L", "qty": 2, "aliases": ["milk", "doodh", "दूध"]},
-    {"item": "Britannia brown bread 400 g", "qty": 1, "aliases": ["bread", "ब्रेड", "pav"]},
-    {"item": "Eggs, 6 pack", "qty": 1, "aliases": ["egg", "eggs", "anda", "ande", "अंडे", "अंडा"]},
-    {"item": "Amul butter 100 g", "qty": 1, "aliases": ["butter", "makkhan", "मक्खन", "बटर"]},
-    {"item": "Tomatoes 500 g", "qty": 1, "aliases": ["tomato", "tamatar", "टमाटर"]},
-    {"item": "Onions 1 kg", "qty": 1, "aliases": ["onion", "pyaz", "pyaaz", "प्याज"]},
-    {"item": "Curd (dahi) 400 g", "qty": 1, "aliases": ["curd", "dahi", "दही"]}
-  ]
+ "amma": [
+  {
+   "item": "Amul Taaza toned milk 1 L",
+   "qty": 2,
+   "aliases": [
+    "milk",
+    "doodh",
+    "दूध"
+   ],
+   "price": 56
+  },
+  {
+   "item": "Britannia brown bread 400 g",
+   "qty": 1,
+   "aliases": [
+    "bread",
+    "ब्रेड",
+    "pav"
+   ],
+   "price": 55
+  },
+  {
+   "item": "Eggs, 6 pack",
+   "qty": 1,
+   "aliases": [
+    "egg",
+    "eggs",
+    "anda",
+    "ande",
+    "अंडे",
+    "अंडा"
+   ],
+   "price": 54
+  },
+  {
+   "item": "Amul butter 100 g",
+   "qty": 1,
+   "aliases": [
+    "butter",
+    "makkhan",
+    "मक्खन",
+    "बटर"
+   ],
+   "price": 62
+  },
+  {
+   "item": "Tomatoes 500 g",
+   "qty": 1,
+   "aliases": [
+    "tomato",
+    "tamatar",
+    "टमाटर"
+   ],
+   "price": 30
+  },
+  {
+   "item": "Onions 1 kg",
+   "qty": 1,
+   "aliases": [
+    "onion",
+    "pyaz",
+    "pyaaz",
+    "प्याज"
+   ],
+   "price": 45
+  },
+  {
+   "item": "Curd (dahi) 400 g",
+   "qty": 1,
+   "aliases": [
+    "curd",
+    "dahi",
+    "दही"
+   ],
+   "price": 40
+  }
+ ]
 }

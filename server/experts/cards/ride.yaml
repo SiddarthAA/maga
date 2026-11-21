@@ -21,6 +21,8 @@ apps:
   ola: {hi: ओला, package: com.olacabs.customer, words: [ola, ओला], auto: Ola Auto, mini: Ola Mini}
   rapido: {hi: रैपिडो, package: com.rapido.passenger, words: [rapido, रैपिडो], auto: Rapido Auto, mini: Rapido Cab Economy}
 default_app: uber    # the only ride app on her allowed list
+# the demo tenant's phone (backend seed settings); other tenants pass ctx={installed_apps, spend_limit}
+demo_settings: {installed_apps: [com.ubercab], spend_limit: 500}
 
 vehicles:   # fare estimate = base + per_km x km (Bengaluru, rough, shown as a +-15% range)
   auto: {words: [auto, ऑटो, rickshaw, रिक्शा], base: 30, per_km: 15, hi: ऑटो}

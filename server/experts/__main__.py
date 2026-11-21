@@ -11,7 +11,7 @@ import sys
 
 def main():
     ap = argparse.ArgumentParser(prog="experts", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["build", "eval", "ask", "list", "create"])
+    ap.add_argument("cmd", choices=["build", "eval", "ask", "list", "create", "cases"])
     ap.add_argument("card", nargs="?")
     ap.add_argument("question", nargs="?")
     ap.add_argument("--tenant")
@@ -22,6 +22,10 @@ def main():
     ap.add_argument("-n", type=int)
     a = ap.parse_args()
     from . import runtime
+    if a.cmd == "cases":
+        from .cases import run as cases_run
+        print(asyncio.run(cases_run()))
+        return 0
     if a.cmd == "create":
         from .create import main as create_main
         return create_main(a.card)

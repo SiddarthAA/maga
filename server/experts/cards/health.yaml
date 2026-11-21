@@ -66,8 +66,11 @@ user_data:
   label: medicine list
   missing: "not known: if it matters, say which medicine you mean or ask her doctor"
 
+# 'did she take it?' / 'when is the next one?' answer from her medicines + today's dose log (rules, no LLM)
+dose_log: true
+
 # when ask() gets tenant+user, these kinds come from her household context (backend's medicine routines)
-household_kinds: [medication, condition, doctor]
+household_kinds: [medication, condition, doctor, dose_event]
 
 tools:
   - alert_family   # risk=emergency: Maga calls alert_family(severity=critical) and tells her to call for help

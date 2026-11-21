@@ -95,6 +95,8 @@ def rank(card: dict, entries, request: str, prefs: list[str], hindi: bool):
             why.append(f"{round(dur / 60)} min")
         elif dur > 3600:
             s -= 2
+        if re.search(r"lo-?fi|slowed|reverb|remix|\b8d\b|\bdj\b|mashup", title.lower()):  # not what an elder means
+            s -= 3
         views = e.get("view_count") or 0
         if views:
             s += min(3, math.log10(views) / 3)
@@ -104,12 +106,43 @@ def rank(card: dict, entries, request: str, prefs: list[str], hindi: bool):
     return sorted(out, key=lambda x: -x[0])
 
 
-async def youtube(card: dict, request: str, tenant=None, user=None, lang=None, speaker: str = "son") -> dict:
+YT_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/)|youtu\.be/)([\w-]{11})")
+AGAIN = ["again", "that one", "same one", "same bhajan", "same song", "phir se", "fir se", "wahi", "फिर से", "वही वाला",
+         "वही गाना", "वही भजन", "दोबारा", "dobara"]
+
+
+async def youtube(card: dict, request: str, tenant=None, user=None, lang=None, speaker: str = "son",
+                  origin: str = "parent", ctx: dict | None = None) -> dict:
     t0 = time.perf_counter()
+    who = (user or "her").capitalize()
+    if m := YT_ID.search(request):  # the son sent a link: play exactly that
+        vid = m.group(1)
+        url = f"https://www.youtube.com/watch?v={vid}"
+        try:
+            import httpx
+            meta = (await asyncio.to_thread(httpx.get, "https://www.youtube.com/oembed",
+                                            params={"url": url, "format": "json"}, timeout=5)).json()
+        except Exception:
+            meta = {}
+        title, chan = meta.get("title") or vid, meta.get("author_name") or ""
+        return {"video_id": vid, "title": title, "url": url, "channel": chan, "duration": None, "why": "the link sent",
+                "query": None, "category": None, "candidates": [], "origin": origin,
+                "answer": f"Playing '{title}' on {who}'s phone." if origin == "family" else f"{title} ({chan})",
+                "spoken": title, "citations": [{"n": 1, "title": title, "url": url}], "risk": "safe",
+                "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
     rows = await _mine(card, request, tenant, user)
-    prefs = [m.group(1) for r in rows for m in re.finditer(r"played '([^']+)' on YouTube", r)] + rows
-    hindi = _hindi(request, lang) or (lang is None and any("hindi" in p.lower() for p in prefs))
-    q = build_query(card, request, prefs)
+    played = list((ctx or {}).get("played") or []) + [m.group(1) for r in rows for m in re.finditer(r"played '([^']+)' on YouTube", r)]
+    prefs = played + rows
+    hindi = _hindi(request, lang) or (lang is None and any("hindi" in p.lower() for p in prefs)) or origin == "family"
+    again = _has(request, AGAIN)
+    q = played[0] if again and played else build_query(card, request, prefs)
+    if again and not played:  # 'that one again' with no history: ask, don't guess
+        return {"video_id": None, "title": None, "url": None, "channel": None, "why": "nothing played before",
+                "query": None, "category": None, "candidates": [], "origin": origin, "citations": [], "risk": "safe",
+                "answer": (f"I don't know what {who} played last. Which video?" if origin == "family" else
+                           as_speaker("कौन-सा वाला? नाम बता दीजिए, मैं लगा देता हूँ।", speaker) if _hindi(request, lang)
+                           else "Which one? Tell me the name and I'll play it."),
+                "spoken": None, "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
     entries = await asyncio.to_thread(search, q)
     ranked = rank(card, entries, request, prefs, hindi)
     ms = {"total": round((time.perf_counter() - t0) * 1000)}
@@ -119,10 +152,14 @@ async def youtube(card: dict, request: str, tenant=None, user=None, lang=None, s
     _, e, why = ranked[0]
     url = f"https://www.youtube.com/watch?v={e['id']}"
     title, chan = e.get("title") or "", e.get("channel") or e.get("uploader") or ""
+    if again:
+        why.insert(0, "played before")
     return {"video_id": e["id"], "title": title, "url": url, "channel": chan, "duration": e.get("duration"),
-            "why": "; ".join(why), "query": q, "category": category(card, request),
+            "why": "; ".join(why), "query": q, "category": category(card, request), "origin": origin,
             "candidates": [{"video_id": c["id"], "title": c.get("title"), "channel": c.get("channel")} for _, c, _ in ranked[1:4]],
-            "answer": f"{title} ({chan})", "spoken": title, "citations": [{"n": 1, "title": title, "url": url}],
+            "answer": (f"Playing '{title}'" + (f" ({chan})" if chan else "") + f" on {who}'s phone." if origin == "family"
+                       else title + (f" ({chan})" if chan else "")),
+            "spoken": title, "citations": [{"n": 1, "title": title, "url": url}],
             "risk": "safe", "ms": ms}
 
 
@@ -139,37 +176,92 @@ def usual(card: dict, tenant: str | None, user: str | None) -> list[dict]:
     return out
 
 
-async def groceries(card: dict, request: str, tenant=None, user=None, lang=None, speaker: str = "son") -> dict:
-    """Her items (named ones, or the whole usual list) -> an auto-mode plan that stops at payment.
-    ponytail: items come from the card's usual list; free-text context preferences ride along as `notes`
-    (an LLM pass could turn those into items if the household data grows past a demo list)."""
+NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ek": 1, "do": 2, "teen": 3, "char": 4, "paanch": 5,
+       "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पाँच": 5, "पांच": 5}
+G_FILLER = {"order", "please", "her", "his", "usual", "regular", "the", "and", "some", "get", "for", "amma", "appa", "me",
+            "my", "on", "from", "buy", "also", "a", "an", "of", "packet", "packets", "litre", "liter", "litres", "kg", "x",
+            "और", "भी", "मंगवा", "मँगवा", "मंगवाओ", "मंगवा", "दो", "दीजिए", "मुझे", "चाहिए", "का", "की", "के", "वाला",
+            "वाली", "सामान", "रोज़", "हमेशा", "mangwa", "mangao", "do", "aur", "bhi", "chahiye", "wala", "saman", "now",
+            "today", "blinkit", "zepto", "ब्लिंकिट", "ज़ेप्टो", "से", "se", "pe", "पर", "groceries", "grocery", "kirana"}
+
+
+def _qty(req: str, at: int) -> int | None:
+    """A number just before an item word ('2 litre milk', 'दो दूध', 'three bread')."""
+    for t in reversed(WORD.findall(req[:at].lower())[-2:]):
+        if t.isdigit():
+            return int(t)
+        if t in NUM:
+            return NUM[t]
+        if t in ("और", "and", "aur", "or", "या"):  # the number belongs to the item before
+            return None
+    return None
+
+
+async def groceries(card: dict, request: str, tenant=None, user=None, lang=None, speaker: str = "son",
+                    origin: str = "parent", ctx: dict | None = None) -> dict:
+    """Her items (named ones with quantities, or her usual list), new items flagged, a spend-limit check, and an
+    auto-mode plan that stops at payment. No real ordering."""
     t0 = time.perf_counter()
+    ctx, family = ctx or {}, origin == "family"
+    her_hi, req_hi = _for(origin, request, lang)
+    who = (user or "her").capitalize()
+    demo = (card.get("demo_settings") or {}) if demo_ok(card, tenant) else {}
+    limit = ctx.get("spend_limit", demo.get("spend_limit"))
     req = request.lower()
     items = usual(card, tenant, user)
-    # the items she named, or her whole usual list ('the usual', 'रोज़ का सामान')
-    named = [i for i in items if any(a in req for a in i.get("aliases", []) + [i["item"].lower()])] or items
+    named, used = [], set()
+    for i in items:
+        for a in sorted(i.get("aliases", []) + [i["item"].lower()], key=len, reverse=True):
+            pos = req.find(a.lower()) if not a.isascii() else next((m.start() for m in re.finditer(rf"(?<!\w){re.escape(a.lower())}(?!\w)", req)), -1)
+            if pos >= 0:
+                named.append(dict(i, qty=_qty(req, pos) or i.get("qty", 1)))
+                used |= {w for x in i.get("aliases", []) for w in WORD.findall(x.lower())}
+                break
+    # words left over are an item she doesn't usually buy ('atta'): added, flagged as new
+    left = [t for t in WORD.findall(req) if t not in G_FILLER and t not in used and t not in NUM and not t.isdigit()
+            and not any(t in WORD.findall(x.lower()) for i in items for x in i.get("aliases", []) + [i["item"]])]
+    extra = [{"item": " ".join(left), "qty": 1, "new": True}] if left and (named or not _has(request, ["usual", "सामान", "saman"])) else []
+    if not named and not extra:
+        named = [dict(i) for i in items]  # 'the usual' / 'रोज़ का सामान'
+    order = named + extra
     apps = card.get("apps") or {}
     app = next((a for a in apps if a in req), card.get("default_app") or next(iter(apps), ""))
     pkg = apps.get(app, "")
-    notes = []
+    total = sum(i.get("price", 0) * i.get("qty", 1) for i in order)
+    over = bool(limit and total > limit)
+    notes = ([f"'{e['item']}' isn't on {who}'s usual list" for e in extra]
+             + ([f"about ₹{total}, over {who}'s ₹{limit} limit" if over else ""] if limit and total else []))
+    notes = [n for n in notes if n]
     if tenant and user:  # her household preferences that mention one of these items ('prefers Amul milk')
         pack = await household(tenant, user, request, 300)
         alias = {a for i in items for a in i.get("aliases", [])}
-        notes = [x.text for x in pack.items if x.kind == "preference" and any(a in x.text.lower() for a in alias)]
+        notes += [x.text for x in pack.items if x.kind == "preference" and any(a in x.text.lower() for a in alias)]
     plan = [{"tool": "open_app", "args": {"package": pkg}}]
-    plan += [{"tool": "ui_task", "args": {"goal": f"search '{i['item']}', add {i.get('qty', 1)} to the cart"}} for i in named]
+    plan += [{"tool": "ui_task", "args": {"goal": f"search '{i['item']}', add {i.get('qty', 1)} to the cart"
+                                          + (" (new item: pick the most common pack)" if i.get("new") else "")}} for i in order]
     plan += [{"tool": "ui_task", "args": {"goal": "open the cart; read out each item, quantity and the total"}},
-             {"tool": "confirm", "args": {"question": "Order these? Payment needs your yes.", "kind": "payment"}}]
-    hindi = _hindi(request, lang)
-    lst = ", ".join(f"{i.get('qty', 1)} x {i['item']}" for i in named)
-    answer = (("क्या-क्या मँगवाना है? बता दीजिए, फिर मैं ऑर्डर तैयार करता हूँ।" if hindi else
-               "What would you like me to order? Tell me the items and I'll get the cart ready.") if not named else
-              f"{app.capitalize()} पर ये मँगवा रहा हूँ: {lst}। पेमेंट से पहले आपसे पूछूँगा।" if hindi else
-              f"Ordering on {app.capitalize()}: {lst}. I'll stop before payment so you can confirm.")
-    answer = as_speaker(answer, speaker)
-    return {"app": app, "package": pkg, "items": [{"item": i["item"], "qty": i.get("qty", 1)} for i in named],
-            "plan": plan, "stop_at": "payment", "notes": notes, "answer": answer, "spoken": answer, "citations": [],
-            "risk": "caution", "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
+             {"tool": "confirm", "args": {"question": "Order these? Payment needs a yes.", "kind": "payment",
+                                          "approver": "siddarth" if family else "her"}}]
+    lst = ", ".join(f"{i.get('qty', 1)} x {i['item']}" for i in order)
+    if not order:
+        her = ("क्या-क्या मँगवाना है? बता दीजिए, फिर मैं ऑर्डर तैयार करता हूँ।" if her_hi else
+               "What would you like me to order? Tell me the items and I'll get the cart ready.")
+        son = f"{who} has no usual grocery list yet. Which items?"
+    else:
+        her = (f"{app.capitalize()} पर ये मँगवा रहा हूँ: {lst}।" + (" पेमेंट से पहले आपसे पूछूँगा।" if not family else "")
+               if her_hi else f"Ordering on {app.capitalize()}: {lst}." + (" I'll stop before payment so you can confirm."
+                                                                            if not family else ""))
+        son = (f"Ordering for {who} on {app.capitalize()}: {lst}" + (f" (about ₹{total})" if total else "")
+               + (". " + "; ".join(n[0].upper() + n[1:] for n in notes) if notes else "") + ". I'll wait for your OK at Pay.")
+    her = as_speaker(her, speaker)
+    return {"app": app, "package": pkg, "items": [{k: i[k] for k in ("item", "qty", "new") if k in i} for i in order],
+            "plan": plan, "stop_at": "payment", "notes": notes, "est_total": total or None, "over_limit": over,
+            "answer": son if family else (her if not over else her + (f" ₹{total} आपकी ₹{limit} की सीमा से ज़्यादा है, "
+                                                                     "सिद्धार्थ से पूछ लूँगा।" if her_hi else
+                                                                     f" That's about ₹{total}, over your ₹{limit} limit, "
+                                                                     "so I'll check with Siddarth.")),
+            "spoken": her, "origin": origin, "citations": [], "risk": "caution",
+            "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
 
 
 # --- ride ----------------------------------------------------------------------
@@ -197,14 +289,19 @@ async def places(card: dict, request: str, tenant=None, user=None) -> list[dict]
     return usual(card, tenant, user)
 
 
-def match_place(request: str, rows: list[dict]) -> dict | None:
+def _ranked_places(request: str, rows: list[dict]) -> list[tuple[int, dict]]:
     def score(p):
-        s = 0
-        if _has(request, p.get("aliases") or []):
-            s += 1 if p["name"].lower() == "home" else 2  # 'घर' is generic: 'प्रिया के घर' is Priya's, not home
-        return s + _has(request, [w for w in _words(p["name"]) if len(w) > 3])
-    best = max(rows, key=score, default=None)
-    return best if best and score(best) > 0 else None
+        # each alias she said counts ('hanuman mandir' beats 'mandir'); 'घर' is generic, so home counts half
+        hits = sum(_has(request, [a]) for a in p.get("aliases") or [])
+        if hits:
+            return hits * (1 if p["name"].lower() == "home" else 2)
+        return int(_has(request, [w for w in _words(p["name"]) if len(w) > 3]))
+    return sorted(((score(p), p) for p in rows), key=lambda x: -x[0])
+
+
+def match_place(request: str, rows: list[dict]) -> dict | None:
+    r = _ranked_places(request, rows)
+    return r[0][1] if r and r[0][0] > 0 and (len(r) == 1 or r[1][0] < r[0][0]) else None
 
 
 def _km(a: dict, b: dict) -> float | None:
@@ -215,75 +312,105 @@ def _km(a: dict, b: dict) -> float | None:
     return b.get("km_from_home")
 
 
+def _for(origin: str, request: str, lang) -> tuple[bool, bool]:
+    """(her line in Hindi?, requester's line in Hindi?). From the son's dashboard (origin family) he reads plain
+    English and her line defaults to Hindi; from her voice both follow her language."""
+    if origin == "family":
+        return (lang or "hi").lower().startswith("hi"), False
+    h = _hindi(request, lang)
+    return h, h
+
+
 async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour: int | None = None,
-               speaker: str = "son") -> dict:
+               speaker: str = "son", origin: str = "parent", ctx: dict | None = None) -> dict:
     t0 = time.perf_counter()
-    hindi = _hindi(request, lang)
+    ctx, family = ctx or {}, origin == "family"
+    her_hi, req_hi = _for(origin, request, lang)
+    who = (user or "her").capitalize()
     g = card.get("guardrails") or {}
+    demo = (card.get("demo_settings") or {}) if demo_ok(card, tenant) else {}
+    installed = ctx.get("installed_apps", demo.get("installed_apps"))  # None = unknown: any app
+    limit = ctx.get("spend_limit", demo.get("spend_limit"))
     apps = card["apps"]
-    app = next((a for a, v in apps.items() if _has(request, v["words"])), card["default_app"])
+    asked = next((a for a, v in apps.items() if _has(request, v["words"])), None)
+    have = [a for a, v in apps.items() if installed is None or v["package"] in installed]
+    app = asked if asked in have else card["default_app"] if card["default_app"] in have else (have[0] if have else None)
+    notes = [f"{asked.capitalize()} isn't on {who}'s phone, so {app.capitalize()} instead"] if asked and app and asked != app else []
+    ms = lambda: {"total": round((time.perf_counter() - t0) * 1000)}  # noqa: E731
+
+    def out(her: str, son: str, risk: str, plan: dict) -> dict:
+        her = as_speaker(her, speaker)
+        return {"answer": son if family else her, "spoken": her, "citations": [], "risk": risk, "origin": origin,
+                "plan": plan, "ms": ms()}
+    base = {"app": app, "package": apps[app]["package"] if app else None, "pickup": "current location", "drop": None,
+            "place": None, "vehicle": None, "est_fare": None, "choices": [], "notes": notes}
     if _has(request, g.get("red_flags") or []):
-        steps = ["alert_family(severity=critical): share her live ride with Siddarth now",
-                 "Tell her calmly to call 112 if she is in danger, and stay on the line"]
-        answer = as_speaker("मैं अभी आपकी लाइव राइड परिवार के साथ शेयर कर रहा हूँ। ख़तरा लगे तो तुरंत 112 पर कॉल कीजिए।"
-                            if hindi else "I'm sharing your live ride with the family now. If you feel in danger, "
-                            "call 112 right away.", speaker)
-        return {"answer": answer, "spoken": answer, "citations": [], "risk": "emergency",
-                "plan": {"app": app, "package": apps[app]["package"], "pickup": "current location", "drop": None,
-                         "place": None, "vehicle": None, "est_fare": None, "steps": steps},
-                "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
+        return out("मैं अभी आपकी लाइव राइड परिवार के साथ शेयर कर रहा हूँ। ख़तरा लगे तो तुरंत 112 पर कॉल कीजिए।" if her_hi else
+                   "I'm sharing your live ride with the family now. If you feel in danger, call 112 right away.",
+                   f"{who} may be unsafe in a ride: sharing her live ride with you now; she was told to call 112.",
+                   "emergency", dict(base, steps=["alert_family(severity=critical): share her live ride with Siddarth now",
+                                                  "Tell her calmly to call 112 if she is in danger, and stay on the line"]))
+    if app is None:
+        return out("आपके फ़ोन में कोई राइड ऐप नहीं है। सिद्धार्थ से उबर डलवा लेते हैं।" if her_hi else
+                   "There's no ride app on your phone yet. Let's ask Siddarth to install Uber.",
+                   f"No ride app (Uber, Ola, Rapido) is installed on {who}'s phone. Install one, then ask again.",
+                   "caution", dict(base, steps=["No ride app installed: ask Siddarth to install Uber"]))
     hour = time.localtime().tm_hour if hour is None else hour
     late, early = card.get("night", [20, 6])
     night = hour >= late or hour < early
     veh = next((v for v, spec in card["vehicles"].items() if _has(request, spec["words"])), None)
     comfort = _has(request, card.get("comfort") or []) or any(w in request.lower() for w in card.get("comfort") or []
                                                               if w.isascii() and len(w) > 4)  # 'tired', 'raining'
-    swapped = (night or comfort) and veh == "auto"
     veh = "mini" if night or comfort else (veh or "auto")
-    rows = await places(card, request, tenant, user)
-    place = match_place(request, rows)
+    rows = ctx.get("places") or await places(card, request, tenant, user)
+    ranked = _ranked_places(request, rows)
+    top = [p for sc, p in ranked if ranked and sc == ranked[0][0] and sc > 0]
+    place = top[0] if len(top) == 1 else None
+    choices = [p["name"] for p in top] if len(top) > 1 else []
     home = next((p for p in rows if p["name"].lower() == "home" or "घर" in (p.get("aliases") or [])), None)
     label = apps[app][veh]
-    fare = None
+    label_hi = f"{apps[app].get('hi', app)} {card['vehicles'][veh].get('hi', veh)}"
+    fare, over = None, False
     if place:
         km = _km(home or {}, place)
         if km:
             v = card["vehicles"][veh]
             est = v["base"] + v["per_km"] * km
-            fare = f"₹{int(est * 0.85 // 10 * 10)}-{int(-(-est * 1.15 // 10) * 10)}"
-    steps = [f"open_app {apps[app]['package']}"]
-    if place:
-        steps += ["Set pickup to her current location" + (f" (check it shows Home: {home['address']})" if home and place is not home else ""),
-                  f"Set drop to '{place['name']}'" + (f", {place['address']}" if place.get("address") else ""),
-                  f"Choose {label}" + (f"; read out the fare (about {fare}) and the pickup time" if fare else "; read out the fare and pickup time"),
-                  "Stop before Book: ask her 'बुक कर दूँ?' / 'Shall I book it?' and wait for her yes"]
-        if night:
-            steps.insert(1, "It's late: tell Siddarth before booking (alert_family, severity info)")
-        steps += ["After booking: share the trip (driver, car number, live location) with Siddarth"]
-    else:
-        steps = ["Ask her where she wants to go (a saved place or an address); never guess"]
-    # spoken = the plan only. The night warning and Book confirmation are brain's (risk=caution says it's late);
-    # the number-plate check is said after Book (plan.after_booking).
-    hp = (place.get("hi") or place["name"]) if place else None
-    label_hi = f"{apps[app].get('hi', app)} {card['vehicles'][veh].get('hi', veh)}"
+            lo, hi_ = int(est * 0.85 // 10 * 10), int(-(-est * 1.15 // 10) * 10)
+            fare, over = f"₹{lo}-{hi_}", bool(limit and hi_ > limit)
+            if over:
+                notes.append(f"the fare may be over {who}'s ₹{limit} limit")
+    plan = dict(base, vehicle=veh, vehicle_label=label, night=night, comfort=comfort, choices=choices,
+                stop_before="Book", over_limit=over, after_booking=None)
     if not place:
-        answer = ("आपको कहाँ जाना है? जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ।" if hindi else
-                  "Where would you like to go? Tell me the place or address and I'll find a ride.")
-    elif hindi:
-        answer = f"{hp} के लिए {label_hi} देख रहा हूँ" + (f", लगभग {fare} लगेंगे" if fare else "") + "।"
-    else:
-        answer = f"Looking for an {label} to {place['name']}" + (f", about {fare}" if fare else "") + "."
-    after = (("गाड़ी आने पर नंबर प्लेट और ड्राइवर की फ़ोटो ऐप से मिला लीजिए। मैं ट्रिप सिद्धार्थ को भेज रहा हूँ।" if hindi else
-              "When it arrives, check the number plate and the driver's photo match the app. I'm sending the trip to "
-              "Siddarth.") if place else None)
-    answer, after = as_speaker(answer, speaker), after and as_speaker(after, speaker)
-    return {"answer": answer, "spoken": answer, "citations": [], "risk": "caution" if night or not place else "safe",
-            "plan": {"app": app, "package": apps[app]["package"], "pickup": "current location",
-                     "drop": (place.get("address") or place["name"]) if place else None,
-                     "place": place["name"] if place else None, "vehicle": veh, "vehicle_label": label,
-                     "est_fare": fare, "steps": steps, "stop_before": "Book", "after_booking": after,
-                     "night": night, "comfort": comfort},
-            "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
+        plan["steps"] = ([f"Ask which one: {' or '.join(choices)}"] if choices else
+                         ["Ask where she wants to go (a saved place or an address); never guess"])
+        if choices:
+            return out(f"कौन-से वाले? {' या '.join(choices)}?" if her_hi else f"Which one: {' or '.join(choices)}?",
+                       f"{who} has {len(choices)} saved places that match: {', '.join(choices)}. Which one?", "caution", plan)
+        return out("आपको कहाँ जाना है? जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ।" if her_hi else
+                   "Where would you like to go? Tell me the place or address and I'll find a ride.",
+                   f"That isn't one of {who}'s saved places ({', '.join(p['name'] for p in rows) or 'none yet'}). "
+                   "Which place, or an address?", "caution", plan)
+    steps = [f"open_app {apps[app]['package']}",
+             "Set pickup to her current location" + (f" (check it shows Home: {home['address']})" if home and place is not home else ""),
+             f"Set drop to '{place['name']}'" + (f", {place['address']}" if place.get("address") else ""),
+             f"Choose {label}" + (f"; read out the fare (about {fare}) and the pickup time" if fare else "; read out the fare and pickup time"),
+             ("Stop before Book: ask Siddarth for his OK (needs_approval) and wait" if family else
+              "Stop before Book: ask her 'बुक कर दूँ?' / 'Shall I book it?' and wait for her yes"),
+             "After booking: share the trip (driver, car number, live location) with Siddarth"]
+    if night and not family:
+        steps.insert(1, "It's late: tell Siddarth before booking (alert_family, severity info)")
+    hp = place.get("hi") or place["name"]
+    her = (f"{hp} के लिए {label_hi} देख रहा हूँ" + (f", लगभग {fare} लगेंगे" if fare else "") + "।" if her_hi else
+           f"Looking for an {label} to {place['name']}" + (f", about {fare}" if fare else "") + ".")
+    son = (f"Booking {who} an {label} to {place['name']}" + (f", about {fare}" if fare else "")
+           + (". " + "; ".join(n[0].upper() + n[1:] for n in notes) if notes else "") + ". I'll wait for your OK at Book.")
+    plan.update(steps=steps, place=place["name"], drop=place.get("address") or place["name"], est_fare=fare,
+                after_booking=as_speaker("गाड़ी आने पर नंबर प्लेट और ड्राइवर की फ़ोटो ऐप से मिला लीजिए। मैं ट्रिप सिद्धार्थ को भेज रहा हूँ।"
+                                         if her_hi else "When it arrives, check the number plate and the driver's photo "
+                                         "match the app. I'm sending the trip to Siddarth.", speaker))
+    return out(her, son, "caution" if night or over else "safe", plan)
 
 
 async def ride_eval(card: dict) -> dict:
@@ -330,3 +457,70 @@ async def ride_eval(card: dict) -> dict:
 
 
 RUNTIMES = {"youtube": youtube, "groceries": groceries, "ride": ride}
+
+
+# --- medicine: dose log questions (rules, no LLM) ---------------------------------------------------------------
+
+DID = ["did she take", "has she taken", "did he take", "has he taken", "did i take", "have i taken", "taken her",
+       "taken his", "taken today", "ले ली", "ली क्या", "खा ली", "ले लिया", "ली थी", "le li", "kha li", "li kya", "le liya"]
+NEXT = ["next dose", "next medicine", "next tablet", "when is the next", "next one", "अगली", "अगला", "agli", "agla"]
+SLOT = {"morning": (8, 0), "breakfast": (8, 0), "afternoon": (13, 30), "lunch": (13, 30), "evening": (18, 0),
+        "night": (21, 30), "dinner": (21, 30), "bedtime": (22, 0), "सुबह": (8, 0), "दोपहर": (13, 30), "शाम": (18, 0),
+        "रात": (21, 30)}
+
+
+def _times(m: dict) -> list[tuple[int, int]]:
+    t = " ".join(str(m.get(k) or "") for k in ("times", "time", "schedule", "food")).lower()
+    hm = [(int(a), int(b)) for a, b in re.findall(r"\b(\d{1,2}):(\d{2})\b", t)]
+    return hm or sorted({v for k, v in SLOT.items() if k in t}) or [(9, 0)]
+
+
+async def dose_answer(card: dict, question: str, tenant=None, user=None, origin: str = "parent", asker=None,
+                      speaker: str = "son", lang=None, now: float | None = None) -> dict | None:
+    """'Did she take it?' / 'When is the next one?' from her medicines + today's dose log. None = not a dose-log
+    question (the LLM path answers it)."""
+    q = question.lower()
+    did = _has(question, DID) or bool(re.search(r"\b(did|has|have)\s+(\w+\s+){0,2}(take|taken|had)\b", q))
+    nxt = _has(question, NEXT) or bool(re.search(r"\bwhen\b.*\bnext\b|\bnext\b.*\b(dose|tablet|medicine|pill)", q))
+    if not (did or nxt):
+        return None
+    t0 = time.perf_counter()
+    now = time.time() if now is None else now
+    meds = await profile_meta(tenant, user, "medication") if tenant and user else []
+    if not meds and demo_ok(card, tenant):
+        for f in (card.get("sources") or {}).get("user_files") or []:
+            if f.endswith(".json"):
+                meds += json.loads((REPO / f).read_text()).get(user or "", [])
+    doses = await profile_meta(tenant, user, "dose_event") if tenant and user else []
+    day0 = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    today = [d for d in doses if float(d.get("ts") or 0) >= day0]
+    who = (user or "her").capitalize()
+    third = origin == "family" or (asker and asker.lower() != (user or "").lower())
+    hindi = _hindi(question, lang) and origin != "family"
+    lt = time.localtime(now)
+    nowm = lt.tm_hour * 60 + lt.tm_min
+    sched = sorted(((h * 60 + mi, m) for m in meds for h, mi in _times(m)), key=lambda x: x[0])
+    name = lambda m: f"{m.get('name')} {m.get('dose') or ''}".strip()  # noqa: E731
+    clock = lambda mins: time.strftime("%I:%M %p", time.struct_time((2000, 1, 1, mins // 60, mins % 60, 0, 0, 1, -1))).lstrip("0")  # noqa: E731
+    if not meds:
+        en = f"I don't have {who}'s medicine list yet." if third else "I don't have your medicine list yet."
+        hi = "आपकी दवाइयों की लिस्ट अभी मेरे पास नहीं है।"
+    elif did:
+        def status(m):
+            ev = [d for d in today if str(d.get("medication") or "").lower().split()[:1] == str(m.get("name")).lower().split()[:1]]
+            return ev[-1].get("status") if ev else None
+        due = [m for t, m in sched if t <= nowm]
+        parts = [(name(m), status(m)) for m in (due or [m for _, m in sched])]
+        en = "; ".join(f"{n}: {'taken' if st == 'taken' else 'missed' if st == 'missed' else 'not marked yet'}" for n, st in parts)
+        en = (f"Today so far for {who}: " if third else "Today so far: ") + en + "."
+        hi = "आज अब तक: " + "; ".join(f"{n}: {'ले ली' if st == 'taken' else 'छूट गई' if st == 'missed' else 'अभी दर्ज नहीं'}" for n, st in parts) + "।"
+    else:
+        up = [(t, m) for t, m in sched if t > nowm] or [(t + 24 * 60, m) for t, m in sched[:1]]
+        t, m = up[0]
+        tomorrow = t >= 24 * 60
+        en = (f"{who}'s next medicine" if third else "Your next medicine") + f" is {name(m)} at {clock(t % (24 * 60))}" \
+             + (" tomorrow" if tomorrow else "") + (f" ({m['food']})" if m.get("food") else "") + "."
+        hi = f"अगली दवा {name(m)} है, {(t % 1440) // 60}:{t % 60:02d} बजे" + (", कल" if tomorrow else "") + "।"
+    answer = as_speaker(hi, speaker) if hindi else en
+    return {"answer": answer, "spoken": answer, "citations": [], "risk": "safe", "red_flags": [], "origin": origin,
+            "dose_log": today, "ms": {"retrieve": 0, "first_token": 0, "total": round((time.perf_counter() - t0) * 1000)}}

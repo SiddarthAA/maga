@@ -24,7 +24,7 @@ categories:   # request words -> category; each has a duration sanity window in 
   music: {words: [song, songs, gaana, gana, गाना, गाने, geet, गीत, music, संगीत, ghazal, ग़ज़ल, गज़ल], duration: [120, 900]}
 
 # filler words dropped from her request before searching
-filler: [play, please, youtube, यूट्यूब, video, वीडियो, lagao, laga, do, dikhao, sunao, chalao, लगाओ, लगा, दो, दीजिए,
+filler: [usual, regular, favourite, favorite, her, his, phone, amma, appa, mom, maa, माँ, वाला, वाली, रोज़, हमेशा, wala, roz, hamesha, play, please, youtube, यूट्यूब, video, वीडियो, lagao, laga, do, dikhao, sunao, chalao, लगाओ, लगा, दो, दीजिए,
          दिखाओ, सुनाओ, चलाओ, चला, मुझे, mujhe, koi, कोई, कुछ, kuch, एक, ek, पर, par, on, a, an, the, some, me, for, maga, मागा]
 
 tools:

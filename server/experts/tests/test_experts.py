@@ -221,7 +221,9 @@ def test_no_demo_data_across_tenants(monkeypatch):
     assert asyncio.run(runtime._mine(health, "my medicines", "e2e", "amma")) == []  # never another tenant's
     r = asyncio.run(actions.ride(ride, "मंदिर के लिए ऑटो बुला दो", tenant="e2e", user="amma", hour=10))
     assert r["plan"]["place"] is None and "कहाँ जाना है" in r["answer"]
-    assert asyncio.run(actions.groceries(groc, "दूध मंगवा दो", tenant="e2e", user="amma"))["items"] == []
+    # no usual list for this tenant: what she names becomes a new item, never maga's list
+    assert asyncio.run(actions.groceries(groc, "दूध मंगवा दो", tenant="e2e", user="amma"))["items"] == [
+        {"item": "दूध", "qty": 1, "new": True}]
 
 
 def test_ride_places_from_profile_meta(monkeypatch):
@@ -251,3 +253,26 @@ def test_speaker_gender():
     assert "her daughter" in sys_d and "बताती हूँ" in sys_d and "her son" in sys_s
     r = asyncio.run(actions.ride(runtime.load_card("ride"), "मंदिर के लिए ऑटो बुला दो", user="amma", hour=9, speaker="daughter"))
     assert "देख रही हूँ" in r["spoken"] and "भेज रही हूँ" in r["plan"]["after_booking"]
+
+
+def test_family_edge_cases():
+    import time as _t
+
+    from experts import actions
+    ride, groc = runtime.load_card("ride"), runtime.load_card("groceries")
+    two = [{"name": "Temple", "aliases": ["mandir", "मंदिर"], "km_from_home": 9},
+           {"name": "Hanuman Mandir", "aliases": ["hanuman", "mandir", "मंदिर"], "km_from_home": 2}]
+    r = asyncio.run(actions.ride(ride, "book Amma an auto to the mandir", user="amma", hour=10, origin="family",
+                                 ctx={"places": two}))
+    assert r["plan"]["choices"] == ["Temple", "Hanuman Mandir"] and r["answer"].endswith("Which one?")
+    r = asyncio.run(actions.ride(ride, "hanuman mandir chalna hai", user="amma", hour=10, ctx={"places": two}))
+    assert r["plan"]["place"] == "Hanuman Mandir"  # the more specific name wins
+    r = asyncio.run(actions.ride(ride, "book Amma an Ola to the doctor", user="amma", hour=10, origin="family"))
+    assert r["plan"]["app"] == "uber" and "Ola isn't on" in r["answer"] and "आपसे" not in r["answer"]
+    g = asyncio.run(actions.groceries(groc, "दो ब्रेड और दही मंगवा दो", user="amma"))
+    assert [(i["item"][:4], i["qty"]) for i in g["items"]] == [("Brit", 2), ("Curd", 1)]
+    g = asyncio.run(actions.groceries(groc, "order 5 milk and 5 butter for Amma", user="amma", origin="family"))
+    assert g["over_limit"] and "limit" in g["answer"]
+    now = _t.mktime((2026, 11, 22, 10, 0, 0, 0, 0, -1))
+    a = asyncio.run(runtime.ask("health", "When is her next dose?", user="amma", origin="family", ctx={"now": now}))
+    assert a["answer"] == "Amma's next medicine is Metformin 500 mg at 9:30 PM (after dinner)."
