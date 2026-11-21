@@ -52,7 +52,7 @@ def test_budget_profile_and_ack(tmp_path):
 def test_supersede_never_deletes(tmp_path):
     eng = seeded(tmp_path)
     eng.write_sync("t1", "amma", "Amma takes Metformin 1000 mg every night after dinner.", "medication", {"id": "met"})
-    p = eng.retrieve_sync("t1", "amma", "metformin dose", 400, profile=False, cut=0)
+    p = eng.retrieve_sync("t1", "amma", "metformin dose", 400, profile=False, cut=0, route=False)
     assert "1000" in p.items[0].text
     old = [i for i in p.items if "500" in i.text]
     assert old and "valid until" in old[0].text and old[0].score < p.items[0].score
@@ -79,7 +79,7 @@ def test_forget_hides_every_version(tmp_path):
                                                    "schedule": "every morning before tea"})
     eng.write_sync("t1", "amma", "", "routine", {"id": 7, "title": "Thyroxine 75 mcg", "kind": "medicine",
                                                    "schedule": "every morning before tea"})
-    assert "Thyroxine" in eng.retrieve_sync("t1", "amma", "thyroxine", 400, profile=False).items[0].text
+    assert "Thyroxine" in eng.retrieve_sync("t1", "amma", "thyroxine", 400, profile=False, route=False).items[0].text
     assert eng.forget("t1", "amma", "routine", 7) == 2
     assert not any("Thyroxine" in i.text for i in eng.retrieve_sync("t1", "amma", "thyroxine tablet", 800, cut=0).items)
     eng.write_sync("t1", "amma", "", "person", {"id": 1, "deleted": True})  # the write-based form
@@ -123,5 +123,5 @@ def test_episodes_are_first_class(tmp_path):
     assert p.trace["recent"] == 2 and any(i.kind == "recent episode" and "Ravi said" in i.text for i in p.items)
     assert "recent" not in eng.retrieve_sync("t1", "amma", "Who is Lakshmi?", 800, now=now).trace
     # the episode is linked to Ravi at write time (no LLM): the entity channel finds it
-    p = eng.retrieve_sync("t1", "amma", "Ravi", 800, now=now, channels=("entity",), profile=False, recent=0)
+    p = eng.retrieve_sync("t1", "amma", "Ravi", 800, now=now, channels=("entity",), profile=False, recent=0, route=False)
     assert any("drawing prize" in i.text for i in p.items)

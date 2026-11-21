@@ -15,6 +15,7 @@ free text, extracted facts. Facts are added, never overwritten (supersede + vali
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import sqlite3
@@ -23,7 +24,8 @@ import time
 import unicodedata
 from collections import OrderedDict, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from functools import lru_cache
 from datetime import datetime
 from pathlib import Path
 
@@ -46,7 +48,7 @@ SCHEMA = """
 pragma journal_mode=wal; pragma synchronous=normal;
 create table if not exists fact(id integer primary key, text text not null, keywords text not null default '',
   kind text not null, src text, importance real not null, observed real not null,
-  valid_from real, valid_to real, superseded_by integer, emb blob not null);
+  valid_from real, valid_to real, superseded_by integer, emb blob not null, meta text);
 create index if not exists fact_src on fact(src);
 create virtual table if not exists fact_fts using fts5(body, content='', contentless_delete=1,
   tokenize="unicode61 remove_diacritics 2 categories 'L* N* Co Mn Mc'");
@@ -56,11 +58,14 @@ create table if not exists mention(entity integer not null, fact integer not nul
 create table if not exists edge(src integer not null, rel text, dst integer not null, fact integer);
 """
 
-IMPORTANCE = {"medication": 5, "person": 4, "routine": 4, "preference": 3, "fact": 3, "event": 3, "episode": 2}
+IMPORTANCE = {"medication": 5, "person": 4, "doctor": 4, "condition": 4, "relation": 4, "routine": 4, "preference": 3,
+              "fact": 3, "event": 3, "dose_event": 3, "episode": 2}
+# shared in a household file (the family graph); everything else is personal
+SHARED_KINDS = {"person", "relation", "doctor"}
 TAU = {"episode": 30 * DAY, "event": 14 * DAY, "turn": 7 * DAY}  # recency decay; other kinds don't decay
-PROFILE_KINDS = {"medication": 0, "person": 1, "routine": 2}
+PROFILE_ORDER = {"medication": 0, "person": 1, "doctor": 2, "condition": 3, "routine": 4}
 CHANNELS = ("dense", "bm25", "entity", "graph", "time")
-DATED = {"episode", "event", "turn"}
+DATED = {"episode", "event", "turn", "dose_event"}
 TITLES = {"dr", "mr", "mrs", "ms", "aunty", "aunti", "uncle", "ji", "sahab", "sir", "madam"}
 
 # --- text normalization -------------------------------------------------------
@@ -121,6 +126,74 @@ RELATION_ALIASES = {
     "neighbor": "padosi neighbour पड़ोसी", "friend": "dost saheli दोस्त सहेली", "maid": "bai kaamvali कामवाली",
     "milkman": "doodhwala दूधवाला", "priest": "pujari पुजारी",
 }
+
+
+# --- intent routing (no LLM): rules first, then the nearest prototype by the query embedding -------------------
+# budget: per-intent token cap; kinds: what the facts section may hold (None = anything); profile: always-on kinds;
+# doses: add today's dose status per medicine; recent: add the last conversations
+INTENTS = {
+    "howto": dict(budget=0),  # "how do I turn on WiFi": the screen is the context, memory adds nothing
+    "call": dict(budget=250, kinds={"person", "doctor", "relation"}, profile=("person", "doctor")),
+    "medicine": dict(budget=450, kinds={"medication", "dose_event", "condition", "doctor", "episode"},
+                     profile=("medication",), doses=True),
+    "health": dict(budget=550, kinds={"condition", "doctor", "medication", "dose_event", "episode", "event", "fact"},
+                   profile=("condition", "doctor"), doses=True),
+    "routine": dict(budget=400, kinds={"routine", "preference", "medication", "event", "fact"}, profile=("routine",)),
+    "conversational": dict(budget=650, profile=(), recent=True),
+    "general": dict(budget=None, profile=("medication", "person", "routine"), recent=True),
+}
+R_HOWTO_Q = _fset("how kaise kaisa tarika कैसे तरीका")
+R_DEVICE = _fset("""wifi vifi bluetooth settings setting volume brightness whatsapp camera torch flashlight screen font
+ ringtone internet data app apps update photo photos video youtube button battery charge charging mobile phone""")
+R_CALL = _fset("call phone dial ring lagao lagaao milao number contact baat कॉल फ़ोन फोन नंबर मिलाओ लगाओ")
+R_MED = _fset("""medicine medicines medication tablet tablets pill pills dose dawai dawa davai goli capsule syrup drops
+ metformin amlodipine atorvastatin telmisartan insulin दवा दवाई गोली टैबलेट खुराक""")
+R_HEALTH = _fset("""doctor dr health pain dard sugar bp pressure diabetes cholesterol fever bukhar dizzy chakkar checkup
+ hospital clinic appointment report test sick unwell bimar बीमार दर्द डॉक्टर शुगर बुखार चक्कर अस्पताल""")
+R_ROUTINE = _fset("routine schedule daily every usually habit roz rozana hamesha रोज़ रोज हमेशा")
+PROTOTYPES = {
+    "call": ["Call my son", "Phone Ravi", "Dial the doctor's number", "What is Lakshmi's phone number?"],
+    "medicine": ["Which tablet do I take at night?", "Did I take my medicine?", "What is my sugar medicine dose?"],
+    "health": ["My knee hurts", "When is my doctor appointment?", "What did the doctor say about my sugar?"],
+    "routine": ["What do I do every morning?", "When does the milkman come?", "What time is my walk?"],
+    "howto": ["How do I turn on WiFi?", "How do I send a photo on WhatsApp?", "How do I increase the volume?"],
+    "conversational": ["What did we talk about?", "What did I do yesterday?", "What happened this morning?"],
+}
+
+
+def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
+    """Rules on the folded query; None means 'ask the prototypes' (needs the query embedding)."""
+    s = set(toks)
+    if s & R_HOWTO_Q and s & R_DEVICE and not s & R_MED:
+        return "howto"
+    if s & R_MED:
+        return "medicine"
+    episodic = bool(s & EPISODIC) or bool(s & T_JUST)
+    if s & R_CALL and not episodic:
+        return "call"
+    if s & R_HEALTH:
+        return "health"
+    if episodic:
+        return "conversational"
+    if s & R_ROUTINE:
+        return "routine"
+    if q is None:
+        return None
+    sims = {k: float(v @ q) for k, v in _prototypes().items()}
+    best = max(sims, key=sims.get)
+    return best if sims[best] >= 0.86 else "general"
+
+
+@lru_cache(maxsize=1)
+def _prototypes() -> dict[str, np.ndarray]:
+    out = {}
+    for k, qs in PROTOTYPES.items():
+        v = np.mean([embedder().query(x) for x in qs], axis=0)
+        out[k] = v / np.linalg.norm(v)
+    return out
+
+
+RELATION_WORDS = {t for k, v in RELATION_ALIASES.items() for t in fold(k.replace("-", " ") + " " + v)} - STOP
 
 
 def _ts(v) -> float | None:
@@ -209,8 +282,13 @@ class NS:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.executescript(SCHEMA)
+        try:  # files from before structured kinds
+            self.db.execute("alter table fact add column meta text")
+        except sqlite3.OperationalError:
+            pass
+        self.household = path.stem.startswith("household-")
         self.lock = threading.RLock()
-        self.dirty, self.data_version, self.memo = True, None, OrderedDict()
+        self.dirty, self.data_version, self.memo, self.gen = True, None, OrderedDict(), 0
 
     def fresh(self):
         """Reload the RAM view if we or another process wrote since the last load."""
@@ -220,8 +298,10 @@ class NS:
         with self.lock:
             self.dirty, self.data_version = False, dv
             self.memo.clear()
-            rows = self.db.execute("select id,text,kind,src,importance,observed,valid_from,valid_to,superseded_by,emb"
+            self.gen += 1
+            rows = self.db.execute("select id,text,kind,src,importance,observed,valid_from,valid_to,superseded_by,emb,meta"
                                    " from fact where superseded_by is not 0 order by id").fetchall()  # 0 = forgotten
+            self.meta = [json.loads(r[10]) if r[10] else {} for r in rows]
             self.ids = [r[0] for r in rows]
             self.row = {fid: i for i, fid in enumerate(self.ids)}
             self.text = [r[1] for r in rows]
@@ -233,8 +313,9 @@ class NS:
             self.old = np.array([r[8] is not None for r in rows], bool)
             self.episodes = sorted((f for f in range(len(rows)) if self.kind[f] == "episode" and not self.old[f]),
                                    key=lambda f: -self.when[f])
-            self.profile_rows = sorted((f for f in range(len(rows)) if self.kind[f] in PROFILE_KINDS and not self.old[f]),
-                                       key=lambda f: (-self.imp[f], PROFILE_KINDS[self.kind[f]], f))
+            self.profile_rows = sorted((f for f in range(len(rows)) if self.kind[f] in PROFILE_ORDER and not self.old[f]),
+                                       key=lambda f: (-self.imp[f], PROFILE_ORDER[self.kind[f]], f))
+            self.doses = [f for f in range(len(rows)) if self.kind[f] == "dose_event"]
             self.E = (np.vstack([np.frombuffer(r[9], np.float32) for r in rows]) if rows
                       else np.zeros((0, embedder().dim), np.float32))
             ents = self.db.execute("select id, name from entity order by id").fetchall()
@@ -271,15 +352,16 @@ class NS:
                                (" OR ".join(f'"{t}"' for t in toks), k)).fetchall()
         return [self.row[r[0]] for r in rows if r[0] in self.row]
 
-    def link(self, toks: list[str]) -> list[int]:
-        """Entity rows whose alias matches a 1-3 token span of the query."""
+    def link(self, toks: list[str], user: str = "") -> list[int]:
+        """Entity rows whose alias matches a 1-3 token span of the query. In a household file, relation words are
+        stored per speaker ('amma|husband' -> Appa, 'appa|wife' -> Amma), so 'my son' resolves for whoever asks."""
         hits: dict[int, int] = {}
         for n in (3, 2, 1):
             for i in range(len(toks) - n + 1):
-                span = toks[i:i + n]
-                if n == 1 and span[0] in STOP:
+                span = " ".join(toks[i:i + n])
+                if n == 1 and span in STOP:
                     continue
-                for e in self.alias.get(" ".join(span), ()):
+                for e in (*self.alias.get(span, ()), *self.alias.get(f"{user}|{span}", ())):
                     hits[e] = max(hits.get(e, 0), n)
         return sorted(hits, key=lambda e: -hits[e])
 
@@ -328,6 +410,7 @@ class Engine:
         self.log = True
         self.extract = os.environ.get("CONTEXT_EXTRACT", "1") == "1"
         self._prefetching = False
+        self._hh: dict[str, dict] = {}
 
     def ns(self, tenant: str, user: str) -> NS:
         key = (_safe(tenant), _safe(user))
@@ -347,8 +430,8 @@ class Engine:
 
     async def write(self, tenant: str, user: str, text: str, kind: str = "episode", meta: dict | None = None) -> None:
         fid = await asyncio.to_thread(self.write_sync, tenant, user, text, kind, meta)
-        if self.extract:
-            WRITE_POOL.submit(self._enrich, tenant, user, fid)
+        if self.extract and not (meta or {}).get("deleted"):
+            WRITE_POOL.submit(self._enrich, tenant, user, fid, self.target(tenant, user, kind, meta))
 
     def prefetch(self, tenant: str, user: str, partial_text: str = "", budget_tokens: int = 800) -> None:
         """Fire-and-forget: open the namespace, load its matrices, and retrieve on a partial transcript.
@@ -364,145 +447,247 @@ class Engine:
                 self._prefetching = False
         PREFETCH_POOL.submit(run)
 
+    # --- households (DECISIONS 37) ---
+    def set_household(self, tenant: str, household: str, members: list, share_personal: bool = True) -> None:
+        """Backend tells the engine who lives together. members: user ids or {user, name?, role?, aliases?}.
+        Shared kinds (people, relations, doctors) then go to {tenant}/household-{household}, and each member's
+        retrieve() fuses that family graph with their own file. With share_personal, a question that names another
+        member ('when does Appa take Atorvastatin?') may also read that member's personal file; otherwise never."""
+        ms = [dict(m) if isinstance(m, dict) else {"user": m} for m in members]
+        for m in ms:
+            _safe(m["user"])
+        _safe(household)
+        with self.lock:
+            hh = self._households(tenant)
+            hh[household] = {"members": ms, "share_personal": share_personal}
+            path = self.root / _safe(tenant) / "households.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(hh, ensure_ascii=False, indent=1))
+
+    def _households(self, tenant: str) -> dict:
+        hh = self._hh.get(tenant)
+        if hh is None:
+            path = self.root / _safe(tenant) / "households.json"
+            hh = self._hh[tenant] = json.loads(path.read_text()) if path.exists() else {}
+        return hh
+
+    def household_of(self, tenant: str, user: str) -> tuple[str | None, dict | None]:
+        for hid, h in self._households(tenant).items():
+            if any(m["user"] == user for m in h["members"]):
+                return hid, h
+        return None, None
+
+    def _sources(self, tenant: str, user: str, toks: list[str]) -> list[tuple[str, str, NS]]:
+        """(label, owner, namespace) to read: her own file, the family file, and another member's file only when
+        the question names that member and the household allows it."""
+        out = [("personal", user, self.ns(tenant, user))]
+        hid, h = self.household_of(tenant, user)
+        if not hid:
+            return out
+        hns = self.ns(tenant, f"household-{hid}")
+        out.append(("household", f"household-{hid}", hns))
+        if h.get("share_personal", True):
+            with hns.lock:
+                hns.fresh()
+                named = {" ".join(fold(hns.ent_name[e])) for e in hns.link(toks, user)} if hns.ids else set()
+            spans = set(toks) | {" ".join(toks[i:i + 2]) for i in range(len(toks) - 1)}
+            for m in h["members"]:
+                names = {" ".join(fold(x)) for x in (m["user"], m.get("name") or "", *(m.get("aliases") or [])) if x}
+                if m["user"] != user and names & (spans | named):
+                    out.append(("member", m["user"], self.ns(tenant, m["user"])))
+        return out
+
     # --- read path ---
     def retrieve_sync(self, tenant: str, user: str, query: str, budget_tokens: int = 800, *, now: float | None = None,
                       channels: tuple[str, ...] = CHANNELS, weights: dict | None = None, profile: bool = True,
                       cut: float = 0.4, k: int | None = None, profile_tokens: int = 150, rrf_k: int = 10, priors: bool = True,
-                      recent: int = 2, recent_tokens: int = 160, log: bool = True,
-                      session: str | None = None) -> ContextPack:
+                      recent: int = 2, recent_tokens: int = 160, intent: str | None = None, route: bool = True,
+                      log: bool = True, session: str | None = None) -> ContextPack:
+        """route=True picks an intent (call/medicine/health/routine/howto/conversational/general) and assembles the
+        pack for it with its own token cap; route=False is the plain hybrid pack (used by the ranking benches)."""
         t0 = time.perf_counter()
-        ns = self.ns(tenant, user)
         now = time.time() if now is None else now
         toks = fold(query)
-        key = (tuple(toks), budget_tokens, channels, str(weights), profile, cut, k, rrf_k, priors, recent, int(now // 60))
-        # ponytail: one lock per namespace serializes its reads (~ms each) so a reload never swaps arrays mid-query;
-        # a read-write lock if one user ever needs parallel reads
-        with ns.lock:
-            ns.fresh()
-            pack = ns.memo.get(key)
+        sources = self._sources(tenant, user, toks)
+        own = sources[0][2]
+        # ponytail: per-namespace locks (taken in name order) serialize reads (~ms) so a reload never swaps arrays
+        # mid-query; a read-write lock if one user ever needs parallel reads
+        with ExitStack() as stack:
+            for _, _, ns in sorted(sources, key=lambda x: x[1]):
+                stack.enter_context(ns.lock)
+            for _, _, ns in sources:
+                ns.fresh()
+            key = (tuple(toks), budget_tokens, channels, str(weights), profile, cut, k, rrf_k, priors, recent, intent,
+                   route, tuple((o, ns.gen) for _, o, ns in sources), int(now // 60))
+            pack = own.memo.get(key)
             trace: dict = {"memo": pack is not None}
-            if pack is None and ns.ids:
-                pack = self._retrieve(ns, query, toks, budget_tokens, now, channels, weights or {}, profile, cut, k,
-                                      profile_tokens, rrf_k, priors, recent, recent_tokens, trace)
-                ns.memo[key] = pack
-                if len(ns.memo) > 16:
-                    ns.memo.popitem(last=False)
-        ids = pack.ids if pack else []
-        pack = ContextPack(items=list(pack.items), tokens=pack.tokens) if pack else ContextPack()
-        pack.ids = ids  # fact ids, parallel to items
-        pack.ms = (time.perf_counter() - t0) * 1000
-        pack.trace = trace
+            if pack is None:
+                pack = self._retrieve(sources, user, query, toks, budget_tokens, now, channels, weights or {}, profile,
+                                      cut, k, profile_tokens, rrf_k, priors, recent, recent_tokens, intent, route, trace)
+                own.memo[key] = pack
+                if len(own.memo) > 16:
+                    own.memo.popitem(last=False)
+            else:
+                trace |= pack.trace
+                trace["memo"] = True
+        out = ContextPack(items=list(pack.items), tokens=pack.tokens)
+        out.ids = pack.ids  # (owner, fact id), parallel to items
+        out.ms = (time.perf_counter() - t0) * 1000
+        out.trace = trace
         if log and self.log:
-            mark(session or f"{tenant}/{user}", "context", pack.ms, provider="local", items=len(pack.items),
-                 tokens=pack.tokens, memo=trace["memo"])
-        return pack
+            mark(session or f"{tenant}/{user}", "context", out.ms, provider="local", items=len(out.items),
+                 tokens=out.tokens, memo=trace["memo"], intent=trace.get("intent"))
+        return out
 
-    def _retrieve(self, ns: NS, query, toks, budget, now, channels, weights, profile, cut, k, profile_tokens, rrf_k, priors,
-                  recent, recent_tokens, trace):
+    def _retrieve(self, sources, user, query, toks, budget, now, channels, weights, profile, cut, k, profile_tokens,
+                  rrf_k, priors, recent, recent_tokens, intent, route, trace):
         t = time.perf_counter
         a = t()
         if not [x for x in toks if x not in ACK]:  # "thank you", "haan theek hai": no lookup, profile only
             trace["route"] = "none"
             channels = ()
-        need_vec = bool({"dense", "graph", "entity"} & set(channels))  # entity facts are ordered by similarity
+        if route and intent is None:
+            intent = classify(toks) if channels else "general"
+        if route and intent == "howto":
+            trace["intent"] = "howto"
+            pack = ContextPack()
+            pack.ids, pack.trace = [], dict(trace)
+            return pack
+        need_vec = bool({"dense", "graph", "entity"} & set(channels)) or (route and intent is None)
         fut = READ_POOL.submit(embedder().query, query) if need_vec else None
-        ranked: dict[str, list[int]] = {}
-        if "bm25" in channels:
-            ranked["bm25"] = ns.bm25(toks)
-        ents = ns.link(toks) if ("entity" in channels or "graph" in channels) else []
         episodic = bool(set(toks) & EPISODIC)
         rng = time_range(toks, now, query, episodic) if "time" in channels else None
-        if rng:
-            ranked["time"] = ns.in_window(rng, now)
-        elif episodic and "time" in channels:  # "did I take my medicine?": no time word, so lean on the last day
-            ranked["time"] = ns.in_window((now - DAY, now), now)
-        b = t()
-        if fut is not None:
-            q = fut.result()
-            c = t()
-            sim = ns.E @ q
-            if "dense" in channels:
-                ranked["dense"] = ns.top(sim)
-            if "entity" in channels and ents:
-                ranked["entity"] = ns.entity_facts(ents, sim)
-            if "graph" in channels:
-                ranked["graph"] = ns.ppr(ents, ns.top(sim, 5))
-            trace["embed_ms"] = (c - a) * 1000
+        per = []
+        for label, owner, ns in sources:  # lexical channels while the query embeds
+            if not ns.ids:
+                continue
+            ranked: dict[str, list[int]] = {}
+            if "bm25" in channels:
+                ranked["bm25"] = ns.bm25(toks)
+            ents = ns.link(toks, user if ns.household else "") if ("entity" in channels or "graph" in channels) else []
+            if rng:
+                ranked["time"] = ns.in_window(rng, now)
+            elif episodic and "time" in channels:  # "did I take my medicine?": no time word, so lean on the last day
+                ranked["time"] = ns.in_window((now - DAY, now), now)
+            per.append((label, owner, ns, ranked, ents))
+        q = fut.result() if fut is not None else None
+        trace["embed_ms"] = (t() - a) * 1000
+        if route and intent is None:
+            intent = classify(toks, q)
+        intent = intent if route else "general"
+        spec = INTENTS[intent]
+        if route and spec["budget"] is not None:
+            budget = min(budget, spec["budget"])
+        trace |= {"intent": intent, "time": rng is not None, "episodic": episodic, "sources": [o for _, o, *_ in per]}
+        cands = []  # (score, label, owner, ns, row)
+        ent_names = []
+        for label, owner, ns, ranked, ents in per:
+            if q is not None:
+                sim = ns.E @ q
+                if "dense" in channels:
+                    ranked["dense"] = ns.top(sim)
+                if "entity" in channels and ents:
+                    ranked["entity"] = ns.entity_facts(ents, sim)
+                if "graph" in channels:
+                    ranked["graph"] = ns.ppr(ents, ns.top(sim, 5))
+            ent_names += [ns.ent_name[e] for e in ents]
+            score: dict[int, float] = defaultdict(float)
+            for ch, rows in ranked.items():
+                w = weights.get(ch, 1.0)
+                for r, f in enumerate(rows):
+                    score[f] += w / (rrf_k + r + 1)
+            for f in score if priors else ():
+                kind = ns.kind[f]
+                if kind in TAU:
+                    score[f] *= 0.5 + 0.5 * np.exp(-max(0.0, now - ns.when[f]) / TAU[kind])
+                score[f] *= 1 + 0.1 * ns.imp[f]
+                if (ns.old[f] or ns.until[f] <= now) and rng is None:
+                    score[f] *= 0.3
+            cands += [(sc, label, owner, ns, f) for f, sc in score.items()]
+        trace["entities"] = ent_names
+        kinds = spec.get("kinds") if route else None
+        if kinds:
+            cands = [c for c in cands if c[3].kind[c[4]] in kinds] or cands
+        cands.sort(key=lambda c: -c[0])
         trace["search_ms"] = (t() - a) * 1000
-        trace["entities"] = [ns.ent_name[e] for e in ents]
-        trace["time"] = rng is not None
-        trace["episodic"] = episodic
-        # weighted RRF x priors
-        score: dict[int, float] = defaultdict(float)
-        for ch, rows in ranked.items():
-            w = weights.get(ch, 1.0)
-            for r, f in enumerate(rows):
-                score[f] += w / (rrf_k + r + 1)
-        temporal = rng is not None
-        for f in score if priors else ():
-            kind = ns.kind[f]
-            if kind in TAU:
-                score[f] *= 0.5 + 0.5 * np.exp(-max(0.0, now - ns.when[f]) / TAU[kind])
-            score[f] *= 1 + 0.1 * ns.imp[f]
-            if (ns.old[f] or ns.until[f] <= now) and not temporal:
-                score[f] *= 0.3
-        trace["fuse_ms"] = (t() - b) * 1000
-        # pack: profile block, then facts by score with an adaptive cut
-        items, used, taken, ids = [], 0, set(), []
-        if profile:
-            cap = min(profile_tokens, budget // 4)
-            for f in ns.profile_rows:
-                if ns.until[f] <= now:
+        items, used, ids, taken = [], 0, [], set()
+
+        def add(it: ContextItem, owner: str, f: int | None, cap: int) -> bool:
+            nonlocal used
+            n = _tokens(it.text)
+            if used + n > cap:
+                return False
+            items.append(it)
+            ids.append((owner, None if f is None else int(f)))
+            used += n
+            if f is not None:
+                taken.add((owner, f))
+            return True
+
+        if profile:  # always-on block, intent-specific kinds
+            pk = set(spec["profile"] if route else ("medication", "person", "routine"))
+            cap = used + min(profile_tokens, budget // 3 if route else budget // 4)
+            for label, owner, ns in sources:
+                if label == "member" or not ns.ids:
                     continue
-                n = _tokens(ns.text[f])
-                if used + n > cap:
-                    break
-                items.append(self._item(ns, f, 1.0))
-                ids.append(ns.ids[f])
-                used += n
-                taken.add(f)
-        if recent and (episodic or rng) and channels:  # the last conversations, compact, for "what did we do"
-            cap, got = min(recent_tokens, budget // 4), 0
-            for f in ns.episodes:
+                for f in ns.profile_rows:
+                    if ns.kind[f] in pk and ns.until[f] > now and not add(self._item(ns, f, 1.0), owner, ns.ids[f], cap):
+                        break
+        if route and spec.get("doses"):  # "did I take my medicine?": today's status per medicine, no LLM
+            for label, owner, ns in sources:
+                if label != "household" and ns.ids:
+                    for it, f in self._dose_status(ns, owner, now):
+                        add(it, owner, f, budget)
+        if recent and channels and (episodic or rng) and (not route or spec.get("recent")):
+            cap, got, ns = used + min(recent_tokens, budget // 4), 0, sources[0][2]
+            for f in ns.episodes if ns.ids else ():
                 if got >= recent:
                     break
-                if ns.when[f] > now:
-                    continue
-                it = self._item(ns, f, 1.0, compact=True)
-                n = _tokens(it.text)
-                if used + n > budget or n > cap:
-                    break
-                items.append(it)
-                ids.append(ns.ids[f])
-                used += n
-                got += 1
-                taken.add(f)
+                if ns.when[f] <= now:
+                    if not add(self._item(ns, f, 1.0, compact=True), user, ns.ids[f], cap):
+                        break
+                    got += 1
             trace["recent"] = got
-        order = sorted(score, key=lambda f: -score[f])
-        top = score[order[0]] if order else 0
+        top = cands[0][0] if cands else 0
         nret = 0
-        for f in order:
-            if f in taken:
+        for sc, label, owner, ns, f in cands:
+            if (owner, ns.ids[f]) in taken:
                 continue
             if k is not None and nret >= k:
                 break
-            if k is None and score[f] < cut * top:
+            if k is None and sc < cut * top:
                 break
-            it = self._item(ns, f, score[f])
-            n = _tokens(it.text)
-            if used + n > budget:
-                if k is None:
-                    break
-                continue
-            items.append(it)
-            ids.append(ns.ids[f])
-            used += n
-            nret += 1
-            taken.add(f)
-        trace["ms_pack"] = (t() - b) * 1000
+            if add(self._item(ns, f, sc), owner, ns.ids[f], budget):
+                nret += 1
+            elif k is None:
+                break
+        trace["pack_ms"] = (t() - a) * 1000
         pack = ContextPack(items=items, tokens=used)
-        pack.ids = ids
+        pack.ids, pack.trace = ids, dict(trace)
         return pack
+
+    def _dose_status(self, ns: NS, owner: str, now: float):
+        """One line per current medicine: taken/missed today (latest dose_event) or not yet, with its due time."""
+        day0 = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        for f in ns.profile_rows:
+            if ns.kind[f] != "medication" or ns.until[f] <= now:
+                continue
+            m = ns.meta[f]
+            name = str(m.get("name") or m.get("title") or (m.get("entities") or [""])[0] or ns.text[f][:60])
+            key = fold(name)[:1]
+            evs = [e for e in ns.doses if day0 <= ns.when[e] <= now
+                   and (fold(str(ns.meta[e].get("medication") or ""))[:1] == key or (key and key[0] in fold(ns.text[e])))]
+            label = f"{name} {m.get('dose') or ''}".strip()
+            if evs:
+                e = max(evs, key=lambda e: ns.when[e])
+                st = ns.meta[e].get("status") or "taken"
+                text = f"Today ({owner}): {label} - {st} at {datetime.fromtimestamp(ns.when[e]):%I:%M %p}."
+                yield ContextItem(text, "dose_status", ns.src[e] or f"fact:{ns.ids[e]}", 1.0), ns.ids[e]
+            else:
+                due = m.get("times") or m.get("schedule")
+                due = ", ".join(due) if isinstance(due, list) else due
+                text = f"Today ({owner}): {label} - not taken yet" + (f" (due {due})." if due else ".")
+                yield ContextItem(text, "dose_status", ns.src[f] or f"fact:{ns.ids[f]}", 1.0), None
 
     @staticmethod
     def _item(ns: NS, f: int, score: float, compact: bool = False) -> ContextItem:
@@ -515,32 +700,48 @@ class Engine:
                            source=ns.src[f] or f"fact:{ns.ids[f]}", score=round(float(score), 4))
 
     # --- write path ---
+    def target(self, tenant: str, user: str, kind: str, meta: dict | None = None) -> str:
+        """Which file a write lands in: the household's for shared kinds (people, relations, doctors) or
+        meta.scope='household'; her own for everything else (medicines, doses, routines, episodes...)."""
+        scope = (meta or {}).get("scope")
+        hid, _ = self.household_of(tenant, user)
+        if hid and (scope == "household" or (scope != "personal" and kind in SHARED_KINDS)):
+            return f"household-{hid}"
+        return user
+
     def write_sync(self, tenant: str, user: str, text: str, kind: str = "episode", meta: dict | None = None) -> int:
-        """Insert one fact (searchable at once). meta: id (stable source id; a new write with the same
-        kind+id supersedes the old fact), entities [names], relations [[src, rel, dst]], keywords (str or
-        list, multi-script aliases), aliases (for a person), name/relation/phone (person), ts,
-        valid_from, valid_to, importance, supersedes (fact id), src."""
+        """Insert one fact (searchable at once) and return its id. Structured kinds and their meta (contracts.md,
+        'Household and personal profile'): person {name, relation, phone, aliases}, relation {src, rel, dst},
+        medication {name, dose, times, food, purpose, prescribed_by}, dose_event {medication, status, ts},
+        condition {name, ...}, doctor {name, phone, speciality, clinic}, routine, preference, event. Common meta:
+        id (stable source id; a new write with the same kind+id supersedes the old fact), entities, relations,
+        keywords, ts, valid_from, valid_to, importance, supersedes, scope (household|personal), deleted."""
         meta = dict(meta or {})
+        if meta.get("deleted"):
+            return self.forget(tenant, user, kind, meta["id"])
+        stable = f"{kind}:{meta['id']}" if meta.get("id") not in (None, "") else None
+        if kind == "routine" and meta.get("kind") == "medicine":  # backend routines carry their own sub-kind
+            kind = "medication"
+            meta.setdefault("name", meta.get("title"))
+            meta.setdefault("times", meta.get("schedule"))
         text = (text or "").strip() or _describe(user, kind, meta)
         if not text:
             raise ValueError("empty write")
         kw = meta.get("keywords") or ""
         kw = " ".join(kw) if isinstance(kw, list) else str(kw)
-        stable = f"{kind}:{meta['id']}" if meta.get("id") not in (None, "") else None
-        if meta.get("deleted"):
-            return self.forget(tenant, user, kind, meta["id"])
-        if kind == "routine" and meta.get("kind") == "medicine":  # backend routines carry their own sub-kind
-            kind = "medication"
         src = stable or meta.get("src") or meta.get("source")
         observed = _ts(meta.get("ts")) or time.time()
         vf, vt = _ts(meta.get("valid_from")), _ts(meta.get("valid_to"))
         imp = float(meta.get("importance") or IMPORTANCE.get(kind, 3))
         emb = embedder().docs([text + (" | " + kw if kw else "")])[0]
-        ns = self.ns(tenant, user)
+        ns = self.ns(tenant, self.target(tenant, user, kind, meta))
+        speaker = user if ns.household else ""
+        keep = {k: v for k, v in meta.items() if k not in ("keywords", "relations")}
         with ns.lock, _tx(ns.db) as db:
-            fid = db.execute("insert into fact(text,keywords,kind,src,importance,observed,valid_from,valid_to,emb)"
-                             " values(?,?,?,?,?,?,?,?,?)",
-                             (text, kw, kind, src, imp, observed, vf, vt, emb.tobytes())).lastrowid
+            fid = db.execute("insert into fact(text,keywords,kind,src,importance,observed,valid_from,valid_to,emb,meta)"
+                             " values(?,?,?,?,?,?,?,?,?,?)",
+                             (text, kw, kind, src, imp, observed, vf, vt, emb.tobytes(),
+                              json.dumps(keep, ensure_ascii=False, default=str))).lastrowid
             db.execute("insert into fact_fts(rowid, body) values(?,?)", (fid, " ".join(fold(text + " " + kw))))
             if stable:  # an edited CRUD row: the old version stays, marked superseded
                 db.execute("update fact set superseded_by=?, valid_to=coalesce(valid_to, ?)"
@@ -549,29 +750,79 @@ class Engine:
                 db.execute("update fact set superseded_by=?, valid_to=coalesce(valid_to, ?) where id=?",
                            (fid, vf or observed, int(meta["supersedes"])))
             names = [str(n) for n in meta.get("entities") or []]
-            if kind == "person" and meta.get("name"):
-                rel = str(meta.get("relation") or "")
-                extra = [rel, *(RELATION_ALIASES.get(rel.lower(), "").split()), *(meta.get("aliases") or [])]
-                name = str(meta["name"])
-                parts = [t for t in fold(name) if len(t) > 2 and t not in STOP and t not in TITLES]
-                self._entity(db, name, "person", extra + (parts if len(parts) > 1 or parts != fold(name) else []), fid)
+            if kind in ("person", "doctor") and meta.get("name"):
+                self._person(db, kind, meta, speaker, fid)
+            names += [str(meta[k]) for k in {"medication": ("name", "prescribed_by"), "dose_event": ("medication",),
+                                              "condition": ("name",)}.get(kind, ()) if meta.get(k)]
             for n in names:
                 self._entity(db, n, None, (), fid)
             self._link_mentions(db, fid, text)
-            for s, rel, d in meta.get("relations") or []:
-                db.execute("insert into edge(src, rel, dst, fact) values(?,?,?,?)",
-                           (self._entity(db, s), rel, self._entity(db, d), fid))
+            rels = list(meta.get("relations") or [])
+            if kind == "relation" and meta.get("src") and meta.get("dst"):
+                rels.append([meta["src"], meta.get("rel") or "related to", meta["dst"]])
+            for a_, rel, b_ in rels:
+                ea, eb = self._entity(db, str(a_), None, (), fid), self._entity(db, str(b_), None, (), fid)
+                db.execute("insert into edge(src, rel, dst, fact) values(?,?,?,?)", (ea, rel, eb, fid))
+                if ns.household:  # 'Siddarth son-of Amma': Amma's "son"/"beta" now means Siddarth
+                    word = re.sub(r"[-_ ]*of$", "", str(rel).lower()).strip()
+                    who = self._member_named(tenant, str(b_))
+                    for w in (word, *RELATION_ALIASES.get(word, "").split()) if who else ():
+                        db.execute("insert or ignore into alias(norm, entity) values(?,?)",
+                                   (f"{who}|{' '.join(fold(w))}", ea))
             ns.dirty = True
         return fid
+
+    def _member_named(self, tenant: str, name: str) -> str | None:
+        key = " ".join(fold(name))
+        for h in self._households(tenant).values():
+            for m in h["members"]:
+                if key in {" ".join(fold(x)) for x in (m["user"], m.get("name") or "", *(m.get("aliases") or [])) if x}:
+                    return m["user"]
+        return None
+
+    @staticmethod
+    def _person(db, kind: str, meta: dict, speaker: str, fid: int) -> int:
+        """One entity per person across names, scripts and nicknames; a same-named person with a different phone
+        is someone else. Relation words ('son', 'beta', 'मेरा बेटा') are stored per speaker in a household file."""
+        name = str(meta["name"])
+        digits = re.sub(r"\D", "", str(meta.get("phone") or ""))[-10:]
+        tel = f"tel:{digits}" if len(digits) >= 6 else None
+        eid = None
+        if tel:
+            row = db.execute("select entity from alias where norm=?", (tel,)).fetchone()
+            eid = row[0] if row else None
+        if eid is None:
+            for (cand,) in db.execute("select entity from alias where norm=?", (" ".join(fold(name)),)).fetchall():
+                tels = {r[0] for r in db.execute("select norm from alias where entity=? and norm like 'tel:%'", (cand,))}
+                if not tel or not tels or tel in tels:
+                    eid = cand
+                    break
+        if eid is None:
+            eid = db.execute("insert into entity(name, type) values(?,?)", (name, kind)).lastrowid
+        rel = str(meta.get("relation") or ("doctor" if kind == "doctor" else ""))
+        parts = [t for t in fold(name) if len(t) > 2 and t not in STOP and t not in TITLES]
+        words = [name, rel, *RELATION_ALIASES.get(rel.lower(), "").split(), *(meta.get("aliases") or []),
+                 *(parts if parts != fold(name) else [])]
+        norms = [tel] if tel else []
+        for w in words:
+            an = " ".join(fold(str(w)))
+            if an:
+                norms.append(f"{speaker}|{an}" if speaker and set(an.split()) & RELATION_WORDS else an)
+        for an in norms:
+            db.execute("insert or ignore into alias(norm, entity) values(?,?)", (an, eid))
+        db.execute("insert or ignore into mention(entity, fact) values(?,?)", (eid, fid))
+        return eid
 
     def forget(self, tenant: str, user: str, kind: str, meta_id) -> int:
         """A deleted CRUD row: its facts (every version) stop being returned. Rows stay in the file for audit;
         `superseded_by = 0` hides them from every channel. Returns how many facts were hidden."""
-        ns = self.ns(tenant, user)
-        with ns.lock, _tx(ns.db) as db:
-            n = db.execute("update fact set superseded_by=0, valid_to=coalesce(valid_to, ?) where src=?",
-                           (time.time(), f"{kind}:{meta_id}")).rowcount
-            ns.dirty = True
+        n = 0
+        for u in dict.fromkeys((user, self.target(tenant, user, kind))):
+            ns = self.ns(tenant, u)
+            with ns.lock, _tx(ns.db) as db:
+                n += db.execute("update fact set superseded_by=0, valid_to=coalesce(valid_to, ?) where src=?",
+                                (time.time(), f"{kind}:{meta_id}")).rowcount
+                ns.dirty = True
         return n
 
     @staticmethod
@@ -614,10 +865,10 @@ class Engine:
             db.execute("insert into fact_fts(rowid, body) values(?,?)", (fid, " ".join(fold(text + " " + kw))))
             ns.dirty = True
 
-    def _enrich(self, tenant: str, user: str, fid: int) -> None:
+    def _enrich(self, tenant: str, user: str, fid: int, where: str | None = None) -> None:
         try:
             from .extract import enrich
-            enrich(self, tenant, user, fid)
+            enrich(self, tenant, user, fid, where)
         except Exception as e:  # background: never take the turn down, but leave a trace
             mark(f"{tenant}/{user}", "context_write_error", 0, error=repr(e)[:200])
 
@@ -633,13 +884,32 @@ def _compact(text: str, limit: int = 300) -> str:
 
 
 def _describe(user: str, kind: str, meta: dict) -> str:
-    """Sentence for a structured CRUD write that came with no text."""
-    if kind == "person" and meta.get("name"):
-        s = f"{meta['name']} is {user}'s {meta.get('relation') or 'contact'}."
-        if meta.get("phone"):
-            s += f" Phone: {meta['phone']}."
-        return s + (f" {meta['notes']}" if meta.get("notes") else "")
-    skip = {"id", "src", "entities", "relations", "keywords", "aliases", "ts", "valid_from", "valid_to", "importance"}
-    parts = [f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in meta.items()
-             if k not in skip and v not in (None, "", [])]
+    """Sentence for a structured write that came with no text."""
+    g = lambda k: meta.get(k) or ""  # noqa: E731
+    lst = lambda v: ", ".join(map(str, v)) if isinstance(v, list) else str(v)  # noqa: E731
+    if kind in ("person", "doctor") and meta.get("name"):
+        rel = g("relation") or ("doctor" if kind == "doctor" else "contact")
+        s = f"{meta['name']} is {user}'s {rel}" + (f" ({g('speciality')})" if g("speciality") else "") + "."
+        s += f" Phone: {meta['phone']}." if g("phone") else ""
+        s += f" Clinic: {meta['clinic']}." if g("clinic") else ""
+        return s + (f" {meta['notes']}" if g("notes") else "")
+    if kind == "medication" and g("name"):
+        s = f"{user} takes {meta['name']} {g('dose')}".rstrip()
+        s += f" at {lst(g('times'))}" if g("times") else ""
+        s += f", {g('food')}" if g("food") else ""
+        s += f", for {g('purpose')}" if g("purpose") else ""
+        return s + (f"; prescribed by {meta['prescribed_by']}." if g("prescribed_by") else ".")
+    if kind == "dose_event" and g("medication"):
+        when = _ts(meta.get("ts"))
+        at = f" at {datetime.fromtimestamp(when):%I:%M %p on %a %d %b}" if when else ""
+        return f"{user} {g('status') or 'taken'} {meta['medication']}{at}."
+    if kind == "relation" and g("src") and g("dst"):
+        rel = re.sub(r"[-_ ]*of$", "", str(g("rel"))).replace("_", " ").replace("-", " ").strip() or "related to"
+        return f"{meta['src']} is the {rel} of {meta['dst']}."
+    if kind == "condition" and g("name"):
+        return f"{user} has {meta['name']}" + (f" since {g('since')}" if g("since") else "") + \
+            (f"; {g('notes')}" if g("notes") else "") + "."
+    skip = {"id", "src", "source", "entities", "relations", "keywords", "aliases", "ts", "valid_from", "valid_to",
+            "importance", "scope", "session"}
+    parts = [f"{k}: {lst(v)}" for k, v in meta.items() if k not in skip and v not in (None, "", [])]
     return f"{kind.capitalize()} - " + "; ".join(parts) if parts else ""

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from functools import lru_cache
 
@@ -33,6 +34,11 @@ TOOL = {
                 "valid_from": {"type": "string"}, "valid_to": {"type": "string"},
                 "importance": {"type": "integer"}, "keywords": {"type": "string"},
                 "supersedes": {"type": "integer"}}, "required": ["text", "kind"]}},
+            "events": {"type": "array", "items": {"type": "object", "properties": {
+                "type": {"type": "string", "enum": ["dose_taken", "dose_missed", "call", "visit", "other"]},
+                "medication": {"type": "string"}, "person": {"type": "string"},
+                "time": {"type": "string", "description": "HH:MM (24h) when it happened, if known"},
+                "text": {"type": "string"}}, "required": ["type", "text"]}},
             "relations": {"type": "array", "items": {"type": "object", "properties": {
                 "src": {"type": "string"}, "rel": {"type": "string"}, "dst": {"type": "string"}},
                 "required": ["src", "rel", "dst"]}},
@@ -52,7 +58,11 @@ worth remembering beyond today (names explicit, absolute dates, no "today"/"yest
 (person|relation|routine|medication|preference|event|fact), importance 1-5, entities, its own keywords, and
 valid_from/valid_to (ISO date) when stated. If a fact replaces an existing fact below (changed dose, new address),
 set supersedes to that fact's id. Never repeat an existing fact. relations: (src, rel, dst) between entity names.
-For structured records (person/routine/medication/preference): facts = [] and relations = []."""
+events (free text only): things that HAPPENED in this conversation. A dose she says she took or skipped
+('मैंने दवाई ले ली', 'took my BP tablet') -> dose_taken/dose_missed with medication = the exact name from her
+medicines below (if she doesn't name it, the one due nearest to the recorded time). A call or visit ('Siddarth ka
+phone aaya tha', 'Lakshmi came over') -> call/visit with person = the name. text = one English sentence.
+For structured records (person/routine/medication/preference): facts = [], relations = [] and events = []."""
 
 
 @lru_cache(maxsize=1)
@@ -83,9 +93,10 @@ def _call_openai(system: str, prompt: str) -> dict:
     return json.loads(calls[0].function.arguments) if calls else {}
 
 
-def call(user: str, kind: str, text: str, when: float, existing: list[tuple[int, str]]) -> dict:
+def call(user: str, kind: str, text: str, when: float, existing: list[tuple[int, str]], meds: list[str] = ()) -> dict:
     prompt = (f"Input (kind={kind}, recorded {datetime.fromtimestamp(when):%Y-%m-%d %a %H:%M}):\n{text}\n\n"
-              "Existing related facts (id: text):\n" + ("\n".join(f"{i}: {t}" for i, t in existing) or "(none)"))
+              "Existing related facts (id: text):\n" + ("\n".join(f"{i}: {t}" for i, t in existing) or "(none)")
+              + "\n\nHer medicines:\n" + ("\n".join(meds) or "(none)"))
     system = SYSTEM.format(user=user)
     if PROVIDER == "openai":
         try:
@@ -109,28 +120,51 @@ def _call_bedrock(system: str, prompt: str) -> dict:
     return {}
 
 
-def enrich(engine, tenant: str, user: str, fid: int) -> dict:
-    ns = engine.ns(tenant, user)
+def enrich(engine, tenant: str, user: str, fid: int, where: str | None = None) -> dict:
+    """`where` is the file the fact landed in (her own, or the household's for shared kinds)."""
+    ns = engine.ns(tenant, where or user)
     row = ns.db.execute("select text, kind, observed from fact where id=?", (fid,)).fetchone()
     if not row:
         return {}
     text, kind, observed = row
-    pack = engine.retrieve_sync(tenant, user, text[:500], 600, profile=False, log=False)
-    existing = [(i, it.text) for i, it in zip(pack.ids, pack.items) if i != fid]
-    out = call(user, kind, text, observed, existing)
+    pack = engine.retrieve_sync(tenant, user, text[:500], 600, profile=False, log=False, route=False)
+    existing = [(i, it.text) for (o, i), it in zip(pack.ids, pack.items) if i is not None and i != fid][:10]
+    own = engine.ns(tenant, user)
+    with own.lock:
+        own.fresh()
+        meds = [own.text[f] for f in own.profile_rows if own.kind[f] == "medication"]
+    out = call(user, kind, text, observed, existing, meds)
+    user_for_writes = user
+    user = where or user  # keywords/entities go to the file that holds the fact
     if out.get("keywords"):
         engine.add_keywords(tenant, user, fid, out["keywords"])
     with ns.lock:
         from .engine import _tx
         with _tx(ns.db) as db:
+            from .engine import RELATION_WORDS, fold
             for e in out.get("entities") or []:
-                engine._entity(db, e["name"], e.get("type"), e.get("aliases") or [], fid)
+                al = [a for a in e.get("aliases") or [] if not (ns.household and set(fold(a)) & RELATION_WORDS)]
+                engine._entity(db, e["name"], e.get("type"), al, fid)
             ns.dirty = True
     if kind in FREE_TEXT:
         for f in out.get("facts") or []:
             meta = {k: f.get(k) for k in ("entities", "keywords", "valid_from", "valid_to", "importance", "supersedes")}
             meta |= {"src": f"extract:{fid}", "ts": observed}
-            engine.write_sync(tenant, user, f["text"], f.get("kind") or "fact", meta)
+            engine.write_sync(tenant, user_for_writes, f["text"], f.get("kind") or "fact", meta)
+        day = datetime.fromtimestamp(observed)
+        for ev in out.get("events") or []:
+            ts = observed
+            if re.fullmatch(r"\d{1,2}:\d{2}", str(ev.get("time") or "")):
+                hh, mm = map(int, ev["time"].split(":"))
+                ts = min(observed, day.replace(hour=hh, minute=mm, second=0).timestamp())
+            if ev.get("type") in ("dose_taken", "dose_missed") and ev.get("medication"):
+                engine.write_sync(tenant, user_for_writes, "", "dose_event",
+                                  {"medication": ev["medication"], "ts": ts, "src": f"extract:{fid}",
+                                   "status": "taken" if ev["type"] == "dose_taken" else "missed"})
+            elif ev.get("text"):
+                engine.write_sync(tenant, user_for_writes, ev["text"], "event",
+                                  {"entities": [ev["person"]] if ev.get("person") else [], "ts": ts,
+                                   "src": f"extract:{fid}"})
         if out.get("relations"):
             with ns.lock, _tx(ns.db) as db:
                 for r in out["relations"]:
@@ -145,7 +179,16 @@ if __name__ == "__main__":  # live smoke test: uv run --env-file ../.env python 
     from .engine import Engine
     eng = Engine(tempfile.mkdtemp())
     eng.log = False
-    fid = eng.write_sync("t", "amma", "Dr. Sharma said my sugar was 160 today and increased Metformin to 500 mg at "
-                         "night. Ravi will take me to the clinic again on 28 November.", "episode")
-    print(json.dumps(enrich(eng, "t", "amma", fid), ensure_ascii=False, indent=1))
-    print(eng.retrieve_sync("t", "amma", "sugar ki dawai kitni leni hai", 400, profile=False).render())
+    eng.write_sync("t", "amma", "", "medication", {"name": "Metformin", "dose": "500 mg", "times": ["21:00"],
+                                                    "food": "after dinner", "purpose": "diabetes"})
+    eng.write_sync("t", "amma", "", "medication", {"name": "Amlodipine", "dose": "5 mg", "times": ["08:30"],
+                                                    "purpose": "blood pressure"})
+    import time as _t
+    tonight = datetime.now().replace(hour=21, minute=20).timestamp()
+    for text in ("Conversation at 21:20:\namma: मैंने दवाई ले ली।\nMaga: बहुत अच्छा अम्मा।",
+                 "Conversation at 21:25:\namma: Siddarth ka phone aaya tha, woh Sunday ko aayega."):
+        fid = eng.write_sync("t", "amma", text, "episode", {"ts": tonight})
+        t0 = _t.perf_counter()
+        out = enrich(eng, "t", "amma", fid)
+        print(f"{_t.perf_counter() - t0:.1f}s events:", json.dumps(out.get("events"), ensure_ascii=False))
+    print(eng.retrieve_sync("t", "amma", "Did I take my medicine?", 800, now=tonight + 600).render())
