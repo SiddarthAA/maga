@@ -1,4 +1,5 @@
-"""Background write-path enrichment: one Haiku call per write (Bedrock, thinking disabled).
+"""Background write-path enrichment: one LLM call per write. OpenAI gpt-5.4-mini by default (LLM_PROVIDER /
+CONTEXT_EXTRACT_PROVIDER), Bedrock Haiku 5.5 with thinking disabled as the fallback (STS keys expire).
 
 Adds multi-script search keywords to the fact (Devanagari, Hinglish, Kannada, romanized Kannada),
 entity aliases, and for free text (episodes, remembered facts) atomic English facts with dates,
@@ -11,7 +12,9 @@ import os
 from datetime import datetime
 from functools import lru_cache
 
-MODEL = os.environ.get("CONTEXT_EXTRACT_MODEL", "us.anthropic.claude-haiku-5-5")
+PROVIDER = os.environ.get("CONTEXT_EXTRACT_PROVIDER") or os.environ.get("LLM_PROVIDER", "openai")
+OPENAI_MODEL = os.environ.get("CONTEXT_EXTRACT_OPENAI_MODEL", "gpt-5.4-mini")
+BEDROCK_MODEL = os.environ.get("CONTEXT_EXTRACT_BEDROCK_MODEL", "us.anthropic.claude-haiku-5-5")
 FREE_TEXT = {"episode", "fact", "turn", "event"}
 
 TOOL = {
@@ -58,11 +61,43 @@ def _client():
     return boto3.client("bedrock-runtime", region_name=os.environ.get("CONTEXT_AWS_REGION", "us-west-2"))
 
 
+@lru_cache(maxsize=1)
+def _openai():
+    import openai
+    return openai.OpenAI(timeout=30)
+
+
+def _call_openai(system: str, prompt: str) -> dict:
+    kw = dict(model=OPENAI_MODEL, max_completion_tokens=2000,
+              messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+              tools=[{"type": "function", "function": {"name": TOOL["name"], "description": TOOL["description"],
+                                                       "parameters": TOOL["inputSchema"]["json"]}}],
+              tool_choice={"type": "function", "function": {"name": TOOL["name"]}})
+    try:
+        r = _openai().chat.completions.create(reasoning_effort="none", **kw)
+    except Exception as e:  # models without reasoning_effort="none"
+        if "reasoning" not in str(e):
+            raise
+        r = _openai().chat.completions.create(**kw)
+    calls = r.choices[0].message.tool_calls or []
+    return json.loads(calls[0].function.arguments) if calls else {}
+
+
 def call(user: str, kind: str, text: str, when: float, existing: list[tuple[int, str]]) -> dict:
     prompt = (f"Input (kind={kind}, recorded {datetime.fromtimestamp(when):%Y-%m-%d %a %H:%M}):\n{text}\n\n"
               "Existing related facts (id: text):\n" + ("\n".join(f"{i}: {t}" for i, t in existing) or "(none)"))
+    system = SYSTEM.format(user=user)
+    if PROVIDER == "openai":
+        try:
+            return _call_openai(system, prompt)
+        except Exception:
+            pass  # fall through to Bedrock
+    return _call_bedrock(system, prompt)
+
+
+def _call_bedrock(system: str, prompt: str) -> dict:
     r = _client().converse(
-        modelId=MODEL, system=[{"text": SYSTEM.format(user=user)}],
+        modelId=BEDROCK_MODEL, system=[{"text": system}],
         messages=[{"role": "user", "content": [{"text": prompt}]}],
         inferenceConfig={"maxTokens": 2000},
         toolConfig={"tools": [{"toolSpec": TOOL}], "toolChoice": {"tool": {"name": "save_memory"}}},
@@ -105,7 +140,7 @@ def enrich(engine, tenant: str, user: str, fid: int) -> dict:
     return out
 
 
-if __name__ == "__main__":  # live smoke test: uv run python -m context.extract
+if __name__ == "__main__":  # live smoke test: uv run --env-file ../.env python -m context.extract
     import tempfile
     from .engine import Engine
     eng = Engine(tempfile.mkdtemp())
