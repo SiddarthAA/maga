@@ -5,12 +5,17 @@ normalize_for_tts, per-clause failover to Sarvam, barge-in closes the HTTP strea
 Switch: TTS_PROVIDER=elevenlabs (or sarvam) plus ELEVENLABS_VOICE_ID = george | eric | alice | sarah (a tuned preset)
 or any voice id (library voices work after a paid top-up). Single knobs: ELEVENLABS_MODEL, ELEVENLABS_STABILITY,
 ELEVENLABS_SIMILARITY, ELEVENLABS_SPEED.
+Keys: ELEVENLABS_API_KEYS (comma-separated) and/or ELEVENLABS_API_KEY. A key that answers 401/402 or a quota error is
+dead for the rest of the process; a 429 rests it for 60 s; the clause moves to the next key, and when every key is
+gone Sarvam speaks (ClauseTTS fallback), so she never hears silence. Keys are never logged, only their position.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import time
 from contextlib import aclosing
 from typing import AsyncIterator
 
@@ -26,15 +31,45 @@ PRESETS = {
     "alice": {"voice": ALICE, "model": "eleven_flash_v2_5", "stability": 0.85, "similarity_boost": 0.9, "speed": 0.9},
     "sarah": {"voice": "EXAVITQu4vr4xnSDxMaL", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
 }
+# Indian library voices (need a paid plan); `python -m voice.lab el-indian` tunes them and prints the winning env
+PRESETS.update({
+    "amit_gupta": {"voice": "Sxk6njaoa7XLsAFT7WcN", "model": "eleven_flash_v2_5", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
+    "raju": {"voice": "zT03pEAEi0VHKciJODfn", "model": "eleven_flash_v2_5", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
+})
 LANG_CODE_MODELS = {"eleven_flash_v2_5", "eleven_turbo_v2_5"}  # models that take language_code (forces Hindi)
+REST_S = 60  # a rate-limited (429) key rests this long
+log = logging.getLogger("voice.eleven")
+
+
+def api_keys() -> list[str]:
+    """ELEVENLABS_API_KEYS (comma-separated) then ELEVENLABS_API_KEY, deduplicated, in order."""
+    keys = [k.strip() for k in os.environ.get("ELEVENLABS_API_KEYS", "").split(",")] + [os.environ.get("ELEVENLABS_API_KEY", "")]
+    return list(dict.fromkeys(k for k in keys if k))
+
+
+class KeyDead(Exception):
+    pass
+
+
+def _dead_reason(status: int, body: bytes) -> str | None:
+    """Why this response means 'use another key', or None. 401/402/quota: dead for good; 429: rest."""
+    text = body.decode(errors="replace").lower()
+    if status in (401, 402) or (status >= 400 and ("quota" in text or "credits" in text)):
+        return "dead"
+    if status == 429:
+        return "rest"
+    return None
 
 
 class ElevenTTS(ClauseTTS):
     name = "elevenlabs"
 
     def __init__(self):
-        self.http = httpx.AsyncClient(timeout=30, limits=httpx.Limits(keepalive_expiry=600),
-                                      headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]})
+        self.http = httpx.AsyncClient(timeout=30, limits=httpx.Limits(keepalive_expiry=600))
+        self.keys = api_keys()
+        if not self.keys:
+            raise RuntimeError("TTS_PROVIDER=elevenlabs needs ELEVENLABS_API_KEYS or ELEVENLABS_API_KEY")
+        self.resting: dict[int, float] = {}   # key index -> usable again at (monotonic); inf = dead
         # ELEVENLABS_VOICE_ID is a preset name (george, eric, alice, sarah: voice + model + settings in one var)
         # or a raw voice id (e.g. a library voice after a paid top-up); the other vars override single knobs
         v = os.environ.get("ELEVENLABS_VOICE_ID", "george")
@@ -66,19 +101,32 @@ class ElevenTTS(ClauseTTS):
             body["language_code"] = lang.split("-")[0]
         if self.model.startswith("eleven_v3"):
             body["voice_settings"] = {"stability": 0.5}
-        carry = b""
-        async with self.http.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream",
-                                    params={"output_format": "pcm_16000"}, json=body) as r:
-            if r.status_code != 200:
-                raise RuntimeError(f"elevenlabs {r.status_code}: {(await r.aread())[:200]!r}")
-            async for b in r.aiter_bytes():
-                b = carry + b
-                b, carry = (b, b"") if len(b) % 2 == 0 else (b[:-1], b[-1:])
-                if b:
-                    yield b
+        for i, key in enumerate(self.keys):
+            if self.resting.get(i, 0) > time.monotonic():
+                continue
+            carry = b""
+            async with self.http.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream",
+                                        params={"output_format": "pcm_16000"}, json=body,
+                                        headers={"xi-api-key": key}) as r:
+                if r.status_code != 200:
+                    err = await r.aread()
+                    why = _dead_reason(r.status_code, err)
+                    if why is None:      # a real error for this request (bad voice id, bad text): not the key's fault
+                        raise RuntimeError(f"elevenlabs {r.status_code}: {err[:200]!r}")
+                    self.resting[i] = float("inf") if why == "dead" else time.monotonic() + REST_S
+                    log.warning("elevenlabs key #%d %s (%s); trying the next key", i + 1,
+                                "is dead for this session" if why == "dead" else f"rests {REST_S} s", r.status_code)
+                    continue
+                async for b in r.aiter_bytes():
+                    b = carry + b
+                    b, carry = (b, b"") if len(b) % 2 == 0 else (b[:-1], b[-1:])
+                    if b:
+                        yield b
+                return
+        raise KeyDead("no usable ElevenLabs key left")  # ClauseTTS hands the clause to Sarvam
 
     async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None) -> None:
-        await self.http.get("https://api.elevenlabs.io/v1/models")  # opens TLS, spends no characters
+        await self.http.get("https://api.elevenlabs.io/v1/models", headers={"xi-api-key": self.keys[0]})  # TLS, no chars
         await super().warm(lang, phrases)
         if self.fallback:  # so a failover doesn't also pay Sarvam's cold TLS (measured 1.4 s cold)
             await self.fallback.warm(lang, phrases)

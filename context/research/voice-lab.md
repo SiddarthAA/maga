@@ -127,3 +127,18 @@ Owner: `voice`. Sid said `shubh_enhi_companion` sounds seductive and breathy. Th
 **Recommendation:** **George (el-son-1) as the demo voice.** He was the best male in the lab final and in tuning, has the lowest male TTFA (286 ms), and isn't breathy on flash. **Alice (el-daughter-1)** is the daughter, at the same latency. Sarah on multilingual_v2 is the warmer-judged alternative if Sid prefers her by ear.
 
 Caveat: all four are US/UK voices speaking Hindi. If Sid tops up, try the Indian library voices first (Amit Gupta – Warm and Sympathetic, Raju – Clear, Natural and Warm; Devi, Aisha for the daughter): `ELEVENLABS_VOICE_ID=<id>` on flash, with no code change.
+
+## Sid's call: Sarvam stays, the persona is the son
+
+- **Default checked:** the production path with Sid's `.env` (no `TTS_PROVIDER`) is Sarvam `bulbul:v4-flash` `rahul_hi_conversational`, pace 0.9, temperature 0.3.
+  - All 5 demo lines streamed as brain-like deltas: first audio 383-550 ms after the first token (45 ms when the first clause was cached), at 13.6-15.3 characters per second.
+  - Round trip through `gpt-transcribe`: similarity 0.88-1.00. The 0.88 is "पाँच सौ" coming back as "500".
+  - The 5 lines are in the manifest as `sarvam/bulbul-v4-flash--rahul_hi_conversational--temp0.3/d1..d5`, and in the TTS cache, so if the brain says them verbatim they play instantly.
+- **Ready for the upgrade:**
+  - `ELEVENLABS_API_KEYS` takes a comma-separated list; `ELEVENLABS_API_KEY` is added too.
+  - 401, 402 or a quota error kills a key for the process; a 429 rests it for 60 s. The clause moves to the next key, and when every key is gone Sarvam speaks.
+  - Keys are never logged, only their position. Offline test: `test_eleven_keys` uses an httpx mock, so it spends nothing.
+- **`uv run python -m voice.lab el-indian`** (`--dry-run` prints the plan), once a paid key is in `.env`:
+  1. Finds the first non-free key and tunes Amit Gupta and Raju on the greeting: flash speed 0.9, multilingual_v2 speed 0.9, flash with stability 0.85 / similarity 0.9, and turbo_v2_5. That's about 1,100 credits including the demo lines.
+  2. Judges the variants side by side and renders the 5 demo lines with each winner (`shortlist: elevenlabs-indian`).
+  3. Prints the env line to switch. On the free key it stops after the tier check and spends nothing (checked).

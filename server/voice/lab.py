@@ -65,6 +65,7 @@ EL_VOICES = {  # premade, name -> id
     "bill": "pqHfZKP75CvOlQylNhV4", "roger": "CwhRBWXzGAHq8TQ4Fs17", "sarah": "EXAVITQu4vr4xnSDxMaL",
     "alice": "Xb7hH8MSUJpSbSDYk0k2", "matilda": "XrExE9yKIg1WjnnlVkGX", "bella": "hpp4J3VqNfWAUOO0d1Us",
 }
+EL_VOICES.update({"amit_gupta": "Sxk6njaoa7XLsAFT7WcN", "raju": "zT03pEAEi0VHKciJODfn"})  # Indian library (paid)
 EL_FEMALE = {"sarah", "alice", "matilda", "bella"}
 
 # --- Gemini 3.8 Flash TTS through treg.to (worst-case fallback; ~$0.0034 a line, no streaming through the CLI) ----
@@ -169,6 +170,9 @@ EL_PICK = {
 }
 BATCHES["el-demo"] = lambda: [job("elevenlabs", m, v, sid, **{**EL_BASE, **st})
                               for v, (m, st) in EL_PICK.items() for sid in DEMO]
+# Sid's call (round 6): Sarvam stays the TTS, persona is the son; the default voice on the 5 demo lines
+BATCHES["sarvam-demo"] = lambda: [job("sarvam", "bulbul:v4-flash", "rahul_hi_conversational", sid, pace=0.9, temperature=0.3)
+                                  for sid in DEMO]
 BATCHES["el-demo-tune"] = lambda: [
     job("elevenlabs", m, v, "d1", **{**EL_BASE, **st}) for v, m0 in EL_SHORT.items()
     for m, st in ((m0, {"speed": 0.9}), (EL_OTHER[m0], {"speed": 0.9}),
@@ -292,7 +296,72 @@ async def run(jobs: list[dict]):
     print(f"done: {done}/{len(todo)}; manifest has {len(load())}", flush=True)
 
 
+async def el_indian(dry: bool = False):
+    """One command once Sid's upgraded ElevenLabs key is in .env: tune the Indian library son voices (Amit Gupta,
+    Raju) on the greeting, judge the variants side by side, render the 5 demo lines with each winner, mark them in
+    the manifest (shortlist 'elevenlabs-indian') and print the env to switch. Spends nothing until a paid key exists."""
+    from .eleven import api_keys
+    from .lab_score import compare_group
+    import random
+    import statistics
+    paid = None
+    async with httpx.AsyncClient(timeout=20) as h:
+        for i, k in enumerate(api_keys()):
+            r = await h.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": k})
+            tier = r.json().get("tier") if r.status_code == 200 else f"HTTP {r.status_code}"
+            print(f"ElevenLabs key #{i + 1}: tier {tier}")
+            if r.status_code == 200 and tier != "free" and not paid:
+                paid = k
+    voices = ("amit_gupta", "raju")
+    variants = [("eleven_flash_v2_5", {"speed": 0.9}), ("eleven_multilingual_v2", {"speed": 0.9}),
+                ("eleven_flash_v2_5", {"speed": 0.9, "stability": 0.85, "similarity_boost": 0.9}),
+                ("eleven_turbo_v2_5", {"speed": 0.9})]
+    tune = [job("elevenlabs", m, v, "d1", **{**EL_BASE, **st}) for v in voices for m, st in variants]
+    chars = sum(len(DEMO["d1"]) * EL_MULT[j["model"]] for j in tune) + 2 * sum(len(t) for t in DEMO.values())
+    print(f"plan: {len(tune)} tuning renders + {2 * len(DEMO)} demo lines, about {chars:.0f} ElevenLabs credits")
+    if dry or not paid:
+        print("dry run: nothing spent" if dry else "no paid key yet (free tier gets 402 on library voices): nothing spent")
+        return
+    os.environ["ELEVENLABS_API_KEY"] = paid  # run() reads this
+    await run(tune)
+    import openai
+    client, rng, entries, winners = openai.AsyncOpenAI(), random.Random(3), load(), {}
+    for v in voices:
+        group = [entries[j["id"]] for j in tune if j["voice"] == v and j["id"] in entries]
+        tally: dict[str, list] = {}
+        for _ in range(3):
+            rng.shuffle(group)
+            for k, r in (await compare_group(client, group, "son")).items():
+                tally.setdefault(k, []).append(r["fit"])
+        best = max(tally, key=lambda k: statistics.mean(f for f in tally[k] if f is not None))
+        winners[v] = next(e for e in group if e["id"].rsplit("/", 1)[0] == best)
+        print(f"{v}: " + ", ".join(f"{k.split('/')[1]} {statistics.mean(f for f in fs if f is not None):.2f}" for k, fs in tally.items()))
+    demo = [job("elevenlabs", w["model"], v, sid, **w["settings"]) for v, w in winners.items() for sid in DEMO]
+    await run(demo)
+    entries = load()
+    save({j["id"]: {**entries[j["id"]], "shortlist": "elevenlabs-indian", "pick": f"el-indian-{j['voice']}"}
+          for j in demo if j["id"] in entries})
+    for v, w in winners.items():
+        st = w["settings"]
+        print(f"\n{v}: TTS_PROVIDER=elevenlabs ELEVENLABS_VOICE_ID={v} ELEVENLABS_MODEL={w['model']} "
+              f"ELEVENLABS_STABILITY={st['stability']} ELEVENLABS_SIMILARITY={st['similarity_boost']} ELEVENLABS_SPEED={st.get('speed', 1.0)}")
+
+
+def _load_env():
+    """So `uv run python -m voice.lab ...` works without --env-file: read the repo .env (never printed)."""
+    env = Path(__file__).resolve().parents[2] / ".env"
+    if env.exists():
+        for line in env.read_text().splitlines():
+            k, sep, v = line.partition("=")
+            if sep and k.strip() and not k.lstrip().startswith("#"):
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
 if __name__ == "__main__":
     LAB.mkdir(parents=True, exist_ok=True)
-    jobs = [j for b in sys.argv[1:] for j in BATCHES[b]()]
-    asyncio.run(run(jobs))
+    _load_env()
+    if sys.argv[1:2] == ["el-indian"]:
+        asyncio.run(el_indian(dry="--dry-run" in sys.argv))
+    else:
+        jobs = [j for b in sys.argv[1:] for j in BATCHES[b]()]
+        asyncio.run(run(jobs))

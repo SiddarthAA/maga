@@ -175,6 +175,58 @@ def test_barge_in():
     assert not list(vc.CACHE.iterdir())
 
 
+def test_eleven_keys():
+    """ELEVENLABS_API_KEYS: 401/402/quota kill a key for the session, 429 rests it, the clause moves to the next key;
+    when every key is gone Sarvam (the fallback) speaks. Offline: httpx.MockTransport, no characters spent."""
+    import os
+    import tempfile
+    from pathlib import Path
+    import httpx
+    import voice.common as vc
+    from voice import eleven
+    vc.CACHE = Path(tempfile.mkdtemp())
+    saved = {k: os.environ.pop(k) for k in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEYS") if k in os.environ}
+    os.environ.update({"ELEVENLABS_API_KEYS": "k-dead, k-busy ,k-good", "TTS_FALLBACK": "none", "ELEVENLABS_VOICE_ID": "george"})
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        key = req.headers["xi-api-key"]
+        calls.append(key)
+        status = {"k-dead": 401, "k-busy": 429, "k-good": 200, "k-quota": 400}[key]
+        body = b'{"detail":{"status":"quota_exceeded"}}' if key == "k-quota" else b"\x01\x00" * 800
+        return httpx.Response(status, content=body if status in (200, 400) else b'{"detail":"no"}')
+
+    class Fallback(vc.ClauseTTS):
+        name, voice = "sarvam-fake", "v"
+
+        async def _api(self, text, lang, voice):
+            yield b"\x02\x00" * 800
+
+    async def speak(tts, text):
+        async def chunks():
+            yield text
+        return b"".join([b async for b in tts.stream(chunks(), "hi-IN", None, session="test")])
+
+    tts = eleven.ElevenTTS()
+    tts.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert tts.keys == ["k-dead", "k-busy", "k-good"]
+    assert asyncio.run(speak(tts, "पहला।")).startswith(b"\x01")       # spoken by the third key
+    assert calls == ["k-dead", "k-busy", "k-good"]
+    calls.clear()
+    asyncio.run(speak(tts, "दूसरा।"))                                   # dead and resting keys are skipped
+    assert calls == ["k-good"], calls
+    # every key gone (a quota error counts too): Sarvam speaks, nothing is silent
+    os.environ["ELEVENLABS_API_KEYS"] = "k-dead,k-quota"
+    tts = eleven.ElevenTTS()
+    tts.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    tts.fallback = Fallback()
+    assert asyncio.run(speak(tts, "तीसरा।")).startswith(b"\x02")
+    assert tts.resting.keys() == {0, 1}
+    for k in ("ELEVENLABS_API_KEYS", "TTS_FALLBACK", "ELEVENLABS_VOICE_ID"):
+        os.environ.pop(k, None)
+    os.environ.update(saved)
+
+
 def test():
     # first clause goes out at the first comma; later ones wait for sentence ends
     assert asyncio.run(_clauses(["हाँ माँ, ", "रवि का फ़ोन ", "आया था। ", "वो कल आएगा, शाम को, ", "पक्का।"])) == \
@@ -218,3 +270,5 @@ if __name__ == "__main__":
     print("session checks ok")
     test_barge_in()
     print("barge-in check ok")
+    test_eleven_keys()
+    print("elevenlabs key failover check ok")
