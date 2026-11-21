@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import statistics as st
 import sys
@@ -31,6 +32,7 @@ KW = HERE / "data/amma_keywords.json"
 OUT = HERE / "results"
 WORK = SERVER / "data/bench"
 EMB = os.environ.get("CONTEXT_EMBEDDER", "e5")
+DAY_S = 86400.0
 
 
 def pct(xs, p):
@@ -177,5 +179,94 @@ def maga():
     print("ack routing:", S["ours@800"]["none_routed"], "/", S["ours@800"]["none_total"], "false skips:", S["ours@800"]["false_none"])
 
 
+LOCOMO_URL = "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json"  # CC BY-NC 4.0
+CATS = {1: "multi-hop", 2: "temporal", 3: "open-domain", 4: "single-hop"}
+_CAP = re.compile(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-z]{2,}\b")
+CAP_STOP = set("The This That They There Then What When Where Who How Yes Yeah Wow Thanks Thank Hey Have Has Just "
+               "And But Also Sure Well Really Glad Good Great Love Hope Haha Nice Sounds Sorry That's It's".split())
+
+
+def locomo_data():
+    path = WORK / "locomo/locomo10.json"
+    if not path.exists():
+        import urllib.request
+        path.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(LOCOMO_URL, path)
+    return json.load(open(path))
+
+
+def locomo():
+    """Evidence recall on LoCoMo-10 (categories 1-4, 1,540 questions). Each conversation is its own namespace,
+    each turn one memory (no LLM extraction: entities are speakers plus capitalized words)."""
+    data = locomo_data()
+    root = WORK / f"locomo_{EMB}"
+    reuse = (root / "locomo" / f"c{len(data) - 1}.db").exists() and "--reingest" not in sys.argv
+    if not reuse:
+        shutil.rmtree(root, ignore_errors=True)
+    eng = Engine(root)
+    eng.extract = False
+    eng.log = False
+    t = time.perf_counter()
+    convs = []
+    for ci, sample in enumerate(data):
+        c, user = sample["conversation"], f"c{ci}"
+        last = 0.0
+        for si in range(1, 100):
+            if f"session_{si}" not in c:
+                break
+            ts = datetime.strptime(c[f"session_{si}_date_time"], "%I:%M %p on %d %B, %Y").timestamp()
+            last = max(last, ts)
+            for turn in c[f"session_{si}"]:
+                text = f"{turn['speaker']}: {turn['text']}"
+                if turn.get("blip_caption"):
+                    text += f" [shares a photo of {turn['blip_caption']}]"
+                ents = [turn["speaker"], *{w for w in _CAP.findall(turn["text"]) if w not in CAP_STOP}]
+                if not reuse:
+                    eng.write_sync("locomo", user, text, "episode", {"id": turn["dia_id"], "ts": ts, "entities": ents})
+        qs = [{"q": q["question"], "gold": [e for ev in q["evidence"] for e in re.split(r"[;,\s]+", ev) if e],
+               "cat": CATS[q["category"]]} for q in sample["qa"] if q.get("category") in CATS]
+        qs = [q for q in qs if q["gold"]]
+        convs.append((user, last + DAY_S, qs))
+    ingest_s = time.perf_counter() - t
+    systems = {"ours-k@5": dict(profile=False, k=5), "ours-k@10": dict(profile=False, k=10),
+               "ours@800": dict(), "ours@2400": dict(budget=2400),
+               "vector@5": dict(channels=("dense",), profile=False, priors=False, k=5),
+               "vector@10": dict(channels=("dense",), profile=False, priors=False, k=10),
+               "keyword@5": dict(channels=("bm25",), profile=False, priors=False, k=5),
+               "keyword@10": dict(channels=("bm25",), profile=False, priors=False, k=10),
+               "ours-k@10 -graph": dict(profile=False, k=10, channels=("dense", "bm25", "entity", "time")),
+               "ours-k@10 -priors": dict(profile=False, k=10, priors=False)}
+    res = {"embedder": EMB, "ingest_s": ingest_s, "n_turns": sum(eng.ns("locomo", u).db.execute("select count(*) from fact").fetchone()[0] for u, _, _ in convs),
+           "n_questions": sum(len(q) for _, _, q in convs), "systems": {}}
+    for name, kw in systems.items():
+        kw = dict(kw)
+        budget = kw.pop("budget", 800 if "k" not in kw else 10**6)
+        rows, lat = [], []
+        for user, now, qs in convs:
+            ns = eng.ns("locomo", user)
+            for q in qs:
+                ns.memo.clear()
+                embedder().query.cache_clear()
+                p = eng.retrieve_sync("locomo", user, q["q"], budget, now=now, **kw)
+                lat.append(p.ms)
+                got = set(keys(p))
+                gold = set(q["gold"])
+                rows.append((q["cat"], len(gold & got) / len(gold), p.tokens, len(got)))
+        r = {"recall": st.mean(x[1] for x in rows), "hit": st.mean(x[1] > 0 for x in rows),
+             "tokens": st.mean(x[2] for x in rows), "items": st.mean(x[3] for x in rows),
+             "p50": pct(lat, 50), "p95": pct(lat, 95), "lat": lat,
+             "by_cat": {c: st.mean(x[1] for x in rows if x[0] == c) for c in CATS.values()}}
+        res["systems"][name] = r
+        print(f"{name:18s} recall {r['recall']:.3f} hit {r['hit']:.3f} tokens {r['tokens']:6.0f} items {r['items']:5.1f} "
+              f"p50 {r['p50']:5.2f} p95 {r['p95']:5.2f} ms  " + " ".join(f"{c} {v:.2f}" for c, v in r["by_cat"].items()),
+              flush=True)
+    # full context = every turn of the conversation
+    toks = [sum(max(1, len(x) // 4) for x in eng.ns("locomo", u).text) for u, _, _ in convs]
+    res["systems"]["full"] = {"recall": 1.0, "hit": 1.0, "tokens": st.mean(toks), "items": None, "p50": 0, "p95": 0}
+    OUT.mkdir(exist_ok=True)
+    json.dump(res, open(OUT / f"locomo_{EMB}.json", "w"), indent=1)
+    print(f"ingest {res['n_turns']} turns in {ingest_s:.1f}s; full context {st.mean(toks):.0f} tokens per conversation")
+
+
 if __name__ == "__main__":
-    {"keywords": gen_keywords, "maga": maga}[sys.argv[1]]()
+    {"keywords": gen_keywords, "maga": maga, "locomo": locomo}[sys.argv[1]]()
