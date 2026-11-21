@@ -69,6 +69,8 @@ object Api {
     val tenant get() = t
 }
 
+private fun hhmm(epochS: Double) = SimpleDateFormat("HH:mm", Locale.US).format(Date((epochS * 1000).toLong()))
+
 private const val PIN = "1234" // ponytail: fixed demo PIN; per-family PIN in settings when it ships
 
 @Composable
@@ -102,46 +104,110 @@ fun FamilyScreen() {
     val scope = rememberCoroutineScope()
     var err by remember { mutableStateOf("") }
     var tick by remember { mutableIntStateOf(0) }          // bump to reload
+    var who by remember { mutableStateOf(Maga.USER) }      // the parent being looked at (household: Amma, Appa)
+    var elders by remember { mutableStateOf(listOf(JSONObject().put("id", Maga.USER))) }
+    var guardian by remember { mutableStateOf("ravi") }      // whose voice the consent is about
     var people by remember { mutableStateOf(listOf<JSONObject>()) }
     var routines by remember { mutableStateOf(listOf<JSONObject>()) }
+    var doses by remember { mutableStateOf<List<JSONObject>?>(null) }
     var settings by remember { mutableStateOf(JSONObject()) }
     var consent by remember { mutableStateOf(listOf<JSONObject>()) }
     var alerts by remember { mutableStateOf(listOf<JSONObject>()) }
     val apps = remember { Tools.apps() }
+    val u = "${Api.tenant}/users/$who"
 
     fun go(block: suspend () -> Unit) = scope.launch { runCatching { block() }.onSuccess { err = "" }.onFailure { err = "Server: ${it.message}" } }
-    fun patchSettings(o: JSONObject) = go { settings = JSONObject(Api.call("PATCH", "${Api.u}/settings", o)) }
+    fun patchSettings(o: JSONObject) = go { settings = JSONObject(Api.call("PATCH", "$u/settings", o)) }
+    fun name(e: JSONObject) = e.optString("name").ifBlank { e.optString("id").replaceFirstChar { it.uppercase() } }
 
-    LaunchedEffect(tick) {
+    LaunchedEffect(Unit) {
         go {
-            people = Api.list("${Api.u}/people")
-            routines = Api.list("${Api.u}/routines")
-            settings = JSONObject(Api.call("GET", "${Api.u}/settings"))
-            consent = Api.list("${Api.tenant}/consent?who=ravi")
+            val users = Api.list("${Api.tenant}/users")
+            elders = users.filter { it.optString("role") == "elder" }.ifEmpty { elders }
+            users.firstOrNull { it.optString("role") == "guardian" }?.let { guardian = it.optString("id") }
+            tick++
         }
     }
-    LaunchedEffect(Unit) { while (true) { go { alerts = Api.list("${Api.tenant}/alerts?since=0&user=${Maga.USER}").reversed() }; delay(4000) } }
+    LaunchedEffect(tick, who) {
+        go {
+            people = Api.list("$u/people")
+            routines = Api.list("$u/routines")
+            settings = JSONObject(Api.call("GET", "$u/settings"))
+            consent = Api.list("${Api.tenant}/consent?who=$guardian")
+        }
+        val midnight = java.util.Calendar.getInstance().apply { set(11, 0); set(12, 0); set(13, 0) }.timeInMillis / 1000
+        doses = runCatching { Api.list("$u/doses?since=$midnight") }.getOrNull()   // null = route not there yet
+    }
+    LaunchedEffect(who) { while (true) { go { alerts = Api.list("${Api.tenant}/alerts?since=0&user=$who").reversed() }; delay(4000) } }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Family", fontSize = 32.sp, fontWeight = FontWeight.Black, color = Ink, modifier = Modifier.weight(1f))
             BigButton("Done", Color(0xFF5D5348)) { Maga.screen.value = Screen.Home }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            elders.forEach { e -> FilterChip(who == e.optString("id"), { who = e.optString("id") }, { Text(name(e), fontSize = 18.sp) }) }
+        }
         if (err.isNotBlank()) Text(err, color = Color(0xFFC62828))
 
+        Section("Medicines today") {
+            val meds = routines.filter { it.optString("kind") == "medicine" }
+            if (meds.isEmpty()) Text("No medicines set up.", color = Muted)
+            meds.forEach { m ->
+                val title = m.optString("title")
+                val log = doses.orEmpty().filter { d -> d.optString("medication").let { it.isNotBlank() && (title.contains(it, true) || it.contains(title.substringBefore(' '), true)) } }
+                Column {
+                    Text("$title · ${m.optString("schedule")}", color = Ink, fontWeight = FontWeight.Bold)
+                    if (m.optString("details").isNotBlank()) Text(m.optString("details"), color = Muted, fontSize = 14.sp)
+                    log.forEach { d ->
+                        val taken = d.optString("status") == "taken" || d.optBoolean("taken")
+                        Text((if (taken) "Taken at " else "Missed, due ") + hhmm(d.optDouble("ts")),
+                            color = if (taken) Color(0xFF2E7D32) else Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+                    }
+                    if (doses != null && log.isEmpty()) Text("Nothing logged yet today.", color = Muted, fontSize = 14.sp)
+                }
+            }
+            if (doses == null) Text("Dose log not available yet.", color = Muted, fontSize = 14.sp)
+        }
+
+        Section("Ask the Health expert") {
+            var q by remember { mutableStateOf("") }
+            var answer by remember(who) { mutableStateOf<JSONObject?>(null) }
+            var busy by remember { mutableStateOf(false) }
+            Text("About ${name(elders.firstOrNull { it.optString("id") == who } ?: JSONObject().put("id", who))}'s medicines. It informs, never prescribes.", color = Muted, fontSize = 14.sp)
+            Field(q, "e.g. Can Metformin be taken after dinner?", Modifier.fillMaxWidth()) { q = it }
+            TextButton({ if (q.isNotBlank() && !busy) { busy = true; scope.launch {
+                answer = runCatching { JSONObject(Api.call("POST", "/v1/experts/health/ask",
+                    JSONObject().put("question", q).put("tenant", Maga.TENANT).put("user", who))) }
+                    .getOrElse { JSONObject().put("answer", "The health expert isn't available yet (${it.message}).") }
+                busy = false } } }) { Text(if (busy) "Asking…" else "Ask") }
+            answer?.let { a ->
+                Text(a.optString("answer"), color = Ink)
+                val cites = a.optJSONArray("citations") ?: a.optJSONArray("sources")
+                if (cites != null) for (i in 0 until cites.length()) {
+                    val c = cites.opt(i)
+                    val url = (c as? JSONObject)?.optString("url") ?: c.toString()
+                    val title = (c as? JSONObject)?.optString("title")?.ifBlank { null } ?: url
+                    TextButton({ runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }) { Text(title, fontSize = 14.sp) }
+                }
+            }
+        }
+
         Section("Alerts") {
+            var all by remember { mutableStateOf(false) }
             if (alerts.isEmpty()) Text("No alerts yet.", color = Muted)
-            alerts.take(20).forEach { a ->
+            alerts.take(if (all) 50 else 5).forEach { a ->
                 val sev = a.optString("severity")
                 val c = when (sev) { "critical" -> Color(0xFFC62828); "attention" -> Color(0xFFEF6C00); else -> Color(0xFF1565C0) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("${sev.uppercase()} · ${SimpleDateFormat("HH:mm", Locale.US).format(Date((a.optDouble("ts") * 1000).toLong()))}", color = c, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("${sev.uppercase()} · ${hhmm(a.optDouble("ts"))}", color = c, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text(a.optString("text"), color = Ink)
                     }
-                    if (a.optInt("acked") == 0) TextButton({ go { Api.call("PATCH", "${Api.tenant}/alerts/${a.optInt("id")}", JSONObject().put("acked", true)); alerts = Api.list("${Api.tenant}/alerts?since=0&user=${Maga.USER}").reversed() } }) { Text("Seen") }
+                    if (a.optInt("acked") == 0) TextButton({ go { Api.call("PATCH", "${Api.tenant}/alerts/${a.optInt("id")}", JSONObject().put("acked", true)); alerts = Api.list("${Api.tenant}/alerts?since=0&user=$who").reversed() } }) { Text("Seen") }
                 }
             }
+            if (alerts.size > 5) TextButton({ all = !all }) { Text(if (all) "Show fewer" else "Show all ${alerts.size}") }
         }
 
         Section("Mode") {
@@ -157,7 +223,7 @@ fun FamilyScreen() {
             people.forEach { p ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${p.optString("name")} · ${p.optString("relation")} · ${p.optString("phone")}", Modifier.weight(1f), color = Ink)
-                    TextButton({ go { Api.call("DELETE", "${Api.u}/people/${p.optInt("id")}"); tick++ } }) { Text("Remove") }
+                    TextButton({ go { Api.call("DELETE", "$u/people/${p.optInt("id")}"); tick++ } }) { Text("Remove") }
                 }
             }
             var name by remember { mutableStateOf("") }; var rel by remember { mutableStateOf("") }; var phone by remember { mutableStateOf("") }
@@ -168,27 +234,27 @@ fun FamilyScreen() {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Field(phone, "Phone", Modifier.weight(1f), number = true) { phone = it }
                 TextButton({ if (name.isNotBlank()) go {
-                    Api.call("POST", "${Api.u}/people", JSONObject().put("name", name).put("relation", rel).put("phone", phone))
+                    Api.call("POST", "$u/people", JSONObject().put("name", name).put("relation", rel).put("phone", phone))
                     name = ""; rel = ""; phone = ""; tick++ } }) { Text("Add") }
             }
         }
 
-        Section("Routines and medicines") {
+        Section("Routines, medicines and preferences") {
             routines.forEach { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${r.optString("title")} · ${r.optString("kind")} · ${r.optString("schedule")}", Modifier.weight(1f), color = Ink)
-                    TextButton({ go { Api.call("DELETE", "${Api.u}/routines/${r.optInt("id")}"); tick++ } }) { Text("Remove") }
+                    TextButton({ go { Api.call("DELETE", "$u/routines/${r.optInt("id")}"); tick++ } }) { Text("Remove") }
                 }
             }
-            var title by remember { mutableStateOf("") }; var sched by remember { mutableStateOf("") }; var med by remember { mutableStateOf(true) }
+            var title by remember { mutableStateOf("") }; var sched by remember { mutableStateOf("") }; var kind by remember { mutableStateOf("medicine") }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Field(title, "What", Modifier.weight(1f)) { title = it }
                 Field(sched, "When", Modifier.weight(1f)) { sched = it }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(med, { med = true }, { Text("Medicine") }); FilterChip(!med, { med = false }, { Text("Habit") })
+                listOf("medicine" to "Medicine", "habit" to "Habit", "preference" to "Preference").forEach { (k, l) -> FilterChip(kind == k, { kind = k }, { Text(l) }) }
                 TextButton({ if (title.isNotBlank()) go {
-                    Api.call("POST", "${Api.u}/routines", JSONObject().put("title", title).put("schedule", sched).put("kind", if (med) "medicine" else "habit"))
+                    Api.call("POST", "$u/routines", JSONObject().put("title", title).put("schedule", sched).put("kind", kind))
                     title = ""; sched = ""; tick++ } }) { Text("Add") }
             }
         }
@@ -215,11 +281,11 @@ fun FamilyScreen() {
             }
         }
 
-        Section("Voice consent (Ravi)") {
+        Section("Voice consent (${guardian.replaceFirstChar { it.uppercase() }})") {
             val active = consent.lastOrNull { it.optString("what") == "voice" && it.isNull("revoked_at") }
-            Text(if (active != null) "Ravi agreed that Maga may speak in a voice made from his recordings. Maga always says it is Maga."
+            Text(if (active != null) "${guardian.replaceFirstChar { it.uppercase() }} agreed that Maga may speak in a voice made from his recordings. Maga always says it is Maga."
                  else "No voice consent. Maga uses its standard voice.", color = Ink)
-            if (active == null) TextButton({ go { Api.call("POST", "${Api.tenant}/consent", JSONObject().put("who", "ravi").put("what", "voice")); tick++ } }) { Text("I consent") }
+            if (active == null) TextButton({ go { Api.call("POST", "${Api.tenant}/consent", JSONObject().put("who", guardian).put("what", "voice")); tick++ } }) { Text("I consent") }
             else TextButton({ go { Api.call("PATCH", "${Api.tenant}/consent/${active.optInt("id")}", JSONObject().put("revoked", true)); tick++ } }) { Text("Revoke consent") }
         }
 

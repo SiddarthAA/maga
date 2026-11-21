@@ -75,7 +75,7 @@ object Tools {
                 val i = Maga.app.packageManager.getLaunchIntentForPackage(pkg) ?: return fail("not installed: $pkg")
                 if (Maga.launch(i)) ok(JSONObject().put("package", pkg)) else fail("launch failed")
             }
-            "confirm" -> Maga.showAsk(id, args.optString("question"))
+            "confirm" -> Maga.showAsk(id, args.optString("question"), args.optString("kind"), args.optString("medication"))
             "media_control" -> {
                 val action = args.optString("action")
                 val c = MediaWatch.top()

@@ -34,15 +34,28 @@ sealed interface Screen {
     data object Family : Screen
 }
 
-data class Ask(val id: String, val question: String)
+/** A question on screen. `reminder` = the medicine reminder (warm card, "हाँ, ले ली" / "अभी नहीं", a chime). */
+data class Ask(val id: String, val question: String, val reminder: Boolean = false, val item: String = "") {
+    /** (header or null, yes, no) in her current language. */
+    fun labels(lang: String): Triple<String?, String, String> {
+        val en = lang.startsWith("en")
+        return if (reminder) Triple((if (en) "Medicine time" else "दवाई का समय") + if (item.isNotBlank()) ": $item" else "",
+            if (en) "Yes, taken" else "हाँ, ले ली", if (en) "Not yet" else "अभी नहीं")
+        else Triple(null, if (en) "Yes" else "हाँ", if (en) "No" else "नहीं")
+    }
+}
+
+const val WARM = 0xFFFFF1D0.toInt()   // reminder card
 
 /** Process-wide session: config, UI state, the WebSocket, mic and speaker. */
 @SuppressLint("StaticFieldLeak")
 object Maga {
     private const val TAG = "Maga"
     const val TENANT = "maga"
-    const val USER = "amma"
-    const val LANG = "hi-IN"
+    /** The elder on this phone (household: amma, appa); `--es user appa` switches it. */
+    var USER: String
+        get() = prefs.getString("user", "amma")!!
+        set(v) { prefs.edit().putString("user", v).apply(); reconnect() }
 
     lateinit var app: Context
     private val prefs by lazy { app.getSharedPreferences("maga", 0) }
@@ -60,6 +73,7 @@ object Maga {
     val level = MutableStateFlow(0f)            // mic loudness 0..1
     val connected = MutableStateFlow(false)
     val modeFlow = MutableStateFlow("instruct")
+    val lang = MutableStateFlow("hi-IN")        // language of the latest transcript/say: labels follow it
     val ask = MutableStateFlow<Ask?>(null)
     val screen = MutableStateFlow<Screen>(Screen.Home)
     val alerts = MutableStateFlow<List<JSONObject>>(emptyList())
@@ -91,7 +105,7 @@ object Maga {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 connected.value = true
                 main.post { clearAsk() }   // a new session: any old question is dead
-                webSocket.send(JSONObject().put("type", "start").put("mode", mode).put("lang", LANG).toString())
+                webSocket.send(JSONObject().put("type", "start").put("mode", mode).put("lang", "auto").toString())   // DECISIONS #39: the server detects her language per turn
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 Log.i(TAG, "<- ${text.take(200)}")
@@ -127,11 +141,13 @@ object Maga {
         when (o.optString("type")) {
             "transcript" -> {
                 heard.value = o.optString("text")
+                o.optString("lang").takeIf { it.isNotBlank() }?.let { lang.value = it }
                 quietUntil = maxOf(quietUntil, System.currentTimeMillis() + 8000)   // she's mid-sentence: keep the mic
                 said.value = ""   // her new turn: drop the old reply
             }
             "say" -> {   // backend sends the full reply so far, so replace
                 said.value = o.optString("text")
+                o.optString("lang").takeIf { it.isNotBlank() }?.let { lang.value = it }
                 // unsolicited speech (she isn't in a conversation) is a guardian warning
                 MagaA11yService.instance?.caption(said.value, unsolicited = !talking)
             }
@@ -139,7 +155,7 @@ object Maga {
             "audio_end" -> {}
             "state" -> onState(o)
             "tool" -> Tools.run(o.optString("id"), o.optString("name"), o.optJSONObject("args") ?: JSONObject())
-            "confirm" -> showAsk(o.optString("id"), o.optString("question"))
+            "confirm" -> showAsk(o.optString("id"), o.optString("question"), o.optString("kind"), o.optString("medication"))
             "alert" -> alerts.value = listOf(o) + alerts.value
             else -> Log.i(TAG, "unhandled ${o.optString("type")}")
         }
@@ -198,8 +214,12 @@ object Maga {
         setStatus("listening")
     }
 
-    fun showAsk(id: String, question: String) {
-        val a = Ask(id, question)
+    fun showAsk(id: String, question: String, kind: String = "", item: String = "") {
+        val reminder = kind == "reminder" || question.contains("दवाई ले ली") || question.contains("medicine", ignoreCase = true)
+        val a = Ask(id, question, reminder, item)
+        if (reminder) runCatching {   // a gentle chime, so she looks up even across the room
+            android.media.RingtoneManager.getRingtone(app, android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))?.play()
+        }
         ask.value = a; askWindow = false
         said.value = question
         if (!foreground) MagaA11yService.instance?.showAsk(a) ?: bringToFront()

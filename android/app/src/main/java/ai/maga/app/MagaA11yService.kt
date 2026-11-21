@@ -328,14 +328,16 @@ class MagaA11yService : AccessibilityService() {
         }
         askView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            val (head, yes, no) = a.labels(Maga.lang.value)
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFFFFF8EE.toInt()); cornerRadii = FloatArray(8) { i -> if (i < 4) d * 28 else 0f }
+                setColor(if (a.reminder) WARM else 0xFFFFF8EE.toInt()); cornerRadii = FloatArray(8) { i -> if (i < 4) d * 28 else 0f }
             }
             setPadding((d * 20).toInt(), (d * 24).toInt(), (d * 20).toInt(), (d * 24).toInt())
+            head?.let { h -> addView(TextView(context).apply { text = h; textSize = 24f; setTypeface(typeface, android.graphics.Typeface.BOLD); setTextColor(0xFFB24A00.toInt()); setPadding(0, 0, 0, (d * 8).toInt()) }) }
             addView(TextView(context).apply { text = a.question; textSize = 28f; setTextColor(0xFF1B1B1B.toInt()); setPadding(0, 0, 0, (d * 20).toInt()) })
             addView(LinearLayout(context).apply {
-                addView(btn("हाँ  Yes", 0xFF2E7D32.toInt(), true))
-                addView(btn("नहीं  No", 0xFFC62828.toInt(), false))
+                addView(btn(yes, 0xFF2E7D32.toInt(), true))
+                addView(btn(no, if (a.reminder) 0xFF5D5348.toInt() else 0xFFC62828.toInt(), false))
             })
         }
         wm.addView(askView, LP(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)

@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun debugIntent(i: Intent) {
         i.getStringExtra("host")?.let { Maga.host = it }
+        i.getStringExtra("user")?.let { Maga.USER = it }
         if (i.getBooleanExtra("fakemedia", false)) fakeMedia()
         i.getStringExtra("wakepcm")?.let { f -> Maga.mic.inject = java.io.File(getExternalFilesDir(null), f).inputStream() }
         i.getStringExtra("pcm")?.let { f ->
@@ -202,17 +203,20 @@ fun ElderScreen() {
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(14.dp).clip(CircleShape).background(if (online) Color(0xFF2E7D32) else Color(0xFFC62828)))
             Spacer(Modifier.width(10.dp))
-            Text(if (mode == "auto") "मैं कर दूँगा" else "मैं बताऊँगा", fontSize = 18.sp, color = Muted,
+            val en = Maga.lang.collectAsState().value.startsWith("en")
+            Text(if (mode == "auto") (if (en) "I'll do it" else "मैं कर दूँगा") else (if (en) "I'll guide you" else "मैं बताऊँगा"), fontSize = 18.sp, color = Muted,
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFF1E4D3)).padding(horizontal = 14.dp, vertical = 6.dp))
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (heard.isNotBlank()) Text("“$heard”", fontSize = 26.sp, color = Muted, lineHeight = 34.sp)
-            Text(if (said.isBlank() && heard.isBlank()) "नमस्ते अम्मा! मैं मगा हूँ।\nकुछ भी पूछिए।" else said, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
+            val greet = if (Maga.lang.collectAsState().value.startsWith("en")) "Hello Amma! I'm Maga.\nAsk me anything." else "नमस्ते अम्मा! मैं मगा हूँ।\nकुछ भी पूछिए।"
+            Text(if (said.isBlank() && heard.isBlank()) greet else said, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
                 color = Ink, lineHeight = 44.sp)
         }
         TalkButton(status)
-        val (hi, en) = label(status)
+        val lang by Maga.lang.collectAsState()
+        val (hi, en) = label(status).let { if (lang.startsWith("en")) it.second to it.first else it }
         Text(hi, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
         Text(en, fontSize = 20.sp, color = Muted)
         Spacer(Modifier.height(12.dp))
@@ -266,12 +270,15 @@ fun BigButton(text: String, color: Color, modifier: Modifier = Modifier, onClick
 @Composable
 fun AskCard(a: Ask) {
     Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable(enabled = false) {}, contentAlignment = Alignment.BottomCenter) {
-        Column(Modifier.fillMaxWidth().background(Cream, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(24.dp),
+        val lang by Maga.lang.collectAsState()
+        val (head, yes, no) = a.labels(lang)
+        Column(Modifier.fillMaxWidth().background(if (a.reminder) Color(WARM) else Cream, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            head?.let { Text(it, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB24A00)) }
             Text(a.question, fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = Ink, lineHeight = 42.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                BigButton("हाँ  Yes", Color(0xFF2E7D32), Modifier.weight(1f)) { Maga.answer(a, true) }
-                BigButton("नहीं  No", Color(0xFFC62828), Modifier.weight(1f)) { Maga.answer(a, false) }
+                BigButton(yes, Color(0xFF2E7D32), Modifier.weight(1f)) { Maga.answer(a, true) }
+                BigButton(no, if (a.reminder) Color(0xFF5D5348) else Color(0xFFC62828), Modifier.weight(1f)) { Maga.answer(a, false) }
             }
         }
     }
