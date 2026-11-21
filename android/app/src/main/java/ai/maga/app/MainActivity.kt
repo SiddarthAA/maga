@@ -181,6 +181,13 @@ fun App() {
         }
         urgent?.let { UrgentScreen(it) }
         ask?.let { AskCard(it) }
+        Maga.ack.collectAsState().value?.let { t ->   // "✓ लिख लिया": calm, brief, then gone
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(t, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Tulsi,
+                    modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Paper).border(3.dp, Tulsi, RoundedCornerShape(24.dp))
+                        .padding(horizontal = 36.dp, vertical = 22.dp))
+            }
+        }
     }
 }
 

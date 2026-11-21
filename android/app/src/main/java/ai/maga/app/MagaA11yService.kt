@@ -387,6 +387,19 @@ class MagaA11yService : AccessibilityService() {
             .apply { gravity = Gravity.BOTTOM })
     }
 
+    /** "✓ लिख लिया" over whatever app she's in, gone after 1.5 s. */
+    fun ack(text: String) {
+        val d = resources.displayMetrics.density
+        val v = TextView(this).apply {
+            this.text = text; textSize = 28f; setTextColor(0xFF4E7B5B.toInt()); typeface = resources.getFont(R.font.mukta_bold)
+            gravity = Gravity.CENTER; setPadding((d * 28).toInt(), (d * 18).toInt(), (d * 28).toInt(), (d * 18).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFF4E7B5B.toInt()) }
+        }
+        wm.addView(v, LP(LP.WRAP_CONTENT, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT)
+            .apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = (d * 220).toInt() })
+        v.postDelayed({ runCatching { wm.removeView(v) } }, 1500)
+    }
+
     fun hideAsk() { askView?.let(wm::removeView); askView = null; orb?.visibility = View.VISIBLE }
 
     // ---- captions over other apps: what Maga is saying, in a bubble above the orb ----

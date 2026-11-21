@@ -50,7 +50,7 @@ data class Ask(val id: String, val question: String, val reminder: Boolean = fal
 }
 
 /** A scam warning or an emergency, shown full screen until she taps OK. */
-data class Urgent(val kind: String, val text: String, val say: String = "")
+data class Urgent(val kind: String, val text: String, val say: String = "", val at: Long = System.currentTimeMillis())
 
 /** Process-wide session: config, UI state, the WebSocket, mic and speaker. */
 @SuppressLint("StaticFieldLeak")
@@ -112,6 +112,8 @@ object Maga {
     val lang = MutableStateFlow("hi-IN")        // language of the latest transcript/say: labels follow it
     val ask = MutableStateFlow<Ask?>(null)
     val urgent = MutableStateFlow<Urgent?>(null)
+    val ack = MutableStateFlow<String?>(null)
+    private val doneIds = LinkedHashSet<String>()   // confirm ids already answered
     /** The family member Maga talks about: (name, Hindi name), e.g. ("Siddarth", "सिद्धार्थ"); null until known. */
     val guardian = MutableStateFlow<Pair<String, String>?>(null)
     val screen = MutableStateFlow<Screen>(Screen.Home)
@@ -211,7 +213,8 @@ object Maga {
             }
             "say" -> {   // backend sends the full reply so far, so replace
                 said.value = o.optString("text")
-                urgent.value?.let { u -> if (u.say.isBlank()) urgent.value = u.copy(say = said.value) }   // Maga's own calm words
+                // Maga's own calm words: `say` streams the whole reply so far, so keep the latest for this warning
+                urgent.value?.let { u -> if (System.currentTimeMillis() - u.at < 30_000) urgent.value = u.copy(say = said.value) }
                 o.optString("lang").takeIf { it.isNotBlank() }?.let { lang.value = it }
                 // unsolicited speech (she isn't in a conversation) is a guardian warning
                 MagaA11yService.instance?.caption(said.value, unsolicited = !talking)
@@ -220,6 +223,7 @@ object Maga {
             "audio_end" -> {}
             "state" -> onState(o)
             "tool" -> Tools.run(o.optString("id"), o.optString("name"), o.optJSONObject("args") ?: JSONObject())
+            "confirm_done" -> confirmDone(o.optString("id"), o.optBoolean("confirmed"))
             "confirm" -> showAsk(o.optString("id"), o.optString("question"), o.optString("kind"), o.optString("medication"))
             "alert" -> {
                 alerts.value = listOf(o) + alerts.value
@@ -292,6 +296,7 @@ object Maga {
     }
 
     fun showAsk(id: String, question: String, kind: String = "", item: String = "") {
+        if (id in doneIds) return   // already answered (e.g. by voice before the card arrived)
         val reminder = kind == "reminder" || question.contains("दवाई ले ली") || question.contains("medicine", ignoreCase = true)
         val a = Ask(id, question, reminder, item)
         if (reminder) runCatching {   // a gentle chime, so she looks up even across the room
@@ -305,7 +310,26 @@ object Maga {
 
     fun answer(a: Ask, yes: Boolean) {
         clearAsk()
+        if (!doneIds.add(a.id)) return   // already answered by voice or timed out: a late tap answers nothing
+        if (doneIds.size > 50) doneIds.remove(doneIds.first())
         toolResult(a.id, true, JSONObject().put("confirmed", yes))
+        if (a.reminder && yes) acknowledge()
+    }
+
+    /** The server closed a confirm some other way (her voice, a timeout, a newer question): close that card. */
+    private fun confirmDone(id: String, confirmed: Boolean) {
+        doneIds.add(id)
+        val a = ask.value?.takeIf { it.id == id } ?: return
+        clearAsk()
+        if (a.reminder && confirmed) acknowledge()
+    }
+
+    /** A short, calm "noted" after a medicine is marked taken (1.5 s), in the app or over other apps. */
+    private fun acknowledge() {
+        val text = if (lang.value.startsWith("en")) "✓ Noted" else "✓ लिख लिया"
+        ack.value = text
+        if (!foreground) MagaA11yService.instance?.ack(text)
+        main.postDelayed({ if (ack.value == text) ack.value = null }, 1500)
     }
 
     /** A card must never outlive its question: a tap on it would answer a dead call id. */
