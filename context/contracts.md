@@ -80,6 +80,13 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 - **Household:** `tenant` (e.g. `maga`) → `household` (e.g. `home`) → users with role `elder` (`amma`, `appa`) or `guardian` (`siddarth`). Backend owns membership (`/v1/tenants/{t}/households`). The engine keeps a **shared family namespace** (`{tenant}/household-{id}`: people, relations, shared places and events) plus a **personal namespace per user** (`{tenant}/{user}`: her medicines, routines, preferences, episodes). `retrieve(tenant, user, ...)` fuses both; the interface is unchanged (the engine learns membership via `engine.set_household(tenant, household, members)`).
 - **Profile kinds** (structured `write(..., kind, meta)`): `person` (name, relation-to-user, phone, aliases), `relation` (src, rel, dst), `medication` (name, dose, times, food, purpose, prescribed_by), `dose_event` (medication, taken/missed, ts), `condition`, `doctor`, `routine`, `preference`, `event`.
 
+### Round-4 shapes (settled by lead)
+
+- `transcript` and `say` frames carry `lang` (`hi-IN`|`en-IN`); the app sends `start{lang:"auto"}`.
+- Medicine reminder = `say` + `confirm{id, question, kind:"reminder", medication:"Metformin 500 mg", user}`; the app answers `tool_result{ok:true, data:{confirmed:true|false}}` (voice 'ले ली' also confirms).
+- Family REST: `GET /v1/tenants/{t}/users?role=elder`; `GET|POST|PATCH|DELETE /v1/tenants/{t}/users/{u}/medications` (name, dose, times, food, purpose, prescribed_by); `GET /v1/tenants/{t}/users/{u}/doses?since=<epoch s>` → `[{medication, status:"taken"|"missed", ts}]`; preferences and routines stay under `/routines` (kind `preference`|`habit`|`event`).
+- Experts: `POST /v1/experts/{name}/ask {question, tenant, user}` → `{answer, citations:[{title, url}], risk}`.
+
 ### Experts (DECISIONS 40-42)
 
 `server/experts/` (owner `experts`). An expert card (`server/experts/cards/<name>.yaml`) holds name, goal, persona, sources (wikipedia, web, youtube, user_files), tools, guardrails and eval. `uv run python -m experts build cards/health.yaml` ingests sources into the context engine under tenant `expert-<name>`, builds the eval, and scores base vs expert into `bench/experts/<name>/RESULTS.md`. Runtime: `experts.ask(name, question, tenant=None, user=None) -> answer + citations`. Brain routes in-domain questions to it; backend exposes `POST /v1/experts/{name}/ask` for the son's view.
