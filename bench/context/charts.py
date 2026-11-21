@@ -185,6 +185,47 @@ def main():
         fig.tight_layout()
         fig.savefig(R / "scale.png", dpi=150)
         plt.close(fig)
+    sr, mh, adv = load("scale_recall_e5.json"), load("households_e5.json"), load("adversarial_e5.json")
+    if sr and mh and adv:
+        fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(14, 4))
+        ns_ = sorted(int(n) for n in sr["sizes"])
+        a1.plot(ns_, [sr["sizes"][str(n)]["p50"] for n in ns_], "-o", color=OURS, lw=2, label="p50 ms")
+        a1.plot(ns_, [sr["sizes"][str(n)]["p95"] for n in ns_], "--o", color=OURS, lw=2, label="p95 ms")
+        for n in ns_:
+            v = sr["sizes"][str(n)]
+            a1.annotate(f"recall {v['recall']:.2f}", (n, v["p95"]), xytext=(0, 8), textcoords="offset points",
+                        ha="center", fontsize=8, color=INK)
+        a1.set_xscale("symlog", linthresh=10000)
+        a1.set_xticks(ns_, [f"+{n // 1000}k" if n else "seed only" for n in ns_])
+        a1.set_ylim(0, max(sr["sizes"][str(n)]["p95"] for n in ns_) * 1.4)
+        a1.set_xlabel("other memories in her file")
+        a1.set_ylabel("retrieve() ms")
+        a1.set_title("One user, up to 100k memories", loc="left")
+        a1.legend(loc="upper left", fontsize=8)
+        bars = [("warm (40 users)", mh["warm_p50"], mh["warm_p95"]), ("random user of 2,000", mh["random_user_p50"],
+                                                                         mh["random_user_p95"])]
+        a2.barh([b[0] for b in bars], [b[1] for b in bars], color=[OURS, MUTED], height=0.5)
+        for i, (_, p50, p95) in enumerate(bars):
+            a2.annotate(f"p50 {p50:.1f} / p95 {p95:.1f} ms", (p50, i), xytext=(4, -3), textcoords="offset points",
+                        fontsize=8, color=INK)
+        a2.set_xlim(0, max(b[2] for b in bars) * 1.8)
+        a2.invert_yaxis()
+        a2.set_xlabel("retrieve() ms")
+        a2.set_title(f"{mh['households']:,} households / {mh['people']:,} people:\n{mh['leaked_items']} leaks in "
+                     f"{mh['queries_checked']} queries, {mh['per_namespace_kb']:.0f} KB RAM per hot user", loc="left",
+                     fontsize=10)
+        cats = list(adv["by_cat"])
+        a3.barh(cats, [adv["by_cat"][c]["top1"] for c in cats], color=OURS, height=0.5)
+        for i, c in enumerate(cats):
+            a3.annotate(f"{adv['by_cat'][c]['top1']:.0%} (n={adv['by_cat'][c]['n']})", (adv["by_cat"][c]["top1"], i),
+                        xytext=(4, -3), textcoords="offset points", fontsize=8, color=INK)
+        a3.set_xlim(0, 1.3)
+        a3.invert_yaxis()
+        a3.set_xlabel("right answer first")
+        a3.set_title("Adversarial personal memory", loc="left")
+        fig.tight_layout()
+        fig.savefig(R / "round5.png", dpi=150)
+        plt.close(fig)
     qa = load("qa_e5.json")
     if qa:
         fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
@@ -394,6 +435,39 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
         L += ["", "Event extraction (live, gpt-5.4-mini, `python -m context.extract`): 'मैंने दवाई ले ली' at 21:20 -> "
               "dose_event Metformin taken (2.8 s, background), and the medicine pack then says 'Metformin 500 mg - "
               "taken at 09:20 PM'; 'Siddarth ka phone aaya tha' -> a call event linked to Siddarth (1.4 s)."]
+    sr, mh, adv = load("scale_recall_e5.json"), load("households_e5.json"), load("adversarial_e5.json")
+    if sr or mh or adv:
+        L += ["", "## Scale, many households, adversarial (DECISIONS 48)", "", "![round 5](round5.png)", ""]
+    if sr:
+        L += ["One user's file holding the 75-memory Maga seed plus 10k-100k other memories (real LoCoMo turns with "
+              "their real embeddings, resampled with a little noise), all 51 Maga questions through the default "
+              "routed pack:", "", "| other memories | recall | tokens | p50 ms | p95 ms | cold load ms | process RSS MB |",
+              "|---|---|---|---|---|---|---|"]
+        for n in sorted(int(x) for x in sr["sizes"]):
+            v = sr["sizes"][str(n)]
+            L.append(f"| {n:,} | {v['recall']:.3f} | {v['tokens']:.0f} | {v['p50']:.2f} | {v['p95']:.2f} | "
+                     f"{v['load_ms']:.0f} | {v['rss_mb']:.0f} |")
+        L.append("")
+    if mh:
+        L += [f"{mh['households']:,} households, {mh['people']:,} people ({mh['files']:,} SQLite files, "
+              f"{mh['disk_mb']:.0f} MB on disk) in one engine with an LRU of 50 hot namespaces:", "",
+              f"- Isolation: {mh['queries_checked']} queries from 300 random elders, **{mh['leaked_items']} items** from "
+              "another household or from the other elder's medicines/routines.",
+              f"- Latency: a random user (mostly a cold open) p50 {mh['random_user_p50']:.1f} / p95 "
+              f"{mh['random_user_p95']:.1f} ms; a warm working set of 40 users p50 {mh['warm_p50']:.1f} / p95 "
+              f"{mh['warm_p95']:.1f} ms.",
+              f"- RAM: {mh['rss_lru50_mb']:.0f} MB with 50 hot namespaces; {mh['rss_all_hot_mb']:.0f} MB with all "
+              f"2,000 elders hot, about {mh['per_namespace_kb']:.0f} KB per hot user (the embedder is ~120 MB of that "
+              "baseline).", ""]
+    if adv:
+        L += [f"Adversarial personal memory ({adv['n']} questions: look-alike names Ravi / Ravi Kumar / Ravindra, "
+              "Lakshmi / Laxmi, Dr. Sharma / Sharma ji; code-mix and aliases; changed facts where the newest must win "
+              "and the old one must not appear unmarked; past references to the exact video/link/place): right answer "
+              f"first **{adv['top1']:.0%}**, p50 {adv['p50']:.1f} / p95 {adv['p95']:.1f} ms.", "",
+              "| category | n | right first |", "|---|---|---|"]
+        for c, v in adv["by_cat"].items():
+            L.append(f"| {c} | {v['n']} | {v['top1']:.0%} |")
+        L.append("")
     if tn:
         L += ["", "## Multi-tenant demo", "",
               "Tenant `bench` (Maga's elder, the 2-week seed) and tenant `shop` (a kirana-shop assistant, "
@@ -431,6 +505,8 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
           "- Answer accuracy (QA tables) was measured before intent routing and the household work; the retrieval "
           "numbers above are from the current engine. LoCoMo recall moved from 0.660 to 0.635 at budget 800 with "
           "routing (its 'did ...' questions now also lean on the last day), still above vector search.",
+          "- The adversarial set was written and fixed in the same hour (two misses fixed: whole names beat name parts, "
+          "and 'do that again' takes the newest action), so 100% there is an upper bound too.",
           "- The household question set and the intent rules were written by the same session, so 100% routing "
           "there is an upper bound; the prototype fallback (embedding similarity) only decides queries no rule covers.",
           "- The episodic and multi-tenant runs were measured at a load average of ~20 on 16 threads (the whole team "

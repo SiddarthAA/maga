@@ -1,0 +1,10 @@
+{
+ "route_rules": 0.03,
+ "fts": 0.27,
+ "embed_alone": 3.01,
+ "until_embedding_ready": 3.4,
+ "channels_fused": 0.34,
+ "pack": 0.14,
+ "total_p50": 4.11,
+ "total_p95": 5.56
+}

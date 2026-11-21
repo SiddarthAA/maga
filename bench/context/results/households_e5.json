@@ -1,0 +1,17 @@
+{
+ "households": 1000,
+ "people": 3000,
+ "files": 3000,
+ "build_s": 83.02358396397904,
+ "queries_checked": 900,
+ "leaked_items": 0,
+ "random_user_p50": 3.412569989450276,
+ "random_user_p95": 5.840756988618523,
+ "warm_p50": 4.860750981606543,
+ "warm_p95": 5.598094023298472,
+ "rss_start_mb": 495.71484375,
+ "rss_lru50_mb": 513.1171875,
+ "rss_all_hot_mb": 882.3984375,
+ "per_namespace_kb": 193.92,
+ "disk_mb": 176.128
+}
