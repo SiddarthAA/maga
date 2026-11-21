@@ -278,7 +278,10 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
               f"with **{H['tokens']:.0f} tokens** per pack (unrouted: {U['recall']:.3f} with {U['tokens']:.0f}), "
               f"**{H['leaks']} leaks** of one elder's personal facts into the other's packs, p50 **{H['p50']:.1f} ms** / "
               f"p95 {H['p95']:.1f} ms. One node per person: {hh['entities'].get('Siddarth')} entity for Siddarth across "
-              f"both parents' entries and aliases, {hh['entities'].get('Ravi')} for two different Ravis."]
+              f"both parents' entries and aliases, {hh['entities'].get('Ravi')} for two different Ravis."
+              + (f" Relation words resolve for the asker: 'call my wife/husband/son' top-1 right "
+                 f"{min(r['top1'] for r in hh['relations'].values()):.0%} ({hh['relations']['household first']['cases']} "
+                 "cases x 2 write orders)." if hh.get("relations") else "")]
     L += ["", "![recall vs tokens](recall_vs_tokens.png)", "", "![latency](latency.png)", ""]
     if qa:
         L += ["![accuracy vs tokens](accuracy_vs_tokens.png)", "", "| set | system | accuracy | tokens | n |",
@@ -381,6 +384,13 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
         for i, v in H["ours (routed)"]["by_intent"].items():
             rec = "empty pack (correct)" if v["recall"] is None else f"{v['recall']:.3f}"
             L.append(f"| {i} | {v['n']} | {v['routed_ok']:.2f} | {rec} | {v['tokens']:.0f} | {v['p50']:.2f} | {v['p95']:.2f} |")
+        if hh.get("relations"):
+            L += ["", "Relation resolution (#backend's repro: 'call my wife / husband / son' from each elder, English, "
+                  "Hindi, Hinglish; the right person must come first, phrased for the asker, e.g. 'Amma is your wife. "
+                  "Phone: ...'):", "", "| write order | cases | top-1 right | phrased for the asker | p50 ms |",
+                  "|---|---|---|---|---|"]
+            for order, r in hh["relations"].items():
+                L.append(f"| {order} | {r['cases']} | {r['top1']:.0%} | {r['asker_phrasing']:.0%} | {r['p50']:.2f} |")
         L += ["", "Event extraction (live, gpt-5.4-mini, `python -m context.extract`): 'मैंने दवाई ले ली' at 21:20 -> "
               "dose_event Metformin taken (2.8 s, background), and the medicine pack then says 'Metformin 500 mg - "
               "taken at 09:20 PM'; 'Siddarth ka phone aaya tha' -> a call event linked to Siddarth (1.4 s)."]
@@ -418,6 +428,9 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
           "fixes top-3 but loses the multi-hop wins.",
           "- On LoCoMo the recency/importance priors cost ~2 points (`ours-k@10 -priors` row): they are tuned for a live "
           "assistant, where recent and important things matter, not for a quiz over months-old chit-chat.",
+          "- Answer accuracy (QA tables) was measured before intent routing and the household work; the retrieval "
+          "numbers above are from the current engine. LoCoMo recall moved from 0.660 to 0.635 at budget 800 with "
+          "routing (its 'did ...' questions now also lean on the last day), still above vector search.",
           "- The household question set and the intent rules were written by the same session, so 100% routing "
           "there is an upper bound; the prototype fallback (embedding similarity) only decides queries no rule covers.",
           "- The episodic and multi-tenant runs were measured at a load average of ~20 on 16 threads (the whole team "

@@ -59,3 +59,16 @@ Maga-CM has 75 memories and 51 scored questions plus 4 acknowledgements, in Engl
 - The recency/importance priors cost ~2 points on LoCoMo; they're tuned for a live assistant.
 - The judge is a single LLM run, and n=100 on LoCoMo means about ±5 points of noise. LoCoMo memories here are raw turns with no extraction.
 - The answer-accuracy run used 20 PageRank iterations; the shipped engine uses 10. Recall is identical on both sets.
+
+## Round 4: household, structured profile, intent routing, events (DECISIONS 36-37)
+
+- **Household:** `set_household(tenant, household, members, share_personal=True)` (persisted to `<tenant>/households.json`). People, relations and doctors go to the shared `<tenant>/household-<id>.db`; medicines, doses, routines and episodes go to each person's own file. `retrieve(tenant, user)` reads her file and the family file. It reads another member's file only when the question names them ("when does Appa take Atorvastatin?") and never for a call.
+- **One node per person:** writes merge on the same phone, or on the same name when the phones don't conflict. A same-named person with a different phone stays separate (two Ravis → 2 entities; Siddarth/Sid/सिद्धार्थ → 1). Relation words are stored per speaker in the family file (`amma|husband` → Appa, `appa|wife` → Amma). `married-to` is a symmetric spouse link. The answer to a call starts with a contact card phrased for the asker: "Amma is your wife. Phone: …".
+- **Intent routing (no LLM):** keyword rules first, then the nearest prototype by the query embedding. Each intent has its own token cap and a boost for the kinds it cares about (call 250, medicine 450, health 550, routine 400, conversational 650). The medicine intent adds today's status per medicine ("Metformin 500 mg - taken at 09:05 PM" / "not taken yet (due 21:00)"). How-to questions get an empty pack.
+- **Events:** the background extraction call also returns events. "मैंने दवाई ले ली" becomes a `dose_event` for the medicine due nearest that time, and "Siddarth ka phone aaya tha" becomes an event linked to Siddarth (live: 2.8 s / 1.4 s).
+- **Numbers** (`bench/context/results/RESULTS.md`, household section):
+  - Routed recall 1.000 at ~190 tokens, against 0.962 at 255 tokens unrouted.
+  - 0 leaks between Amma's and Appa's personal facts.
+  - Intent routing is right on 28/28 questions, but the rules and the questions were written together, so treat that as an upper bound.
+  - Relation resolution is 12/12 in both write orders, for both top-1 and asker phrasing.
+  - p50 ~7-8 ms (under load).

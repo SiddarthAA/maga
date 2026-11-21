@@ -599,7 +599,7 @@ class Engine:
             ent_names += [ns.ent_name[e] for e in ents]
             score: dict[int, float] = defaultdict(float)
             for ch, rows in ranked.items():
-                w = weights.get(ch, 1.0)
+                w = weights.get(ch, 2.0 if ch == "time" and rng else 1.0)  # an explicit "dopahar"/"kal" is a strong cue
                 for r, f in enumerate(rows):
                     score[f] += w / (rrf_k + r + 1)
             for f in score if priors else ():
