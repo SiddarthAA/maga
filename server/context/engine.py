@@ -70,6 +70,7 @@ TAU = {"episode": 30 * DAY, "event": 14 * DAY, "turn": 7 * DAY}  # recency decay
 PROFILE_ORDER = {"medication": 0, "person": 1, "doctor": 2, "condition": 3, "routine": 4, "preference": 5}
 CHANNELS = ("dense", "bm25", "entity", "graph", "time")
 DATED = {"episode", "event", "turn", "dose_event", "action"}
+STATE_KINDS = {"medication", "routine", "preference", "person", "doctor", "condition", "relation"}
 TITLES = {"dr", "mr", "mrs", "ms", "aunty", "aunti", "uncle", "ji", "sahab", "sir", "madam"}
 
 # --- text normalization -------------------------------------------------------
@@ -144,8 +145,13 @@ INTENTS = {
                    profile=("condition", "doctor"), doses=True),
     "routine": dict(budget=400, kinds={"routine", "preference", "medication", "event", "fact"},
                     profile=("routine", "preference")),
-    "conversational": dict(budget=650, profile=(), recent=True, now=True),
-    "general": dict(budget=None, profile=("medication", "person", "routine"), recent=True),
+    # open questions: the hybrid ranking's top k (graph expansion included) instead of a narrow adaptive pack
+    # (tuned on LoCoMo dev conversations 0-3 only: top 35 by fused rank, entity/graph expansion x1.5 for multi-hop,
+    # extracted facts x1.3 over the raw lines they came from; the budget still caps the pack)
+    "conversational": dict(budget=800, profile=(), recent=True, now=True, top_k=35, extracted_boost=1.3,
+                           weights={"graph": 1.5, "entity": 1.5}),
+    "general": dict(budget=None, profile=("medication", "person", "routine"), recent=True, top_k=35,
+                    extracted_boost=1.3, weights={"graph": 1.5, "entity": 1.5}),
     # "वो वाला वीडियो", "do that again", "the link Siddarth sent": the exact past action and its ref first
     "reference": dict(budget=350, kinds={"action", "episode", "preference"}, profile=(), actions=True),
 }
@@ -184,7 +190,7 @@ def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
     s = set(toks)
     if s & R_HOWTO_Q and s & R_DEVICE and not s & R_MED:
         return "howto"
-    if is_reference(s):
+    if is_reference(s) and not (s & (R_HEALTH | R_MED) and not s & R_REFTHING):  # "my knee hurts again" is health
         return "reference"
     if s & R_MED:
         return "medicine"
@@ -217,11 +223,16 @@ RELATION_WORDS = {t for k, v in RELATION_ALIASES.items() for t in fold(k.replace
 
 
 def _ts(v) -> float | None:
+    """Epoch seconds from a number or an ISO date; None for missing or unparseable (LLM-written dates can be '200?')."""
     if v is None or v == "":
         return None
     if isinstance(v, (int, float)):
         return float(v)
-    return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(v))
+        return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).timestamp() if m else None
 
 
 def _safe(name: str) -> str:
@@ -257,12 +268,23 @@ def time_range(toks: list[str], now: float, raw: str = "", episodic: bool = True
             if t in WEEKDAYS:
                 day = day0 - ((d.weekday() - WEEKDAYS[t]) % 7 or 7) * DAY
                 break
+    low = raw.lower()
     if day is None:
-        for m in re.finditer(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3})|([a-z]{3})[a-z]*\s+(\d{1,2})", raw.lower()):
-            dd, mon = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        for m in re.finditer(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3})[a-z]*(?:,?\s+(\d{4}))?|([a-z]{3})[a-z]*\s+(\d{1,2})(?!\d)(?:,?\s+(\d{4}))?", low):
+            dd, mon, yr = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(5), m.group(4), m.group(6))
             if mon in MONTHS and 1 <= int(dd) <= 31:
-                day = datetime(d.year, MONTHS[mon], int(dd), tzinfo=tz).timestamp()
+                day = datetime(int(yr) if yr else d.year, MONTHS[mon], int(dd), tzinfo=tz).timestamp()
                 break
+    if day is None and not part:  # "in July 2022", "in 2022"
+        m = re.search(r"\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b", low)
+        if m:
+            mo, yr = MONTHS[m.group(1)[:3]], int(m.group(2))
+            return (datetime(yr, mo, 1, tzinfo=tz).timestamp(),
+                    datetime(yr + (mo == 12), mo % 12 + 1, 1, tzinfo=tz).timestamp())
+        m = re.search(r"\b(?:in|during|of)\s+((?:19|20)\d{2})\b", low)
+        if m:
+            yr = int(m.group(1))
+            return datetime(yr, 1, 1, tzinfo=tz).timestamp(), datetime(yr + 1, 1, 1, tzinfo=tz).timestamp()
     if day is None and not part:
         for t in toks:  # a bare month: "in October"
             if len(t) >= 3 and t[:3] in MONTHS and (t in MONTH_WORDS):
@@ -336,7 +358,10 @@ class NS:
             self.old = np.array([r[8] is not None for r in rows], bool)
             self.episodes = sorted((f for f in range(len(rows)) if self.kind[f] == "episode" and not self.old[f]),
                                    key=lambda f: -self.when[f])
-            self.profile_rows = sorted((f for f in range(len(rows)) if self.kind[f] in PROFILE_ORDER and not self.old[f]),
+            # the always-on profile is the curated profile (family CRUD, learned preferences), not every claim the
+            # extraction pulled out of a chat ("Joanna is writing a script" is not her profile)
+            self.profile_rows = sorted((f for f in range(len(rows)) if self.kind[f] in PROFILE_ORDER and not self.old[f]
+                                        and not str(self.src[f] or "").startswith("extract")),
                                        key=lambda f: (-self.imp[f], PROFILE_ORDER[self.kind[f]], f))
             self.doses = [f for f in range(len(rows)) if self.kind[f] == "dose_event"]
             self.actions = sorted((f for f in range(len(rows)) if self.kind[f] == "action"), key=lambda f: -self.when[f])
@@ -594,6 +619,8 @@ class Engine:
         need_vec = bool({"dense", "graph", "entity"} & set(channels)) or (route and intent is None)
         fut = READ_POOL.submit(embedder().query, query) if need_vec else None
         episodic = bool(set(toks) & EPISODIC)
+        first_person = bool(FIRST_PERSON_RE.search(query)) or bool(set(toks) & FIRST_PERSON)
+        recency_cue = bool(set(toks) & (T_JUST | RECENT_TALK))  # "what were we talking about", "abhi"
         rng = time_range(toks, now, query, episodic) if "time" in channels else None
         per = []
         for label, owner, ns in sources:  # lexical channels while the query embeds
@@ -606,7 +633,7 @@ class Engine:
                     if ("entity" in channels or "graph" in channels) else [])
             if rng:
                 ranked["time"] = ns.in_window(rng, now)
-            elif episodic and "time" in channels:  # "did I take my medicine?": no time word, so lean on the last day
+            elif episodic and first_person and "time" in channels:  # "did I take...?": no time word, lean on today
                 ranked["time"] = ns.in_window((now - DAY, now), now)
             per.append((label, owner, ns, ranked, ents))
         q = fut.result() if fut is not None else None
@@ -635,26 +662,37 @@ class Engine:
             ent_names += [ns.ent_name[e] for e in ents]
             score: dict[int, float] = defaultdict(float)
             best: dict[int, tuple[float, str]] = {}
+            sw = spec.get("weights", {}) if route else {}
             for ch, rows in ranked.items():
-                w = weights.get(ch, 2.0 if ch == "time" and rng else 1.0)  # an explicit "dopahar"/"kal" is a strong cue
+                # an explicit "dopahar"/"kal" is a strong cue
+                w = weights.get(ch, sw.get(ch, 2.0 if ch == "time" and rng else 1.0))
                 for r, f in enumerate(rows):
                     c = w / (rrf_k + r + 1)
                     score[f] += c
                     if c > best.get(f, (0, ""))[0]:
                         best[f] = (c, ch)
             found_by[owner] = best
+            # recency is a signal only when she asks about recent things ("what did I do", "abhi", "talking about");
+            # a plain "when did X happen?" over months of history must not favour the last session
+            recency = rng is None and (recency_cue or (episodic and first_person))
             for f in score if priors else ():
                 kind = ns.kind[f]
-                if kind in TAU:
+                if recency and kind in TAU:
                     score[f] *= 0.5 + 0.5 * np.exp(-max(0.0, now - ns.when[f]) / TAU[kind])
                 score[f] *= 1 + 0.1 * ns.imp[f]
-                if (ns.old[f] or ns.until[f] <= now) and rng is None:
+                # an old version (superseded) or an expired state (a stopped medicine) is down-weighted; a past event
+                # with an end date is still true history
+                if (ns.old[f] or (ns.until[f] <= now and kind in STATE_KINDS)) and rng is None:
                     score[f] *= 0.3
             cands += [(sc, label, owner, ns, f) for f, sc in score.items()]
         trace["entities"] = ent_names
         kinds = spec.get("kinds") if route else None
         if kinds:  # orient, don't filter: "call the person who has my spare key" needs the fact that names her
             cands = [(sc * (1.6 if ns.kind[f] in kinds else 1.0), lb, o, ns, f) for sc, lb, o, ns, f in cands]
+        xb = float(os.environ.get("CONTEXT_EXTRACTED_BOOST", spec.get("extracted_boost", 1.0))) if route else 1.0
+        if xb != 1.0:  # a clean extracted fact beats the raw line it came from
+            cands = [(sc * (xb if str(ns.src[f] or "").startswith("extract") else 1.0), lb, o, ns, f)
+                     for sc, lb, o, ns, f in cands]
         cands.sort(key=lambda c: -c[0])
         trace["search_ms"] = (t() - a) * 1000
         items, used, ids, taken = [], 0, [], set()
@@ -702,7 +740,7 @@ class Engine:
                 if label != "household" and ns.ids:
                     for it, f in self._dose_status(ns, owner, now):
                         add(it, owner, f, budget)
-        if recent and channels and (episodic or rng) and (not route or spec.get("recent")):
+        if recent and channels and (recency_cue or (rng and rng[1] >= now - DAY)) and (not route or spec.get("recent")):
             cap, got, ns = used + min(recent_tokens, budget // 4), 0, sources[0][2]
             for f in ns.episodes if ns.ids else ():
                 if got >= recent:
@@ -714,16 +752,17 @@ class Engine:
             trace["recent"] = got
         top = cands[0][0] if cands else 0
         nret = 0
+        k_eff = k if k is not None else (spec.get("top_k") if route else None)
         for sc, label, owner, ns, f in cands:
             if (owner, ns.ids[f]) in taken:
                 continue
-            if k is not None and nret >= k:
+            if k_eff is not None and nret >= k_eff:
                 break
-            if k is None and sc < cut * top:
+            if k_eff is None and sc < cut * top:
                 break
             if add(self._item(ns, f, sc), owner, ns.ids[f], budget, WHY.get(found_by[owner].get(f, (0, "dense"))[1], "vector")):
                 nret += 1
-            elif k is None:
+            elif k_eff is None:
                 break
         trace["pack_ms"] = (t() - a) * 1000
         pack = ContextPack(items=items, tokens=used)
@@ -852,7 +891,9 @@ class Engine:
     def _item(ns: NS, f: int, score: float, compact: bool = False) -> ContextItem:
         text = _compact(ns.text[f]) if compact else ns.text[f]
         if ns.kind[f] in DATED:
-            text = f"[{datetime.fromtimestamp(ns.when[f]):%a %d %b %H:%M}] {text}"
+            text = f"[{datetime.fromtimestamp(ns.when[f]):%a %d %b %Y %H:%M}] {text}"  # the year matters for "when"
+        elif ns.kind[f] == "fact" and ns.src[f] and str(ns.src[f]).startswith("extract"):
+            text = f"[{datetime.fromtimestamp(ns.when[f]):%d %b %Y}] {text}"  # when it was said
         if ns.old[f] or ns.until[f] < np.inf:
             text += f" (valid until {datetime.fromtimestamp(ns.until[f]):%d %b %Y})" if ns.until[f] < np.inf else " (outdated)"
         return ContextItem(text=text, kind="recent " + ns.kind[f] if compact else ns.kind[f],
@@ -1166,6 +1207,9 @@ REF_TYPES = {"youtube": _fset("video vidio youtube song gaana bhajan movie chali
              "link": _fset("link url website message लिंक"), "contact": _fset("call phone baat कॉल फ़ोन"),
              "maps": _fset("map maps place cab auto ride route rasta jagah जगह रास्ता कैब")}
 ACTION_LINE = re.compile(r"^Action: (.*?)( \(ok\))?(?: \| ref (\{.*\}))?\s*$", re.M)
+FIRST_PERSON_RE = re.compile(r"\b(i|i'm|i've|me|my|we|our|us)\b", re.I)
+FIRST_PERSON = _fset("maine mainne humne hamne mujhe mera meri mere hum मैंने हमने मुझे मेरा मेरी मेरे हम")
+RECENT_TALK = _fset("talking saying talk talked conversation baat batein बात")
 REF_FILLER = (STOP | ACK | R_AGAIN | R_THAT | R_WALA | EPISODIC | T_LAST | _fset(
     """do it play open show karo kar kare lagao laga chalao kholo dikhao phir se please wapas jo dekha suna tha
     फिर से करो लगाओ दिखाओ खोलो चलाओ जो देखा सुना"""))

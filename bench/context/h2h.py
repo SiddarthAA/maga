@@ -218,7 +218,7 @@ def extract_locomo():
     import shutil
     from context.extract import call
     data, pick = locomo_pick()
-    src, dst = WORK / f"locomo_{bench.EMB}", WORK / f"locomox_{bench.EMB}"
+    src, dst = WORK / f"locomo_{bench.EMB}", WORK / (sys.argv[2] if len(sys.argv) > 2 else f"locomox_{bench.EMB}")
     shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(src, dst)
     eng = Engine(dst)
@@ -248,7 +248,8 @@ def extract_locomo():
         else:
             return
         for f in out.get("facts") or []:
-            meta = {k: f.get(k) for k in ("entities", "keywords", "valid_from", "valid_to", "importance")} | {"ts": ts}
+            meta = {k: f.get(k) for k in ("entities", "keywords", "valid_from", "valid_to", "importance")} | {
+                "ts": ts, "src": "extract:locomo-session"}  # as the production write path tags them
             eng.write_sync("locomo", f"c{ci}", f["text"], f.get("kind") or "fact", meta)
             with lock:
                 n_facts[0] += 1
@@ -256,6 +257,7 @@ def extract_locomo():
     with ThreadPoolExecutor(WORKERS + 1) as ex:
         list(ex.map(one, jobs))
     info = {"calls": len(jobs), "facts": n_facts[0], "seconds": round(time.time() - t0, 1)}
+    json.dump(info, open(dst.with_suffix(".info.json"), "w"))
     json.dump(info, open(WORK / "locomox_info.json", "w"))
     print("extracted", info)
 
@@ -285,6 +287,88 @@ def run_extract():
     json.dump(res, open(OUT / "h2h.json", "w"), ensure_ascii=False, indent=1)
     write_md(res)
 
+
+
+# --- dev / held-out protocol: tune on conversations 0-3, report only on 4-9 -------------------------------------
+DEV, HELD = range(0, 4), range(4, 10)
+
+
+def split_questions(convs, per_cat: dict[int, int], seed: int = 1):
+    data = locomo_data()
+    pool = []
+    for ci in convs:
+        c = data[ci]["conversation"]
+        last = max(datetime.strptime(c[k], "%I:%M %p on %d %B, %Y") for k in c if k.endswith("_date_time"))
+        pool += [(ci, q, last) for q in data[ci]["qa"] if q.get("category") in CATS and "answer" in q]
+    rnd = random.Random(seed)
+    out = []
+    for cat, n in per_cat.items():
+        cand = [p for p in pool if p[1]["category"] == cat]
+        out += rnd.sample(cand, min(n, len(cand)))
+    return out
+
+
+def eval_engine(store: str, qs, kw: dict, label: str, workers: int = 8):
+    eng = Engine(WORK / store)
+    eng.extract = False
+    eng.log = False
+    jobs, lat, cats = [], [], []
+    for ci, q, last in qs:
+        eng.ns("locomo", f"c{ci}").memo.clear()
+        embedder().query.cache_clear()
+        p = eng.retrieve_sync("locomo", f"c{ci}", q["question"], kw.get("budget", 800), now=last.timestamp() + DAY_S,
+                              log=False, **{k: v for k, v in kw.items() if k != "budget"})
+        lat.append(p.ms)
+        cats.append(CATS[q["category"]])
+        jobs.append((q["question"], str(q["answer"]), p.render(), p.tokens, last.strftime("%d %b %Y")))
+    return _summ(qa_run(label, jobs, workers=workers), cats, lat)
+
+
+def eval_mem0(qs, label="mem0@10", workers: int = 8):
+    jobs, lat, cats, leaks = [], [], [], 0
+    mems = {}
+    for ci, q, last in qs:
+        m = mems.get(ci) or mems.setdefault(ci, mem0_for(f"c{ci}"))
+        text, toks, ms, lk = _mem0_ctx(m, q["question"], f"c{ci}", 10)
+        lat.append(ms)
+        leaks += lk
+        cats.append(CATS[q["category"]])
+        jobs.append((q["question"], str(q["answer"]), text, toks, last.strftime("%d %b %Y")))
+    return _summ(qa_run(label, jobs, workers=workers), cats, lat) | {"leaks": leaks}
+
+
+def _summ(r, cats, lat):
+    by = {c: st.mean(row["correct"] for row, k in zip(r["rows"], cats) if k == c) for c in sorted(set(cats))}
+    print("   by category:", {k: round(v, 3) for k, v in by.items()}, f"p50 {pct(lat, 50):.1f} ms", flush=True)
+    return r | {"by_cat": by, "p50": pct(lat, 50), "p95": pct(lat, 95), "leaks": r.get("leaks", 0)}
+
+
+def dev():
+    """`h2h.py dev <label> '<json retrieve kwargs>' [store]`: one config on the dev questions (conversations 0-3).
+    label 'mem0' scores Mem0 on the same questions."""
+    label, kw = sys.argv[2], json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+    store = sys.argv[4] if len(sys.argv) > 4 else f"locomox_{bench.EMB}"
+    qs = split_questions(DEV, {1: 40, 2: 40, 3: 32, 4: 48})
+    r = eval_mem0(qs, "dev mem0@10") if label == "mem0" else eval_engine(store, qs, kw, "dev " + label)
+    path = OUT / "h2h_dev.json"
+    allr = json.load(open(path)) if path.exists() else {}
+    allr[label] = {k: v for k, v in r.items() if k != "rows"} | {"kw": kw, "store": store}
+    json.dump(allr, open(path, "w"), indent=1)
+
+
+def heldout():
+    """The report: >=300 stratified held-out questions (conversations 4-9), production path vs Mem0 vs vector."""
+    qs = split_questions(HELD, {1: 80, 2: 80, 3: 64, 4: 96})
+    res = {"n": len(qs), "convs": list(HELD), "reader": READER, "judge": JUDGE, "systems": {}}
+    S = res["systems"]
+    S["maga (production retrieve)"] = eval_engine(f"locomox_{bench.EMB}", qs, {}, "held maga")
+    S["mem0@10"] = eval_mem0(qs, "held mem0@10")
+    S["vector@10"] = eval_engine(f"locomox_{bench.EMB}", qs, dict(channels=("dense",), profile=False, recent=0,
+                                                                  route=False, priors=False, k=10), "held vector@10")
+    for v in S.values():
+        v.pop("rows", None)
+    json.dump(res, open(OUT / "h2h_heldout.json", "w"), indent=1)
+    print(json.dumps({k: (round(v["accuracy"], 3), round(v["tokens"]), round(v["p50"], 1)) for k, v in S.items()}))
 
 
 PRICE_IN = float(os.environ.get("H2H_PRICE_IN", "0.40"))  # $/1M input tokens for the answer model (assumption, see md)
@@ -402,5 +486,6 @@ def write_md(res):
 
 
 if __name__ == "__main__":
-    {"ingest": ingest, "run": run, "extract": extract_locomo, "run-extract": run_extract,
+    {"ingest": ingest, "run": run, "extract": extract_locomo, "run-extract": run_extract, "dev": dev,
+     "heldout": heldout,
      "md": lambda: write_md(json.load(open(OUT / "h2h.json")))}[sys.argv[1]]()

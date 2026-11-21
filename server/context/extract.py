@@ -53,8 +53,10 @@ keywords: 6-12 short search aliases someone might SAY when asking about the inpu
 dawai शुगर की दवा"). Space-separated, no punctuation.
 entities: people, places, medicines and things named in the input, with aliases (other spellings, scripts, nicknames,
 relation words like "beta", "bahu").
-Only when the input is free text (kind episode/fact/turn/event): facts = 0-6 atomic, self-contained English facts
-worth remembering beyond today (names explicit, absolute dates, no "today"/"yesterday"), each with kind
+Only when the input is free text (kind episode/fact/turn/event): facts = every concrete thing worth remembering
+beyond today (up to 10): who did what, where, when, with whom, names, places, numbers, items bought or made, plans,
+likes and feelings. Each fact is atomic and self-contained in English (names explicit, absolute dates computed from
+the recorded time: 'last Tuesday' -> the actual date, no "today"/"yesterday"), each with kind
 (person|relation|routine|medication|preference|event|fact), importance 1-5, entities, its own keywords, and
 valid_from/valid_to (ISO date) when stated. If a fact replaces an existing fact below (changed dose, new address),
 set supersedes to that fact's id. Never repeat an existing fact. relations: (src, rel, dst) between entity names.
