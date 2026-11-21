@@ -1,0 +1,26 @@
+{
+ "queries_checked": 118,
+ "leaked_items": 0,
+ "shop_recall": 1.0,
+ "shop_tokens": 205.625,
+ "files": [
+  "bench/amma.db",
+  "shop/amma.db"
+ ],
+ "same_tenant": {
+  "p50": 6.873545004054904,
+  "p95": 10.247971978969872
+ },
+ "alternating": {
+  "p50": 7.202710025012493,
+  "p95": 10.263528034556657
+ },
+ "cold_switch": {
+  "p50": 10.604252049233764,
+  "p95": 15.294617973268032
+ },
+ "example": {
+  "bench": "- [medication] Amma takes Metformin 500 mg, one tablet at night after dinner, for her sugar (diabetes). Dr. Sharma set this dose on 5 November 2026.\n- [medication] Amma takes Amlodipine 5 mg, one tablet every morning after breakfast, for her blood pressure (BP).\n- [person] Ravi is Amma's son. He lives in Pune with his wife Priya and their daughter Anu, and works as a software engineer.\n- [person] Meena is Amma's daughter. She lives in Mysuru with her husband Suresh and their son Rohan, and works at Canara Bank.\n- [routine] Ravi calls Amma every evening at around 8 pm to ask about her day and remind her about her night tablet.\n- [fact] In an emergency Amma should first call Ravi, then Lakshmi aunty next door. The ambulance number is 108.\n- [person] Anu is Amma's granddaughter, the daughter of Ravi and Priya. She is in class 6 at a school in Pune and learns Bharatanatyam. Her birthday is on 3 March.\n- [episode] [Wed 18 Nov 21:30] Ravi called at 9:30 pm from Hyderabad airport. He said his office trip went well and he was flying back to Pune that night.\n- [person] Priya is Amma's daughter-in-law, Ravi's wife. She lives in Pune and teaches English at a college.\n- [episode] [Fri 20 Nov 20:00] Ravi called at 8 pm on Friday and said he has booked flight tickets for the family to come to Bengaluru on 23 December, landing around 6 pm, and they will stay until 1 January.\n- [episode] [Sun 08 Nov 20:00] On Diwali evening Ravi, Priya and Anu video called from Pune. Anu showed Amma her new pink lehenga and the peacock rangoli she had made at their door.\n- [episode] [Sun 15 Nov 20:00] On Sunday evening Ravi called and said he would be in Hyderabad for office work from 16 to 18 November, so his calls on those days would come late, around 9:30 pm. He also said the whole family wants to visit Amma during the Christmas holidays.\n- [episode] [Tue 10 Nov 20:05] Ravi called in the evening and said Anu had started rehearsing a Bharatanatyam dance for her school annual day on 19 November.\n- [episode] [Mon 16 Nov 16:00] Amma felt lonely in the afternoon; the house felt very quiet after Meena's visit and Ravi was away in Hyderabad. Maga played old Lata Mangeshkar songs, and Lakshmi came over for tea at 5 pm.\n- [episode] [Sat 14 Nov 11:40] After the KYC message on Saturday morning, Amma called Ravi. He told her that banks never ask for KYC updates through SMS links and that she must never share an OTP with anyone, and he blocked the sender's number on her phone.\n- [episode] [Fri 20 Nov 16:00] Ravi sent new photos on WhatsApp from Anu's annual day, showing Anu in her Bharatanatyam costume and holding her olympiad certificate. Amma wants one of them printed and framed for the hall.\n- [episode] [Fri 13 Nov 20:10] Ravi called in the evening and Amma told him the good news from her doctor's visit. Ravi was happy and said he would order a glucometer so she could check her sugar at home.\n- [episode] [Tue 17 Nov 07:15] On Tuesday morning Amma realised she had forgotten her night Metformin tablet on Monday night, 16 November, because she fell asleep right after the serial. Ravi told her on the phone not to take a double dose and simply take the next tablet that night.\n- [episode] [Mon 16 Nov 14:00] A parcel arrived with the Accu-Chek glucometer that Ravi had ordered. Kiran, Lakshmi's grandson, came over and showed Amma how to use it.",
+  "shop": "- [person] Ravi Kumar from house no. 14 is a regular customer; he owes 1,250 rupees on credit (udhaar) and promised to pay on the 1st.\n- [person] Meena from the corner flat owes 430 rupees for rice and oil bought on credit.\n- [person] Suresh is the biscuit supplier (Parle-G, Good Day); he delivers every Monday morning.\n- [person] Gupta Traders supply dal, rice and atta; they deliver on Thursdays and must be paid by UPI on delivery.\n- [routine] The shop opens at 7 am and closes at 9.30 pm, with a lunch break from 1.30 to 3 pm.\n- [routine] Nandini milk packets arrive at 6 am every day; 40 packets of toned milk and 20 of full cream.\n- [episode] [Sat 21 Nov 17:00] Conversation at 2026-11-21 17:00:\namma: Ravi Kumar took 2 kg toor dal and a litre of oil on credit.\nMaga: ठीक है अम्मा, रवि कुमार का उधार अब 1,715 रुपये हो गया।\n- [fact] Toor dal sells at 160 rupees per kg.\n- [episode] [Sat 21 Nov 12:00] Conversation at 2026-11-21 12:00:\namma: Gupta Traders called, the dal delivery is delayed to Friday.\nMaga: नोट कर लिया अम्मा, दाल की डिलीवरी शुक्रवार को आएगी।"
+ }
+}

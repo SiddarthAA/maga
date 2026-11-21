@@ -96,3 +96,32 @@ def test_prefetch_then_retrieve_hits_memo(tmp_path):
         time.sleep(0.01)
     p = eng.retrieve_sync("t1", "amma", "Call my son?", 800)
     assert p.trace["memo"] and "Ravi" in p.render()
+
+
+def test_episodes_are_first_class(tmp_path):
+    eng = seeded(tmp_path)
+    now = time.mktime((2026, 11, 21, 18, 30, 0, 0, 0, -1))  # Saturday evening
+    at = lambda h, m, day=21: time.mktime((2026, 11, day, h, m, 0, 0, 0, -1))  # noqa: E731
+    w = eng.write_sync
+    w("t1", "amma", "Conversation at 2026-11-21 06:40:\namma: Put on the Hanuman Chalisa.\n"
+      "Action: played 'Shree Hanuman Chalisa' on YouTube (ok)", "episode", {"ts": at(6, 40)})
+    w("t1", "amma", "Conversation at 2026-11-20 07:10:\namma: Play the Suprabhatam.\n"
+      "Action: played 'Venkatesa Suprabhatam' on YouTube (ok)", "episode", {"ts": at(7, 10, 20)})
+    w("t1", "amma", "Conversation at 2026-11-21 14:30:\namma: Call Ravi.\nAction: call_contact(Ravi) (ok)\n"
+      "amma: Ravi said Anu won the drawing prize.", "episode", {"ts": at(14, 30)})
+    # parts of the day and Hindi day words become windows; habitual phrasing does not
+    a, b = time_range(fold("आज सुबह कौन सा भजन सुना"), now, "", True)
+    assert time.localtime(a).tm_hour == 4 and time.localtime(b).tm_hour == 12 and time.localtime(a).tm_mday == 21
+    assert time.localtime(time_range(fold("kal subah kya lagaya tha"), now, "", True)[0]).tm_mday == 20
+    assert time_range(fold("what do I take every morning"), now) is None
+    p = eng.retrieve_sync("t1", "amma", "आज सुबह कौन सा भजन सुना था?", 800, now=now)
+    assert any("Hanuman Chalisa" in i.text for i in p.items) and p.trace["time"]
+    p = eng.retrieve_sync("t1", "amma", "kal subah kaunsa bhajan lagaya tha?", 800, now=now)
+    assert any("Suprabhatam" in i.text for i in p.items)
+    # the recent block rides along on conversational questions only
+    p = eng.retrieve_sync("t1", "amma", "What were we talking about?", 800, now=now)
+    assert p.trace["recent"] == 2 and any(i.kind == "recent episode" and "Ravi said" in i.text for i in p.items)
+    assert "recent" not in eng.retrieve_sync("t1", "amma", "Who is Lakshmi?", 800, now=now).trace
+    # the episode is linked to Ravi at write time (no LLM): the entity channel finds it
+    p = eng.retrieve_sync("t1", "amma", "Ravi", 800, now=now, channels=("entity",), profile=False, recent=0)
+    assert any("drawing prize" in i.text for i in p.items)

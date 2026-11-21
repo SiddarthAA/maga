@@ -219,6 +219,7 @@ def row(n, r, extra=""):
 
 
 def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
+    ep, tn = load("episodic_e5.json"), load("tenants_e5.json")
     S = maga["systems"]
     o = S["ours@800"]
     L = ["# Context engine benchmark results", "",
@@ -255,6 +256,20 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
               f"(**{lq['full']['tokens'] / lq['ours-k@10']['tokens']:.0f}x the tokens**); vector k=10 "
               f"{lq['vector@10']['accuracy']:.0%}; the default adaptive pack ({lq['ours@800']['tokens']:.0f} tokens) "
               f"scored {lq['ours@800']['accuracy']:.0%}. With n=100 the noise is about +-5 points."]
+    if ep:
+        E = ep["systems"]
+        L += [f"- **Episodic memory** ({ep['n_questions']} questions over 2 days of conversations with actions, e.g. "
+              f"'what did we do this morning', 'did I take my medicine', 'kal subah kaunsa bhajan lagaya tha'): recall "
+              f"**{E['ours@800']['recall']:.3f}** (hit {E['ours@800']['hit']:.2f}) vs vector top-5 "
+              f"{E['vector@5']['recall']:.3f} and keyword top-5 {E['keyword@5']['recall']:.3f}; p50 "
+              f"**{E['ours@800']['p50']:.1f} ms**, p95 {E['ours@800']['p95']:.1f} ms. Without time parsing recall drops "
+              f"to {E['-time']['recall']:.3f}."]
+    if tn:
+        L += [f"- **Multi-tenant:** Maga's elder and a kirana-shop assistant in one engine, both with user id 'amma': "
+              f"{tn['queries_checked']} queries asked in both tenants, **{tn['leaked_items']} items leaked** across. "
+              f"Switching tenant on every query costs p50 {tn['alternating']['p50']:.1f} ms vs "
+              f"{tn['same_tenant']['p50']:.1f} ms staying in one (both warm); a cold switch (namespace not in RAM) "
+              f"{tn['cold_switch']['p50']:.1f} ms."]
     L += ["", "![recall vs tokens](recall_vs_tokens.png)", "", "![latency](latency.png)", ""]
     if qa:
         L += ["![accuracy vs tokens](accuracy_vs_tokens.png)", "", "| set | system | accuracy | tokens | n |",
@@ -326,6 +341,33 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
             G = loco_g["systems"]
             L += ["", "With embeddinggemma-300m: " + ", ".join(
                 f"{n} {G[n]['recall']:.3f}" for n in ("ours-k@5", "ours-k@10", "vector@5", "vector@10") if n in G)]
+    if ep:
+        E = ep["systems"]
+        L += ["", "## Episodic memory: 'what did we do this morning?'", "",
+              "`data/amma_recent.json`: 14 conversations over Fri-Sat in the backend's episode format (her lines in "
+              "the English pivot, Maga's replies in Hindi, actions such as `played 'Shree Hanuman Chalisa' on "
+              "YouTube`), written on top of the 2-week seed (89 memories in all), with write-time keywords from the "
+              "background LLM call. Questions are asked at Sat 18:30 and parse आज/कल/सुबह/शाम/दोपहर/रात/अभी, "
+              "this morning, last night and weekdays into time windows; 'did I ...?' with no time word leans on the "
+              "last day. The recent-episodes block (last 2 conversations, compact) rides along only on "
+              "conversational or temporal questions.", "",
+              "| system | recall | hit | precision | tokens | items | p50 ms | p95 ms |", "|---|---|---|---|---|---|---|---|"]
+        for n, r in E.items():
+            L.append(row(n, r))
+    if tn:
+        L += ["", "## Multi-tenant demo", "",
+              "Tenant `bench` (Maga's elder, the 2-week seed) and tenant `shop` (a kirana-shop assistant, "
+              "`data/shop_seed.json`) in the same engine and process, both with user id `amma`. Every Maga and shop "
+              "question was asked in both tenants; an item from the other tenant counts as a leak.", "",
+              f"- Files: {', '.join('`' + f + '`' for f in tn['files'])} (one SQLite file per tenant/user)",
+              f"- Isolation: {tn['queries_checked']} queries, {tn['leaked_items']} leaked items",
+              f"- Shop tenant recall {tn['shop_recall']:.2f} at {tn['shop_tokens']:.0f} tokens",
+              f"- Latency, warm: same tenant p50 {tn['same_tenant']['p50']:.2f} / p95 {tn['same_tenant']['p95']:.2f} ms; "
+              f"alternating tenants p50 {tn['alternating']['p50']:.2f} / p95 {tn['alternating']['p95']:.2f} ms; "
+              f"cold switch p50 {tn['cold_switch']['p50']:.2f} / p95 {tn['cold_switch']['p95']:.2f} ms",
+              "", "'Call Ravi' means the son in one tenant and a customer with credit in the other:", ""]
+        for t, v in tn["example"].items():
+            L += [f"`{t}/amma` (first 3 items):", "", "```", *v.splitlines()[:3], "```", ""]
     if sc:
         L += ["", "## Scale and tenant switching (synthetic memories, real query embedding)", "", "![scale](scale.png)", "",
               "| memories | p50 ms | p95 ms | cold load ms |", "|---|---|---|---|"]
@@ -346,6 +388,8 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
           "fixes top-3 but loses the multi-hop wins.",
           "- On LoCoMo the recency/importance priors cost ~2 points (`ours-k@10 -priors` row): they are tuned for a live "
           "assistant, where recent and important things matter, not for a quiz over months-old chit-chat.",
+          "- The episodic and multi-tenant runs were measured at a load average of ~20 on 16 threads (the whole team "
+          "building at once), so their latencies are pessimistic.",
           "- Latency was measured with other heavy processes on the machine; on an idle machine e5-small embeds "
           "in ~2.6 ms (context/research/context-engines.md)."]
     (R / "RESULTS.md").write_text("\n".join(L) + "\n")

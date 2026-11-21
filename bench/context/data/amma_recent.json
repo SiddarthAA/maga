@@ -1,0 +1,243 @@
+{
+ "note": "Two days of Maga conversations in the backend's episode format (her lines in the English pivot, Maga's replies in Hindi, actions as lines). Seeded on top of amma_seed.json; questions are asked at `now`.",
+ "now": "2026-11-21T18:30:00+05:30",
+ "items": [
+  {
+   "key": "c_1120_0710",
+   "ts": "2026-11-20T07:10:00+05:30",
+   "text": "Conversation at 2026-11-20 07:10:\namma: Play the Venkatesa Suprabhatam.\nMaga: ज़रूर अम्मा, सुप्रभातम लगा रहा हूँ।\nAction: played 'Venkatesa Suprabhatam - M.S. Subbulakshmi' on YouTube (ok)\namma: Turn it a little louder.\nAction: volume up (ok)"
+  },
+  {
+   "key": "c_1120_0915",
+   "ts": "2026-11-20T09:15:00+05:30",
+   "text": "Conversation at 2026-11-20 09:15:\namma: I have taken the BP tablet after breakfast.\nMaga: बहुत अच्छा अम्मा, आज की BP की गोली हो गई।"
+  },
+  {
+   "key": "c_1120_1130",
+   "ts": "2026-11-20T11:30:00+05:30",
+   "text": "Conversation at 2026-11-20 11:30:\namma: It is Ekadashi today. What can I eat for the fast?\nMaga: अम्मा, साबूदाना खिचड़ी, केला और छाछ ले सकती हैं, चावल नहीं।\namma: I will make sabudana khichdi then."
+  },
+  {
+   "key": "c_1120_1630",
+   "ts": "2026-11-20T16:30:00+05:30",
+   "text": "Conversation at 2026-11-20 16:30:\namma: Show me the photos Ravi sent of Anu's dance.\nAction: open_photos(person=Anu) (ok)\nMaga: ये रहीं अनु की भरतनाट्यम वाली फ़ोटो, अम्मा।\namma: She looks so pretty in the blue costume."
+  },
+  {
+   "key": "c_1120_2130",
+   "ts": "2026-11-20T21:30:00+05:30",
+   "text": "Conversation at 2026-11-20 21:30:\namma: Did I take my sugar tablet tonight?\nMaga: अभी नहीं ली अम्मा, खाने के बाद मेटफॉर्मिन लेनी है।\namma: Okay, I am taking the Metformin now, after dinner.\nMaga: ठीक है अम्मा।"
+  },
+  {
+   "key": "c_1121_0640",
+   "ts": "2026-11-21T06:40:00+05:30",
+   "text": "Conversation at 2026-11-21 06:40:\namma: Put on the Hanuman Chalisa.\nAction: played 'Shree Hanuman Chalisa - Hariharan' on YouTube (ok)\nMaga: हनुमान चालीसा चल रहा है, अम्मा।\nAction: paused YouTube when the milkman rang the bell (ok)"
+  },
+  {
+   "key": "c_1121_0820",
+   "ts": "2026-11-21T08:20:00+05:30",
+   "text": "Conversation at 2026-11-21 08:20:\nMaga warned amma about a scam message: 'Your electricity will be disconnected tonight at 9.30 pm. Call officer 9800012345 immediately.'\nAction: alert_family(severity=attention) sent to Ravi (ok)\namma: So I should not call that number?\nMaga: नहीं अम्मा, यह धोखा है। बिजली वाले ऐसे मैसेज नहीं भेजते।"
+  },
+  {
+   "key": "c_1121_0905",
+   "ts": "2026-11-21T09:05:00+05:30",
+   "text": "Conversation at 2026-11-21 09:05:\namma: I took my BP tablet after breakfast just now.\nMaga: बहुत बढ़िया अम्मा, आज की अमलोडिपिन हो गई।"
+  },
+  {
+   "key": "c_1121_1010",
+   "ts": "2026-11-21T10:10:00+05:30",
+   "text": "Conversation at 2026-11-21 10:10:\namma: Call Lakshmi.\nAction: call_contact(Lakshmi) (ok)\namma: Lakshmi said she will come at 4 pm and we will go to the vegetable market together."
+  },
+  {
+   "key": "c_1121_1230",
+   "ts": "2026-11-21T12:30:00+05:30",
+   "text": "Conversation at 2026-11-21 12:30:\namma: What is this medicine strip?\nAction: open_camera_and_capture(purpose=identify medicine) (ok)\nMaga: अम्मा, यह Dolo 650 है, बुखार और दर्द की गोली। लेने से पहले डॉक्टर शर्मा से पूछ लीजिए।\namma: I found it in the drawer, I will keep it aside."
+  },
+  {
+   "key": "c_1121_1430",
+   "ts": "2026-11-21T14:30:00+05:30",
+   "text": "Conversation at 2026-11-21 14:30:\namma: Call Ravi.\nAction: call_contact(Ravi) (ok)\namma: Ravi said he will send money for Savitri's salary on Monday, and Anu won first prize in the drawing competition."
+  },
+  {
+   "key": "c_1121_1710",
+   "ts": "2026-11-21T17:10:00+05:30",
+   "text": "Conversation at 2026-11-21 17:10:\namma: I am back from the vegetable market with Lakshmi. I bought tomatoes, methi and bananas for 220 rupees.\nMaga: बढ़िया अम्मा, थोड़ा आराम कर लीजिए।"
+  },
+  {
+   "key": "c_1121_1745",
+   "ts": "2026-11-21T17:45:00+05:30",
+   "text": "Conversation at 2026-11-21 17:45:\namma: Play some old Lata Mangeshkar songs.\nAction: played 'Lata Mangeshkar old hits jukebox' on YouTube (ok)\nMaga: लता जी के पुराने गाने लगा दिए, अम्मा।"
+  },
+  {
+   "key": "c_1121_1815",
+   "ts": "2026-11-21T18:15:00+05:30",
+   "text": "Conversation at 2026-11-21 18:15:\namma: I feel a little dizzy.\nMaga: अम्मा, बैठ जाइए और पानी पी लीजिए। क्या शुगर चेक कर सकती हैं?\namma: I checked my sugar, it is 112.\nMaga: 112 ठीक है अम्मा। मैंने रवि को बता दिया है।\nAction: alert_family(severity=attention) sent to Ravi (ok)"
+  }
+ ],
+ "questions": [
+  {
+   "id": "e01",
+   "q": "What did we do this morning?",
+   "gold": [
+    "c_1121_0640",
+    "c_1121_0820",
+    "c_1121_0905",
+    "c_1121_1010"
+   ],
+   "script": "en",
+   "type": "temporal"
+  },
+  {
+   "id": "e02",
+   "q": "Did I take my BP tablet today?",
+   "gold": [
+    "c_1121_0905"
+   ],
+   "script": "en",
+   "type": "temporal"
+  },
+  {
+   "id": "e03",
+   "q": "Did I take my sugar tablet last night?",
+   "gold": [
+    "c_1120_2130"
+   ],
+   "script": "en",
+   "type": "temporal"
+  },
+  {
+   "id": "e04",
+   "q": "What did Ravi say when I called him today?",
+   "gold": [
+    "c_1121_1430"
+   ],
+   "script": "en",
+   "type": "temporal"
+  },
+  {
+   "id": "e05",
+   "q": "आज सुबह कौन सा भजन सुना था?",
+   "gold": [
+    "c_1121_0640"
+   ],
+   "script": "hi-Deva",
+   "type": "temporal"
+  },
+  {
+   "id": "e06",
+   "q": "kal subah kaunsa bhajan lagaya tha?",
+   "gold": [
+    "c_1120_0710"
+   ],
+   "script": "hi-Latn",
+   "type": "temporal"
+  },
+  {
+   "id": "e07",
+   "q": "abhi thodi der pehle main kya bol rahi thi?",
+   "gold": [
+    "c_1121_1815"
+   ],
+   "script": "hi-Latn",
+   "type": "episodic"
+  },
+  {
+   "id": "e08",
+   "q": "What did Lakshmi say on the phone this morning?",
+   "gold": [
+    "c_1121_1010"
+   ],
+   "script": "en",
+   "type": "temporal"
+  },
+  {
+   "id": "e09",
+   "q": "Which song did you play this evening?",
+   "gold": [
+    "c_1121_1745"
+   ],
+   "script": "en",
+   "type": "temporal"
+  },
+  {
+   "id": "e10",
+   "q": "What was that message about the electricity?",
+   "gold": [
+    "c_1121_0820"
+   ],
+   "script": "en",
+   "type": "episodic"
+  },
+  {
+   "id": "e11",
+   "q": "dopahar mein jo dawai ki patti dikhayi thi, woh kya thi?",
+   "gold": [
+    "c_1121_1230"
+   ],
+   "script": "hi-Latn",
+   "type": "temporal"
+  },
+  {
+   "id": "e12",
+   "q": "How much did I spend at the market today?",
+   "gold": [
+    "c_1121_1710"
+   ],
+   "script": "en",
+   "type": "temporal"
+  },
+  {
+   "id": "e13",
+   "q": "कल शाम मैंने अनु की कौन सी फ़ोटो देखी थी?",
+   "gold": [
+    "c_1120_1630"
+   ],
+   "script": "hi-Deva",
+   "type": "temporal"
+  },
+  {
+   "id": "e14",
+   "q": "What did you tell me to eat for Ekadashi yesterday?",
+   "gold": [
+    "c_1120_1130"
+   ],
+   "script": "en",
+   "type": "temporal"
+  },
+  {
+   "id": "e15",
+   "q": "Was my sugar okay when I felt dizzy?",
+   "gold": [
+    "c_1121_1815"
+   ],
+   "script": "en",
+   "type": "episodic"
+  },
+  {
+   "id": "e16",
+   "q": "Did I take my medicine?",
+   "gold": [
+    "c_1121_0905"
+   ],
+   "script": "en",
+   "type": "episodic"
+  },
+  {
+   "id": "e17",
+   "q": "Ravi ne aaj Savitri ki salary ke baare mein kya kaha?",
+   "gold": [
+    "c_1121_1430"
+   ],
+   "script": "hi-Latn",
+   "type": "temporal"
+  },
+  {
+   "id": "e18",
+   "q": "What were we talking about?",
+   "gold": [
+    "c_1121_1815"
+   ],
+   "script": "en",
+   "type": "episodic"
+  }
+ ]
+}

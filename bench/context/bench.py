@@ -5,6 +5,8 @@
     uv run python ../bench/context/bench.py locomo     # LoCoMo retrieval recall (downloads locomo10.json to server/data/bench)
     uv run --env-file ../.env python ../bench/context/bench.py qa   # answer accuracy, OpenAI reader + judge
     uv run python ../bench/context/bench.py scale      # latency vs namespace size; tenant switching
+    uv run python ../bench/context/bench.py episodic   # 'what did we do this morning': 2-day conversation log
+    uv run python ../bench/context/bench.py tenants    # two tenants in one engine: isolation + switch latency
     CONTEXT_EMBEDDER=gemma uv run python ../bench/context/bench.py maga   # same with embeddinggemma-300m
 
 Writes bench/context/results/<set>_<embedder>.json; charts.py turns them into PNGs and RESULTS.md.
@@ -45,8 +47,9 @@ def pct(xs, p):
 def gen_keywords():
     from context.extract import call
     d = json.load(open(SEED))
+    recent = json.load(open(HERE / "data/amma_recent.json"))
     have = json.load(open(KW)) if KW.exists() else {}
-    todo = [it for it in d["items"] if it["key"] not in have]
+    todo = [it | {"kind": it.get("kind", "episode")} for it in d["items"] + recent["items"] if it["key"] not in have]
 
     def one(it):
         out = call("amma", it["kind"], it["text"], datetime.fromisoformat(it["ts"]).timestamp(), [])
@@ -91,20 +94,20 @@ def keys(pack):
     return [i.source.split(":", 1)[1] for i in pack.items]
 
 
-def evaluate(eng, qs, now, budget=800, reps=1, **kw):
+def evaluate(eng, qs, now, budget=800, reps=1, tenant="bench", user="amma", **kw):
     rows, lat = [], []
-    ns = eng.ns("bench", "amma")
+    ns = eng.ns(tenant, user)
     for rep in range(reps):
         for q in qs:
             ns.memo.clear()
             embedder().query.cache_clear()
-            p = eng.retrieve_sync("bench", "amma", q["q"], budget, now=now, **kw)
+            p = eng.retrieve_sync(tenant, user, q["q"], budget, now=now, **kw)
             lat.append(p.ms)
             if rep:
                 continue
             got, gold = keys(p), set(q["gold"])
             hit = gold & set(got)
-            rows.append({"id": q["id"], "script": q["script"], "type": q["type"], "tokens": p.tokens,
+            rows.append({"id": q["id"], "script": q.get("script", "en"), "type": q.get("type", "single"), "tokens": p.tokens,
                          "n": len(got), "recall": len(hit) / len(gold) if gold else None,
                          "precision": len(hit) / len(got) if (got and gold) else None,
                          "route_none": p.trace.get("route") == "none", "got": got})
@@ -116,6 +119,7 @@ def evaluate(eng, qs, now, budget=800, reps=1, **kw):
         "tokens": st.mean(r["tokens"] for r in scored),
         "items": st.mean(r["n"] for r in scored),
         "p50": pct(lat, 50), "p95": pct(lat, 95), "lat": lat,
+        "trace": [r["got"] for r in rows],
         "none_routed": sum(r["route_none"] for r in rows if r["type"] == "none"),
         "none_total": sum(r["type"] == "none" for r in rows),
         "false_none": sum(r["route_none"] for r in scored),
@@ -135,9 +139,9 @@ def maga():
     for B in (300, 600, 1200):
         S[f"ours@{B}"] = evaluate(eng, qs, now, B, reps=5)
     for k in (1, 3, 5, 10):
-        S[f"ours-k@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, k=k)
-        S[f"vector@{k}"] = evaluate(eng, qs, now, 10**6, channels=("dense",), profile=False, priors=False, k=k, reps=5 if k == 5 else 1)
-        S[f"keyword@{k}"] = evaluate(eng, qs, now, 10**6, channels=("bm25",), profile=False, priors=False, k=k, reps=5 if k == 5 else 1)
+        S[f"ours-k@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, k=k)
+        S[f"vector@{k}"] = evaluate(eng, qs, now, 10**6, channels=("dense",), profile=False, recent=0, priors=False, k=k, reps=5 if k == 5 else 1)
+        S[f"keyword@{k}"] = evaluate(eng, qs, now, 10**6, channels=("bm25",), profile=False, recent=0, priors=False, k=k, reps=5 if k == 5 else 1)
     # full context: every item, every time
     ns = eng.ns("bench", "amma")
     ns.fresh()
@@ -153,9 +157,9 @@ def maga():
     eng2, _ = seed(WORK / f"maga_{EMB}_noalias", aliases=False)
     for k in (3, 5):
         for ch in chans:
-            S[f"-{ch}@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, k=k, channels=tuple(c for c in chans if c != ch))
-        S[f"-priors@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, k=k, priors=False)
-        S[f"-aliases@{k}"] = evaluate(eng2, qs, now, 10**6, profile=False, k=k)
+            S[f"-{ch}@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, k=k, channels=tuple(c for c in chans if c != ch))
+        S[f"-priors@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, k=k, priors=False)
+        S[f"-aliases@{k}"] = evaluate(eng2, qs, now, 10**6, profile=False, recent=0, k=k)
     for c in (0.2, 0.3, 0.5, 0.6):  # the cut is the recall-vs-tokens knob (default 0.4)
         S[f"cut {c}"] = evaluate(eng, qs, now, 800, cut=c)
     # speed tricks: a memoized pack (prefetch on a partial transcript hit) and a cold namespace (new process view)
@@ -237,15 +241,15 @@ def locomo():
         qs = [q for q in qs if q["gold"]]
         convs.append((user, last + DAY_S, qs))
     ingest_s = time.perf_counter() - t
-    systems = {"ours-k@5": dict(profile=False, k=5), "ours-k@10": dict(profile=False, k=10),
+    systems = {"ours-k@5": dict(profile=False, recent=0, k=5), "ours-k@10": dict(profile=False, recent=0, k=10),
                "ours@800": dict(), "ours@2400": dict(budget=2400),
                "cut 0.2": dict(cut=0.2), "cut 0.3": dict(cut=0.3), "cut 0.6": dict(cut=0.6),
-               "vector@5": dict(channels=("dense",), profile=False, priors=False, k=5),
-               "vector@10": dict(channels=("dense",), profile=False, priors=False, k=10),
-               "keyword@5": dict(channels=("bm25",), profile=False, priors=False, k=5),
-               "keyword@10": dict(channels=("bm25",), profile=False, priors=False, k=10),
-               "ours-k@10 -graph": dict(profile=False, k=10, channels=("dense", "bm25", "entity", "time")),
-               "ours-k@10 -priors": dict(profile=False, k=10, priors=False)}
+               "vector@5": dict(channels=("dense",), profile=False, recent=0, priors=False, k=5),
+               "vector@10": dict(channels=("dense",), profile=False, recent=0, priors=False, k=10),
+               "keyword@5": dict(channels=("bm25",), profile=False, recent=0, priors=False, k=5),
+               "keyword@10": dict(channels=("bm25",), profile=False, recent=0, priors=False, k=10),
+               "ours-k@10 -graph": dict(profile=False, recent=0, k=10, channels=("dense", "bm25", "entity", "time")),
+               "ours-k@10 -priors": dict(profile=False, recent=0, k=10, priors=False)}
     res = {"embedder": EMB, "ingest_s": ingest_s, "n_turns": sum(eng.ns("locomo", u).db.execute("select count(*) from fact").fetchone()[0] for u, _, _ in convs),
            "n_questions": sum(len(q) for _, _, q in convs), "systems": {}}
     for name, kw in systems.items():
@@ -338,8 +342,8 @@ def qa():
     ns.fresh()
     full = "\n".join(f"- [{ns.kind[f]}] {eng._item(ns, f, 0).text}" for f in range(len(ns.ids)))
     full_t = max(1, len(full) // 4)
-    systems = {"ours@800": dict(), "vector@5": dict(channels=("dense",), profile=False, priors=False, k=5),
-               "keyword@5": dict(channels=("bm25",), profile=False, priors=False, k=5)}
+    systems = {"ours@800": dict(), "vector@5": dict(channels=("dense",), profile=False, recent=0, priors=False, k=5),
+               "keyword@5": dict(channels=("bm25",), profile=False, recent=0, priors=False, k=5)}
     for name, kw in systems.items():
         if not want(name):
             continue
@@ -367,8 +371,8 @@ def qa():
                 pool.append((ci, q, last))
     rnd = random.Random(0)
     pick = [x for cat in CATS for x in rnd.sample([p for p in pool if p[1]["category"] == cat], 25)]
-    systems = {"ours@800": dict(), "ours-k@10": dict(profile=False, k=10),
-               "vector@10": dict(channels=("dense",), profile=False, priors=False, k=10)}
+    systems = {"ours@800": dict(), "ours-k@10": dict(profile=False, recent=0, k=10),
+               "vector@10": dict(channels=("dense",), profile=False, recent=0, priors=False, k=10)}
     for name, kw in systems.items():
         if not want(name):
             continue
@@ -460,5 +464,94 @@ def scale():
     shutil.rmtree(root, ignore_errors=True)
 
 
+def put(eng, tenant, user, items, kw=None):
+    """Write items as the live path would after background enrichment (keywords from the cached LLM run)."""
+    for it in items:
+        meta = dict(it.get("meta") or {}) | {"id": it["key"], "ts": it["ts"], "importance": it.get("importance")}
+        if kw and it["key"] in kw:
+            meta["keywords"] = kw[it["key"]]["keywords"]
+        eng.write_sync(tenant, user, it["text"], it.get("kind", "episode"), meta)
+
+
+def episodic():
+    """Episodic/temporal recall: 2 days of Maga conversations (with actions) on top of the 2-week seed."""
+    eng, _ = seed(WORK / f"episodic_{EMB}")
+    d = json.load(open(HERE / "data/amma_recent.json"))
+    put(eng, "bench", "amma", d["items"], json.load(open(KW)) if "--no-keywords" not in sys.argv else None)
+    now = datetime.fromisoformat(d["now"]).timestamp()
+    qs = d["questions"]
+    chans = ("dense", "bm25", "entity", "graph", "time")
+    systems = {"ours@800": dict(reps=5), "-recent block": dict(recent=0), "-time": dict(channels=chans[:4]),
+               "-recent -time": dict(recent=0, channels=chans[:4]),
+               "vector@5": dict(budget=10**6, channels=("dense",), profile=False, recent=0, priors=False, k=5, reps=5),
+               "keyword@5": dict(budget=10**6, channels=("bm25",), profile=False, recent=0, priors=False, k=5)}
+    res = {"embedder": EMB, "n_questions": len(qs), "systems": {}}
+    print(f"{'system':16s} recall  hit  prec  tokens items  p50ms  p95ms")
+    for name, kw in systems.items():
+        kw = dict(kw)
+        r = evaluate(eng, qs, now, kw.pop("budget", 800), **kw)
+        res["systems"][name] = r
+        print(f"{name:16s} {r['recall']:.3f} {r['hit']:.3f} {r['precision']:.3f} {r['tokens']:6.0f} {r['items']:5.1f} "
+              f"{r['p50']:6.2f} {r['p95']:6.2f}")
+    for row in res["systems"]["ours@800"]["rows"]:
+        if row["recall"] < 1:
+            print("  miss", row["id"], row["recall"], row["got"][:8])
+    OUT.mkdir(exist_ok=True)
+    json.dump(res, open(OUT / f"episodic_{EMB}.json", "w"), ensure_ascii=False, indent=1)
+
+
+def tenants():
+    """Two tenants in one engine (Maga's elder and a kirana-shop assistant), both with user id 'amma':
+    isolation checked on every query, plus the cost of switching between them."""
+    eng, d = seed(WORK / f"tenants_{EMB}")
+    shop = json.load(open(HERE / "data/shop_seed.json"))
+    put(eng, "shop", "amma", shop["items"])
+    now = datetime.fromisoformat(shop["now"]).timestamp()
+    maga_keys = {it["key"] for it in d["items"]}
+    shop_keys = {it["key"] for it in shop["items"]}
+    mq = [q for q in d["questions"] if q["gold"]]
+    leaks, checked = 0, 0
+    # every question asked in BOTH tenants: answers may only come from the asking tenant
+    for q in mq + shop["questions"]:
+        for tenant, own in (("bench", maga_keys), ("shop", shop_keys)):
+            got = set(keys(eng.retrieve_sync(tenant, "amma", q["q"], 800, now=now)))
+            leaks += len(got - own)
+            checked += 1
+    shop_r = evaluate(eng, shop["questions"], now, 800, tenant="shop", user="amma")
+    # switch latency: alternate tenants on every query vs stay in one; warm LRU, caches cleared per query
+    def run(order):
+        lat = []
+        for i, (tenant, q) in enumerate(order):
+            eng.ns(tenant, "amma").memo.clear()
+            embedder().query.cache_clear()
+            lat.append(eng.retrieve_sync(tenant, "amma", q, 800, now=now).ms)
+        return lat
+    sq = [q["q"] for q in shop["questions"]]
+    mqs = [q["q"] for q in mq[:len(sq)]]
+    same = run([("bench", q) for q in mqs * 5] + [("shop", q) for q in sq * 5])
+    alt = run([x for pair in zip([("bench", q) for q in mqs * 5], [("shop", q) for q in sq * 5]) for x in pair])
+    cold = []
+    for i, q in enumerate(sq * 3):
+        e = Engine(eng.root, cache_size=1)
+        e.log = False
+        embedder().query.cache_clear()
+        cold.append(e.retrieve_sync("shop" if i % 2 else "bench", "amma", q, 800, now=now).ms)
+        e.ns("shop" if i % 2 else "bench", "amma").db.close()
+    res = {"queries_checked": checked, "leaked_items": leaks, "shop_recall": shop_r["recall"],
+           "shop_tokens": shop_r["tokens"], "files": sorted(str(p.relative_to(eng.root)) for p in eng.root.rglob("*.db")),
+           "same_tenant": {"p50": pct(same, 50), "p95": pct(same, 95)},
+           "alternating": {"p50": pct(alt, 50), "p95": pct(alt, 95)},
+           "cold_switch": {"p50": pct(cold, 50), "p95": pct(cold, 95)},
+           "example": {t: eng.retrieve_sync(t, "amma", "Call Ravi", 800, now=now).render() for t in ("bench", "shop")}}
+    OUT.mkdir(exist_ok=True)
+    json.dump(res, open(OUT / f"tenants_{EMB}.json", "w"), ensure_ascii=False, indent=1)
+    print(f"isolation: {checked} queries asked in both tenants, {leaks} items leaked across; files {res['files']}")
+    print(f"shop tenant recall {shop_r['recall']:.3f} at {shop_r['tokens']:.0f} tokens")
+    for k in ("same_tenant", "alternating", "cold_switch"):
+        print(f"{k:12s} p50 {res[k]['p50']:.2f} ms p95 {res[k]['p95']:.2f} ms")
+    print("'Call Ravi' in each tenant:\n" + "\n".join(f"[{t}]\n{v}" for t, v in res["example"].items()))
+
+
 if __name__ == "__main__":
-    {"keywords": gen_keywords, "maga": maga, "locomo": locomo, "qa": qa, "scale": scale}[sys.argv[1]]()
+    {"keywords": gen_keywords, "maga": maga, "locomo": locomo, "qa": qa, "scale": scale, "episodic": episodic,
+     "tenants": tenants}[sys.argv[1]]()

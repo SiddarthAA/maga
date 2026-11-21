@@ -97,7 +97,18 @@ ACK = _fset("""thank thanks you ok okay haan ha han hmm theek thik hai accha ach
 WEEKDAYS = {t: i for i, ws in enumerate(["monday somvar", "tuesday mangalvar", "wednesday budhvar", "thursday guruvar",
                                          "friday shukravar", "saturday shanivar", "sunday ravivar itvar"])
             for t in _fset(ws)}
-T_YESTERDAY, T_TODAY = _fset("yesterday kal कल ನಿನ್ನೆ"), _fset("today aaj tonight morning आज ಇವತ್ತು")
+T_YESTERDAY, T_TODAY = _fset("yesterday kal कल ನಿನ್ನೆ"), _fset("today aaj tonight आज ಇವತ್ತು")
+T_JUST = _fset("abhi abi just earlier recently अभी थोड़ी")
+T_HABIT = _fset("every daily roz roj rozana har usually always हर रोज़ रोज रोजाना")
+# part of the day -> (start hour, end hour) on the chosen day; night runs past midnight
+PARTS = {t: hours for words, hours in [("morning subah subha savere सुबह सवेरे ಬೆಳಿಗ್ಗೆ", (4, 12)),
+                                       ("afternoon dopahar dupahar दोपहर ಮಧ್ಯಾಹ್ನ", (12, 16)),
+                                       ("evening shaam sham शाम ಸಂಜೆ", (16, 21)),
+                                       ("night tonight raat rat रात ರಾತ್ರಿ", (19, 28))] for t in _fset(words)}
+# conversational/episodic cues: the query is about what happened, so the recent-episodes block rides along
+EPISODIC = _fset("""did happened said saying told talked talk talking doing conversation discuss earlier before remember
+ was were maine humne hamne kiya hua bola boli kaha kahi baat pehle abhi suna dekha tha thi मैंने हमने किया कहा
+ बोला बोली बात पहले अभी हुआ सुना देखा था थी""")
 T_LAST, T_TIME, T_WEEK = _fset("last pichli pichle पिछली पिछले"), _fset("time baar बार"), _fset("week hafte hafta हफ्ते सप्ताह")
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
 MONTH_WORDS = _fset("january february march april june july august september october november december")
@@ -126,36 +137,55 @@ def _safe(name: str) -> str:
     return name
 
 
-def time_range(toks: list[str], now: float, raw: str = "") -> tuple[float, float] | None:
+def time_range(toks: list[str], now: float, raw: str = "", episodic: bool = True) -> tuple[float, float] | None:
+    """Explicit time words -> [start, end) epoch window. Day words (aaj/kal/yesterday/Tuesday/14 Nov/October/
+    last week) combine with a part of the day (subah/morning, dopahar, shaam, raat/last night); "abhi"/"just now"
+    is the last 3 hours. Habitual phrasing ("every morning", "roz") has no window."""
+    s = set(toks)
+    if s & T_HABIT:
+        return None
     d = datetime.fromtimestamp(now)
     day0 = d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    s = set(toks)
-    if s & T_YESTERDAY:
-        return day0 - DAY, day0
-    if s & T_TODAY:
-        return day0, day0 + DAY
-    if s & T_LAST and s & T_TIME:  # "last time": recent, newest first
-        return now - 30 * DAY, now
-    if s & T_WEEK:
-        return day0 - 13 * DAY, now  # "last week" said on a Saturday can mean 13 days back
-    for t in toks:
-        if t in WEEKDAYS:
-            back = (d.weekday() - WEEKDAYS[t]) % 7 or 7
-            return day0 - back * DAY, day0 - (back - 1) * DAY
     tz = d.astimezone().tzinfo
-    for m in re.finditer(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3})|([a-z]{3})[a-z]*\s+(\d{1,2})", raw.lower()):
-        day, mon = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
-        if mon in MONTHS and 1 <= int(day) <= 31:
-            a = datetime(d.year, MONTHS[mon], int(day), tzinfo=tz).timestamp()
-            return a, a + DAY
-    for t in toks:  # a bare month: "in October"
-        if len(t) >= 3 and t[:3] in MONTHS and (t in MONTH_WORDS):
-            mo = MONTHS[t[:3]]
-            yr = d.year if mo <= d.month else d.year - 1
-            a = datetime(yr, mo, 1, tzinfo=tz)
-            b = datetime(yr + (mo == 12), mo % 12 + 1, 1, tzinfo=tz)
-            return a.timestamp(), b.timestamp()
-    return None
+    part = next((PARTS[t] for t in toks if t in PARTS), None)
+    day = None  # (start of a single day) or a full window
+    if s & T_YESTERDAY or (part == PARTS["night"] and s & T_LAST):  # "kal", "last night"
+        day = day0 - DAY
+    elif s & T_TODAY:
+        day = day0
+    elif s & T_LAST and s & T_TIME:  # "last time": recent, newest first
+        return now - 30 * DAY, now
+    elif s & T_WEEK:
+        return day0 - 13 * DAY, now  # "last week" said on a Saturday can mean 13 days back
+    elif s & T_JUST:
+        return now - 3 * 3600, now
+    else:
+        for t in toks:
+            if t in WEEKDAYS:
+                day = day0 - ((d.weekday() - WEEKDAYS[t]) % 7 or 7) * DAY
+                break
+    if day is None:
+        for m in re.finditer(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3})|([a-z]{3})[a-z]*\s+(\d{1,2})", raw.lower()):
+            dd, mon = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+            if mon in MONTHS and 1 <= int(dd) <= 31:
+                day = datetime(d.year, MONTHS[mon], int(dd), tzinfo=tz).timestamp()
+                break
+    if day is None and not part:
+        for t in toks:  # a bare month: "in October"
+            if len(t) >= 3 and t[:3] in MONTHS and (t in MONTH_WORDS):
+                mo = MONTHS[t[:3]]
+                yr = d.year if mo <= d.month else d.year - 1
+                a = datetime(yr, mo, 1, tzinfo=tz)
+                b = datetime(yr + (mo == 12), mo % 12 + 1, 1, tzinfo=tz)
+                return a.timestamp(), b.timestamp()
+        return None
+    if part:
+        if day is None and not (episodic or "this" in s):  # "raat ko kaunsi dawai": habitual, not last night
+            return None
+        if day is None:  # "subah kya kiya": this morning, or yesterday's if this morning hasn't started
+            day = day0 if day0 + part[0] * 3600 <= now else day0 - DAY
+        return day + part[0] * 3600, day + part[1] * 3600
+    return day, day + DAY
 
 
 @contextmanager
@@ -201,6 +231,8 @@ class NS:
             self.when = np.array([r[6] if r[6] is not None else r[5] for r in rows], np.float64)
             self.until = np.array([r[7] if r[7] is not None else np.inf for r in rows], np.float64)
             self.old = np.array([r[8] is not None for r in rows], bool)
+            self.episodes = sorted((f for f in range(len(rows)) if self.kind[f] == "episode" and not self.old[f]),
+                                   key=lambda f: -self.when[f])
             self.profile_rows = sorted((f for f in range(len(rows)) if self.kind[f] in PROFILE_KINDS and not self.old[f]),
                                        key=lambda f: (-self.imp[f], PROFILE_KINDS[self.kind[f]], f))
             self.E = (np.vstack([np.frombuffer(r[9], np.float32) for r in rows]) if rows
@@ -279,10 +311,11 @@ class NS:
         top = np.argpartition(-f, k)[:k] if len(f) > k else np.arange(len(f))
         return [int(i) for i in top[np.argsort(-f[top])] if f[i] > 0]
 
-    def in_window(self, rng: tuple[float, float], k: int = 50) -> list[int]:
+    def in_window(self, rng: tuple[float, float], now: float, k: int = 50) -> list[int]:
         a, b = rng
         rows = np.nonzero((self.when >= a) & (self.when < b))[0]
-        return sorted(rows.tolist(), key=lambda f: (self.kind[f] not in DATED, -self.when[f]))[:k]
+        rows = [f for f in rows.tolist() if self.kind[f] not in DATED or self.when[f] <= now]
+        return sorted(rows, key=lambda f: (self.kind[f] not in DATED, -self.when[f]))[:k]
 
 
 # --- the engine -------------------------------------------------------------------
@@ -335,13 +368,13 @@ class Engine:
     def retrieve_sync(self, tenant: str, user: str, query: str, budget_tokens: int = 800, *, now: float | None = None,
                       channels: tuple[str, ...] = CHANNELS, weights: dict | None = None, profile: bool = True,
                       cut: float = 0.4, k: int | None = None, profile_tokens: int = 150, rrf_k: int = 10, priors: bool = True,
-                      log: bool = True,
+                      recent: int = 2, recent_tokens: int = 160, log: bool = True,
                       session: str | None = None) -> ContextPack:
         t0 = time.perf_counter()
         ns = self.ns(tenant, user)
         now = time.time() if now is None else now
         toks = fold(query)
-        key = (tuple(toks), budget_tokens, channels, str(weights), profile, cut, k, rrf_k, priors, int(now // 60))
+        key = (tuple(toks), budget_tokens, channels, str(weights), profile, cut, k, rrf_k, priors, recent, int(now // 60))
         # ponytail: one lock per namespace serializes its reads (~ms each) so a reload never swaps arrays mid-query;
         # a read-write lock if one user ever needs parallel reads
         with ns.lock:
@@ -350,7 +383,7 @@ class Engine:
             trace: dict = {"memo": pack is not None}
             if pack is None and ns.ids:
                 pack = self._retrieve(ns, query, toks, budget_tokens, now, channels, weights or {}, profile, cut, k,
-                                      profile_tokens, rrf_k, priors, trace)
+                                      profile_tokens, rrf_k, priors, recent, recent_tokens, trace)
                 ns.memo[key] = pack
                 if len(ns.memo) > 16:
                     ns.memo.popitem(last=False)
@@ -365,7 +398,7 @@ class Engine:
         return pack
 
     def _retrieve(self, ns: NS, query, toks, budget, now, channels, weights, profile, cut, k, profile_tokens, rrf_k, priors,
-                  trace):
+                  recent, recent_tokens, trace):
         t = time.perf_counter
         a = t()
         if not [x for x in toks if x not in ACK]:  # "thank you", "haan theek hai": no lookup, profile only
@@ -377,9 +410,12 @@ class Engine:
         if "bm25" in channels:
             ranked["bm25"] = ns.bm25(toks)
         ents = ns.link(toks) if ("entity" in channels or "graph" in channels) else []
-        rng = time_range(toks, now, query) if "time" in channels else None
+        episodic = bool(set(toks) & EPISODIC)
+        rng = time_range(toks, now, query, episodic) if "time" in channels else None
         if rng:
-            ranked["time"] = ns.in_window(rng)
+            ranked["time"] = ns.in_window(rng, now)
+        elif episodic and "time" in channels:  # "did I take my medicine?": no time word, so lean on the last day
+            ranked["time"] = ns.in_window((now - DAY, now), now)
         b = t()
         if fut is not None:
             q = fut.result()
@@ -395,6 +431,7 @@ class Engine:
         trace["search_ms"] = (t() - a) * 1000
         trace["entities"] = [ns.ent_name[e] for e in ents]
         trace["time"] = rng is not None
+        trace["episodic"] = episodic
         # weighted RRF x priors
         score: dict[int, float] = defaultdict(float)
         for ch, rows in ranked.items():
@@ -424,6 +461,23 @@ class Engine:
                 ids.append(ns.ids[f])
                 used += n
                 taken.add(f)
+        if recent and (episodic or rng) and channels:  # the last conversations, compact, for "what did we do"
+            cap, got = min(recent_tokens, budget // 4), 0
+            for f in ns.episodes:
+                if got >= recent:
+                    break
+                if ns.when[f] > now:
+                    continue
+                it = self._item(ns, f, 1.0, compact=True)
+                n = _tokens(it.text)
+                if used + n > budget or n > cap:
+                    break
+                items.append(it)
+                ids.append(ns.ids[f])
+                used += n
+                got += 1
+                taken.add(f)
+            trace["recent"] = got
         order = sorted(score, key=lambda f: -score[f])
         top = score[order[0]] if order else 0
         nret = 0
@@ -451,13 +505,14 @@ class Engine:
         return pack
 
     @staticmethod
-    def _item(ns: NS, f: int, score: float) -> ContextItem:
-        text = ns.text[f]
+    def _item(ns: NS, f: int, score: float, compact: bool = False) -> ContextItem:
+        text = _compact(ns.text[f]) if compact else ns.text[f]
         if ns.kind[f] in DATED:
-            text = f"[{datetime.fromtimestamp(ns.when[f]):%a %d %b}] {text}"
+            text = f"[{datetime.fromtimestamp(ns.when[f]):%a %d %b %H:%M}] {text}"
         if ns.old[f] or ns.until[f] < np.inf:
             text += f" (valid until {datetime.fromtimestamp(ns.until[f]):%d %b %Y})" if ns.until[f] < np.inf else " (outdated)"
-        return ContextItem(text=text, kind=ns.kind[f], source=ns.src[f] or f"fact:{ns.ids[f]}", score=round(float(score), 4))
+        return ContextItem(text=text, kind="recent " + ns.kind[f] if compact else ns.kind[f],
+                           source=ns.src[f] or f"fact:{ns.ids[f]}", score=round(float(score), 4))
 
     # --- write path ---
     def write_sync(self, tenant: str, user: str, text: str, kind: str = "episode", meta: dict | None = None) -> int:
@@ -502,6 +557,7 @@ class Engine:
                 self._entity(db, name, "person", extra + (parts if len(parts) > 1 or parts != fold(name) else []), fid)
             for n in names:
                 self._entity(db, n, None, (), fid)
+            self._link_mentions(db, fid, text)
             for s, rel, d in meta.get("relations") or []:
                 db.execute("insert into edge(src, rel, dst, fact) values(?,?,?,?)",
                            (self._entity(db, s), rel, self._entity(db, d), fid))
@@ -517,6 +573,21 @@ class Engine:
                            (time.time(), f"{kind}:{meta_id}")).rowcount
             ns.dirty = True
         return n
+
+    @staticmethod
+    def _link_mentions(db, fid: int, text: str) -> None:
+        """Link a fact to every known entity whose name (or a word of it) appears in the text, so an episode like
+        'Called Lakshmi' joins Lakshmi's graph at write time, before any LLM runs. Relation words ('beta') stay
+        query-side only: in text they mislink ('haan beta')."""
+        toks = fold(text)
+        spans = list({" ".join(toks[i:i + n]) for n in (1, 2, 3) for i in range(len(toks) - n + 1)} - STOP)
+        for i in range(0, len(spans), 900):
+            chunk = spans[i:i + 900]
+            for norm, eid, name in db.execute("select a.norm, e.id, e.name from alias a join entity e on e.id = a.entity"
+                                              f" where a.norm in ({','.join('?' * len(chunk))})", chunk):
+                nm = fold(name)
+                if norm == " ".join(nm) or (norm in nm and len(norm) > 2 and norm not in TITLES):
+                    db.execute("insert or ignore into mention(entity, fact) values(?,?)", (eid, fid))
 
     @staticmethod
     def _entity(db, name: str, type_: str | None = None, aliases=(), fact: int | None = None) -> int:
@@ -549,6 +620,16 @@ class Engine:
             enrich(self, tenant, user, fid)
         except Exception as e:  # background: never take the turn down, but leave a trace
             mark(f"{tenant}/{user}", "context_write_error", 0, error=repr(e)[:200])
+
+
+def _compact(text: str, limit: int = 300) -> str:
+    """One conversation in ~75 tokens: her lines and the actions first, Maga's replies only if room is left."""
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    if len(" | ".join(lines)) <= limit:
+        return " | ".join(lines)
+    keep = [x for x in lines if not x.lower().startswith("maga:")]
+    out = " | ".join(x[:120] for x in keep)
+    return out if len(out) <= limit else out[:limit - 3].rstrip() + "..."
 
 
 def _describe(user: str, kind: str, meta: dict) -> str:

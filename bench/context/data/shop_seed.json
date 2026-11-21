@@ -1,0 +1,30 @@
+{
+ "note": "Second tenant for the multi-tenant demo: a kirana-shop assistant. Same engine, same user id 'amma' (the shop owner is also called Amma), different tenant.",
+ "tenant": "shop", "user": "amma", "now": "2026-11-21T18:30:00+05:30",
+ "items": [
+  {"key": "s_ravi_udhaar", "kind": "person", "ts": "2026-11-18T19:00:00+05:30", "text": "Ravi Kumar from house no. 14 is a regular customer; he owes 1,250 rupees on credit (udhaar) and promised to pay on the 1st.", "meta": {"name": "Ravi Kumar", "relation": "customer", "phone": "+91 90000 22014", "entities": ["Ravi Kumar"]}},
+  {"key": "s_meena_udhaar", "kind": "person", "ts": "2026-11-19T19:00:00+05:30", "text": "Meena from the corner flat owes 430 rupees for rice and oil bought on credit.", "meta": {"name": "Meena", "relation": "customer", "entities": ["Meena"]}},
+  {"key": "s_supplier_parle", "kind": "person", "ts": "2026-11-01T10:00:00+05:30", "text": "Suresh is the biscuit supplier (Parle-G, Good Day); he delivers every Monday morning.", "meta": {"name": "Suresh", "relation": "supplier", "phone": "+91 90000 33001", "entities": ["Suresh", "Parle-G"]}},
+  {"key": "s_supplier_dal", "kind": "person", "ts": "2026-11-01T10:00:00+05:30", "text": "Gupta Traders supply dal, rice and atta; they deliver on Thursdays and must be paid by UPI on delivery.", "meta": {"name": "Gupta Traders", "relation": "supplier", "entities": ["Gupta Traders"]}},
+  {"key": "s_price_toor", "kind": "fact", "ts": "2026-11-15T09:00:00+05:30", "text": "Toor dal sells at 160 rupees per kg.", "meta": {"entities": ["Toor dal"]}},
+  {"key": "s_price_rice", "kind": "fact", "ts": "2026-11-15T09:00:00+05:30", "text": "Sona Masoori rice sells at 62 rupees per kg; the 25 kg bag is 1,450 rupees.", "meta": {"entities": ["Sona Masoori rice"]}},
+  {"key": "s_price_oil", "kind": "fact", "ts": "2026-11-15T09:00:00+05:30", "text": "Sunflower oil (1 litre pouch) sells at 145 rupees.", "meta": {"entities": ["Sunflower oil"]}},
+  {"key": "s_stock_parle", "kind": "fact", "ts": "2026-11-21T11:00:00+05:30", "text": "Parle-G biscuits are out of stock until Suresh's Monday delivery.", "meta": {"entities": ["Parle-G", "Suresh"]}},
+  {"key": "s_stock_maggi", "kind": "fact", "ts": "2026-11-21T11:00:00+05:30", "text": "Maggi noodles: 3 cartons in stock in the back room.", "meta": {"entities": ["Maggi"]}},
+  {"key": "s_hours", "kind": "routine", "ts": "2026-11-01T10:00:00+05:30", "text": "The shop opens at 7 am and closes at 9.30 pm, with a lunch break from 1.30 to 3 pm.", "meta": {}},
+  {"key": "s_upi", "kind": "fact", "ts": "2026-11-01T10:00:00+05:30", "text": "Customers pay by UPI to the shop's PhonePe QR on the counter; the UPI name is Amma Kirana Stores.", "meta": {}},
+  {"key": "s_milk", "kind": "routine", "ts": "2026-11-01T10:00:00+05:30", "text": "Nandini milk packets arrive at 6 am every day; 40 packets of toned milk and 20 of full cream.", "meta": {"entities": ["Nandini milk"]}},
+  {"key": "s_ep_1121_ravi", "kind": "episode", "ts": "2026-11-21T17:00:00+05:30", "text": "Conversation at 2026-11-21 17:00:\namma: Ravi Kumar took 2 kg toor dal and a litre of oil on credit.\nMaga: ठीक है अम्मा, रवि कुमार का उधार अब 1,715 रुपये हो गया।", "meta": {"entities": ["Ravi Kumar"]}},
+  {"key": "s_ep_1121_gupta", "kind": "episode", "ts": "2026-11-21T12:00:00+05:30", "text": "Conversation at 2026-11-21 12:00:\namma: Gupta Traders called, the dal delivery is delayed to Friday.\nMaga: नोट कर लिया अम्मा, दाल की डिलीवरी शुक्रवार को आएगी।", "meta": {"entities": ["Gupta Traders"]}}
+ ],
+ "questions": [
+  {"id": "s01", "q": "How much does Ravi owe now?", "gold": ["s_ep_1121_ravi", "s_ravi_udhaar"]},
+  {"id": "s02", "q": "What is the price of toor dal?", "gold": ["s_price_toor"]},
+  {"id": "s03", "q": "When does the biscuit supplier come?", "gold": ["s_supplier_parle"]},
+  {"id": "s04", "q": "Is Maggi in stock?", "gold": ["s_stock_maggi"]},
+  {"id": "s05", "q": "Meena ka udhaar kitna hai?", "gold": ["s_meena_udhaar"]},
+  {"id": "s06", "q": "When is the dal delivery coming?", "gold": ["s_ep_1121_gupta"]},
+  {"id": "s07", "q": "What time does the shop close?", "gold": ["s_hours"]},
+  {"id": "s08", "q": "Call Ravi.", "gold": ["s_ravi_udhaar"]}
+ ]
+}
