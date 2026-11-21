@@ -35,10 +35,10 @@ export default function History() {
           <ul className="rows mt-2">{shown.map((a) => {
             const Icon = isScam(a) ? ShieldAlert : a.severity === "info" ? Info : TriangleAlert;
             return (
-              <li key={a.id} className="flex gap-3 py-3">
+              <li key={a.id} className="flex flex-wrap gap-3 py-3 sm:flex-nowrap">
                 <Icon className={cn("mt-0.5 size-4 shrink-0", a.severity === "info" ? "text-muted-foreground" : "text-bad")} aria-hidden />
-                <div className="min-w-0 flex-1"><p>{a.text}</p><p className="text-[13px] text-muted-foreground">{name(a.user)}, {dayName(a.ts)} at {clock(a.ts)}{a.acked ? ", seen" : ""}</p></div>
-                {!a.acked && <button className="h-9 shrink-0 rounded-full px-3 text-[13px] font-medium ring-1 ring-border hover:bg-secondary" onClick={() => ack(a)}>Mark as seen</button>}
+                <div className="min-w-0 flex-1 basis-[calc(100%-2rem)] sm:basis-auto"><p>{a.text}</p><p className="text-[13px] text-muted-foreground">{name(a.user)}, {dayName(a.ts)} at {clock(a.ts)}{a.acked ? ", seen" : ""}</p></div>
+                {!a.acked && <button className="ml-7 h-9 shrink-0 rounded-full px-3 text-[13px] font-medium ring-1 ring-border hover:bg-secondary sm:ml-0" onClick={() => ack(a)}>Mark as seen</button>}
               </li>
             );
           })}</ul>

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Car, Check, LoaderCircle, Pill, PlayCircle, ShoppingBasket } from "lucide-react";
 import {
-  answerTask, clock, getTask, listTasks, LIVE, normOnboarding, startTask, api, useParents,
+  answerTask, clock, getTask, listTasks, LIVE, normOnboarding, api, useParents,
   type OnboardStep, type Parent, type Task,
 } from "@/lib/maga";
 import { cn } from "@/lib/utils";
@@ -135,10 +135,12 @@ export function FamilyTasks({ p }: { p: Parent }) {
   const send = async () => {
     if (!expert) { setErr("Say what kind of help it is: a ride, something to play, a medicine reminder or groceries."); return; }
     setErr(""); setSending(true);
-    const r = await startTask(p.id, expert, text.trim());
+    // fetch directly so the backend's own reason (e.g. her phone is offline) reaches the son
+    const res = await fetch(`/api/v1/tenants/maga/users/${p.id}/tasks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expert, request: text.trim(), asker: "siddarth" }) }).catch(() => null);
+    const body = await res?.json().catch(() => null);
     setSending(false);
-    const id = r && ("task" in r ? r.task : (r as Task).id);
-    if (!id) { setErr(`Couldn't reach ${p.name}'s phone through the backend. Check that it's running, then try again.`); return; }
+    const id = res?.ok && body ? (body.task ?? body.id) : null;
+    if (!id) { setErr(typeof body?.detail === "string" ? `${body.detail}.` : `Couldn't reach ${p.name}'s phone through the backend. Check that it's running, then try again.`); return; }
     setActive(id); setText(""); setPicked(null); loadRecent();
   };
 

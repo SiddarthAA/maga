@@ -135,8 +135,6 @@ export type Task = {
   steps: { ts: number; text: string }[]; approval?: { question: string; detail?: string; fare?: string | number }; result?: unknown; error?: string;
 };
 export const LIVE: TaskState[] = ["queued", "running", "needs_approval"];
-export const startTask = (user: string, expert: string, request: string) =>
-  api<{ task: string } | Task>(`/users/${user}/tasks`, "POST", { expert, request, asker: "siddarth" });
 export const getTask = (id: string) => api<Task>(`/v1/tasks/${encodeURIComponent(id)}`);
 export const answerTask = (id: string, approved: boolean) => api(`/v1/tasks/${encodeURIComponent(id)}/approve`, "POST", { approved });
 export const listTasks = (user: string, limit = 6) => api<Task[]>(`/users/${user}/tasks?limit=${limit}`);
@@ -146,12 +144,13 @@ export type OnboardStep = { key: string; label: string; done: boolean };
 const OB_LABEL: Record<string, string> = {
   mic: "Microphone", microphone: "Microphone", accessibility: "Screen help", screen: "Screen help", screen_help: "Screen help",
   notifications: "Notifications", notification: "Notifications", overlay: "Show over other apps", show_over_apps: "Show over other apps",
-  voice_test: "Voice test", voice: "Voice test",
+  voice_test: "Voice test", test_voice: "Voice test", voice: "Voice test",
 };
 export function normOnboarding(raw: unknown): OnboardStep[] | null {
   if (!raw || typeof raw !== "object") return null;
-  const list: unknown[] = Array.isArray(raw) ? raw : Array.isArray((raw as { steps?: unknown[] }).steps) ? (raw as { steps: unknown[] }).steps
-    : Object.entries(raw as Record<string, unknown>).map(([key, v]) => ({ key, done: typeof v === "object" && v ? (v as { done?: boolean }).done : v }));
+  const inner = (raw as { steps?: unknown }).steps ?? raw; // {steps: [...] | {key: bool}} or the list/map itself
+  const list: unknown[] = Array.isArray(inner) ? inner
+    : Object.entries(inner as Record<string, unknown>).map(([key, v]) => ({ key, done: typeof v === "object" && v ? (v as { done?: boolean }).done : v }));
   return list.map((x) => {
     const r = x as { key?: string; name?: string; label?: string; done?: unknown; ok?: unknown };
     const key = String(r.key ?? r.name ?? "");
