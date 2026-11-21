@@ -14,7 +14,6 @@ import base64
 import json
 import logging
 import os
-import random
 import time
 from contextlib import AsyncExitStack, aclosing
 from typing import AsyncIterator
@@ -28,7 +27,7 @@ from sarvamai.types.realtime_ping import RealtimePing
 from core.contracts import Lang, Transcript
 from core.latency import mark
 
-from .common import ACKS, LOUD, cache_path, ends_with_filler, peak, split_clauses
+from .common import LOUD, ClauseTTS, ends_with_filler, peak
 
 log = logging.getLogger("voice.sarvam")
 CHUNK = 3200       # 100 ms at 16 kHz s16le: Sarvam's recommended frame
@@ -174,49 +173,20 @@ def _join(a: str | None, b: str) -> str:
     return f"{a} {b}".strip() if a else b
 
 
-class SarvamTTS:
+class SarvamTTS(ClauseTTS):
+    name = "sarvam"
+
     def __init__(self):
         self.client = _client()
         self.model = os.environ.get("TTS_MODEL", "bulbul:v4-flash")
         self.voice = os.environ.get("TTS_VOICE", "shubh_enhi_companion")
         self.pace = float(os.environ.get("TTS_PACE", "1.0"))  # calibration knob: slower can help elderly ears
+        if os.environ.get("TTS_FALLBACK", "aws") == "aws":   # a failed Sarvam clause is spoken by Polly instead
+            from .aws import PollyTTS
+            self.fallback = PollyTTS()
 
-    async def stream(self, text: AsyncIterator[str], lang: Lang, voice: str | None = None,
-                     session: str = "voice") -> AsyncIterator[bytes]:
-        """LLM text chunks in; 16 kHz mono s16le PCM out. Text is drained eagerly (so the caller's LLM stream and
-        tool calls aren't held up) and spoken clause by clause; the first clause goes out as soon as it's complete."""
-        voice = voice or self.voice
-        q: asyncio.Queue = asyncio.Queue()
-
-        async def drain():
-            try:
-                async for clause in split_clauses(text):
-                    await q.put((clause, time.perf_counter()))
-            finally:
-                await q.put(None)
-
-        task = asyncio.create_task(drain())
-        first = True
-        try:
-            while (item := await q.get()) is not None:
-                clause, t0 = item
-                async with aclosing(self._synth(clause, lang, voice)) as audio:  # barge-in closes the HTTP stream
-                    async for pcm in audio:
-                        if first:
-                            mark(session, "tts_first_byte", (time.perf_counter() - t0) * 1000, provider="sarvam",
-                                 model=self.model, chars=len(clause))
-                            first = False
-                        yield pcm
-            await task  # re-raise if the text iterator failed
-        finally:
-            task.cancel()
-
-    async def _synth(self, text: str, lang: Lang, voice: str) -> AsyncIterator[bytes]:
-        path = cache_path("sarvam", self.model, voice, lang, self.pace, text)
-        if path.exists():
-            yield path.read_bytes()
-            return
-        out, carry = bytearray(), b""
+    async def _api(self, text: str, lang: Lang, voice: str) -> AsyncIterator[bytes]:
+        carry = b""
         async with aclosing(self.client.text_to_speech.convert_stream(
             text=text, language_code=lang, speaker=voice, model=self.model, pace=self.pace,
             speech_sample_rate=16000, output_audio_codec="linear16",
@@ -224,21 +194,11 @@ class SarvamTTS:
             async for b in chunks:
                 b, carry = _even(carry + b)
                 if b:
-                    out += b
                     yield b
-        path.write_bytes(bytes(out))  # only reached when the clause synthesized completely
-
-    async def ack(self, lang: Lang = "hi-IN", text: str | None = None) -> bytes:
-        """A short acknowledgement ('haan maa') as PCM. Instant (disk cache) once `warm()` ran."""
-        text = text or random.choice(ACKS.get(lang, ACKS["hi-IN"]))
-        return b"".join([b async for b in self._synth(text, lang, self.voice)])
 
     async def warm(self, lang: Lang = "hi-IN", phrases: list[str] | None = None) -> None:
-        """Open the TLS connection and pre-synthesize the acknowledgements (one API call each the first time ever,
-        free afterwards). Call once at startup."""
         await self.client._client_wrapper.httpx_client.httpx_client.get("https://api.sarvam.ai/")  # 404, warms TLS
-        for p in phrases or ACKS.get(lang, []):
-            await self.ack(lang, p)
+        await super().warm(lang, phrases)
 
 
 def _even(b: bytes) -> tuple[bytes, bytes]:
