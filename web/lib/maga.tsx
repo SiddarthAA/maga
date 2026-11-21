@@ -61,7 +61,7 @@ export const useParents = () => useContext(ParentCtx);
 export type Day = { meds: Med[]; doses: Dose[]; alerts: Alert[]; memories: Memory[]; settings: Settings };
 export async function loadDay(user: string, since: number): Promise<Day> {
   const [meds, doses, alerts, memories, settings] = await Promise.all([
-    api<Row<Med>[]>(`/users/${user}/profile/medications`), api<Dose[]>(`/users/${user}/doses?since=${since}`),
+    api<Row<Med>[]>(`/users/${user}/profile/medications`), api<Dose[]>(`/users/${user}/doses?since=${since - 3 * 3600}`),
     api<Alert[]>(`/alerts?since=${since}&user=${user}`), api<Memory[]>(`/users/${user}/memory?limit=80`),
     api<Settings>(`/users/${user}/settings`),
   ]);
@@ -71,15 +71,28 @@ export async function loadDay(user: string, since: number): Promise<Day> {
   };
 }
 export type Slot = { med: Med; time: string; status: "taken" | "missed" | "due" | "unmarked"; ts?: number };
-/** Each prescribed time today, matched with what the dose log says happened. */
-export function slots(day: Day, now = istNow().minutes): Slot[] {
+// Dose days follow the context engine (2dc0600): IST, and a dose belongs to the day it was due.
+const IST_OFF = 5.5 * 3600;
+const dayIdx = (ts: number) => Math.floor((ts + IST_OFF) / 86400);
+/** [due day, slot time] a dose belongs to: the nearest scheduled time on its day or the day before, logged up to 3 h early. */
+export function dueOf(ts: number, times: string[]): [number, string] | null {
+  let best: [number, number, string] | null = null;
+  for (const back of [0, 1]) for (const t of times) {
+    const gap = ts - ((dayIdx(ts) - back) * 86400 - IST_OFF + hhmm(t) * 60);
+    if (gap >= -3 * 3600 && (!best || Math.abs(gap) < Math.abs(best[0]))) best = [gap, dayIdx(ts) - back, t];
+  }
+  return best && [best[1], best[2]];
+}
+/** Each prescribed time today with the LATEST dose entry for that slot (a 'taken' after a 'missed' wins). */
+export function slots(day: Day, now = istNow().minutes, today = dayIdx(Date.now() / 1000)): Slot[] {
   const out: Slot[] = [];
   for (const med of day.meds) {
-    const events = day.doses.filter((d) => d.medication.toLowerCase().startsWith(med.name.toLowerCase())).sort((a, b) => a.ts - b.ts);
-    [...med.times].sort().forEach((time, i) => {
-      const e = events[i];
+    const mine = day.doses.filter((d) => d.medication.toLowerCase().startsWith(med.name.toLowerCase()));
+    for (const time of [...med.times].sort()) {
+      const e = mine.filter((d) => { const due = dueOf(d.ts, med.times); return due && due[0] === today && due[1] === time; })
+        .sort((a, b) => b.ts - a.ts)[0];
       out.push(e ? { med, time, status: e.status, ts: e.ts } : { med, time, status: hhmm(time) > now ? "due" : "unmarked" });
-    });
+    }
   }
   return out.sort((a, b) => hhmm(a.time) - hhmm(b.time));
 }
