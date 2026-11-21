@@ -4,6 +4,7 @@
     uv run python ../bench/context/bench.py maga       # Maga-CM set: ours vs vector/keyword top-k vs full context + ablations
     uv run python ../bench/context/bench.py locomo     # LoCoMo retrieval recall (downloads locomo10.json to server/data/bench)
     uv run --env-file ../.env python ../bench/context/bench.py qa   # answer accuracy, OpenAI reader + judge
+    uv run python ../bench/context/bench.py scale      # latency vs namespace size; tenant switching
     CONTEXT_EMBEDDER=gemma uv run python ../bench/context/bench.py maga   # same with embeddinggemma-300m
 
 Writes bench/context/results/<set>_<embedder>.json; charts.py turns them into PNGs and RESULTS.md.
@@ -143,15 +144,20 @@ def maga():
     full_tokens = sum(max(1, len(eng._item(ns, f, 0).text) // 4) for f in range(len(ns.ids)))
     S["full"] = {"recall": 1.0, "hit": 1.0, "precision": st.mean(len(q["gold"]) / len(ns.ids) for q in qs if q["gold"]),
                  "tokens": full_tokens, "items": len(ns.ids), "p50": 0.0, "p95": 0.0}
-    # ablations at the default budget (800, what backend sends)
+    # packing at the default budget (800, what backend sends)
     S["ours@800"] = evaluate(eng, qs, now, 800, reps=5)
-    for ch in ("dense", "bm25", "entity", "graph", "time"):
-        S[f"-{ch}"] = evaluate(eng, qs, now, 800, channels=tuple(c for c in ("dense", "bm25", "entity", "graph", "time") if c != ch))
     S["-profile"] = evaluate(eng, qs, now, 800, profile=False)
     S["-adaptive cut"] = evaluate(eng, qs, now, 800, cut=0.0)
+    # ranking ablations at a fixed 3 and 5 items (profile off), where a weaker ranking shows up as lost recall
+    chans = ("dense", "bm25", "entity", "graph", "time")
+    eng2, _ = seed(WORK / f"maga_{EMB}_noalias", aliases=False)
+    for k in (3, 5):
+        for ch in chans:
+            S[f"-{ch}@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, k=k, channels=tuple(c for c in chans if c != ch))
+        S[f"-priors@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, k=k, priors=False)
+        S[f"-aliases@{k}"] = evaluate(eng2, qs, now, 10**6, profile=False, k=k)
     for c in (0.2, 0.3, 0.5, 0.6):  # the cut is the recall-vs-tokens knob (default 0.4)
         S[f"cut {c}"] = evaluate(eng, qs, now, 800, cut=c)
-    S["-priors"] = evaluate(eng, qs, now, 800, priors=False)
     # speed tricks: a memoized pack (prefetch on a partial transcript hit) and a cold namespace (new process view)
     lat = []
     for q in qs:
@@ -166,8 +172,6 @@ def maga():
         cold.append(e.retrieve_sync("bench", "amma", q["q"], 800, now=now).ms)
         e.ns("bench", "amma").db.close()
     res["cold_p50"], res["cold_p95"] = pct(cold, 50), pct(cold, 95)
-    eng2, _ = seed(WORK / f"maga_{EMB}_noalias", aliases=False)
-    S["-aliases"] = evaluate(eng2, qs, now, 800)
     res["wall_s"] = time.perf_counter() - t
     OUT.mkdir(exist_ok=True)
     json.dump(res, open(OUT / f"maga_{EMB}.json", "w"), ensure_ascii=False, indent=1)
@@ -176,6 +180,8 @@ def maga():
         print(f"{name:16s} {r['recall']:.3f} {r['hit']:.3f} {r['precision']:.3f} {r['tokens']:6.0f} {r['items']:5.1f} "
               f"{r['p50']:6.2f} {r['p95']:6.2f}")
     print("by script (ours@800):", {k: round(v, 3) for k, v in S["ours@800"]["by_script"].items()})
+    print("by script (ours-k@5 / -aliases@5):", {k: round(v, 3) for k, v in S["ours-k@5"]["by_script"].items()},
+          {k: round(v, 3) for k, v in S["-aliases@5"]["by_script"].items()})
     print("by type   (ours@800):", {k: round(v, 3) for k, v in S["ours@800"]["by_type"].items()})
     print(f"memo hit p50/p95 {res['memo_p50']:.3f}/{res['memo_p95']:.3f} ms; cold namespace p50/p95 "
           f"{res['cold_p50']:.2f}/{res['cold_p95']:.2f} ms")
@@ -383,5 +389,76 @@ def qa():
     json.dump(res, open(OUT / f"qa_{EMB}.json", "w"), ensure_ascii=False, indent=1)
 
 
+def synth_ns(eng, user, n, rng, vocab, dim):
+    """Bulk-load n synthetic facts (random text, random unit embeddings, 1-2 entity mentions each)."""
+    import numpy as np
+    from context.engine import _tx, fold
+    ns = eng.ns("scale", user)
+    E = rng.standard_normal((n, dim)).astype("float32")
+    E /= np.linalg.norm(E, axis=1, keepdims=True)
+    ne = max(10, n // 10)
+    with _tx(ns.db) as db:
+        db.executemany("insert into entity(id, name, type) values(?,?,?)", [(i + 1, f"person{i}", "person") for i in range(ne)])
+        db.executemany("insert into alias(norm, entity) values(?,?)", [(f"person{i}", i + 1) for i in range(ne)])
+        rows, fts, men = [], [], []
+        for i in range(n):
+            ents = rng.choice(ne, 2, replace=False)
+            text = " ".join(rng.choice(vocab, 18)) + f" person{ents[0]} person{ents[1]}"
+            rows.append((i + 1, text, "", "fact", f"fact:{i}", 3.0, time.time() - rng.random() * 3e7, E[i].tobytes()))
+            fts.append((i + 1, " ".join(fold(text))))
+            men += [(int(e) + 1, i + 1) for e in ents]
+        db.executemany("insert into fact(id,text,keywords,kind,src,importance,observed,emb) values(?,?,?,?,?,?,?,?)", rows)
+        db.executemany("insert into fact_fts(rowid, body) values(?,?)", fts)
+        db.executemany("insert or ignore into mention(entity, fact) values(?,?)", men)
+    ns.dirty = True
+
+
+def scale():
+    """Latency vs namespace size, and switching between many tenants/users (warm LRU vs always cold)."""
+    import numpy as np
+    rng = np.random.default_rng(0)
+    vocab = np.array([f"word{i}" for i in range(20000)])
+    root = WORK / "scale"
+    shutil.rmtree(root, ignore_errors=True)
+    eng = Engine(root)
+    eng.extract = False
+    eng.log = False
+    dim = embedder().dim
+    queries = [" ".join(rng.choice(vocab, 5)) + f" person{int(rng.integers(0, 100))} what happened" for _ in range(100)]
+    res = {"embedder": EMB, "sizes": {}, "switch": {}}
+    for n in (1_000, 10_000, 100_000):
+        synth_ns(eng, f"n{n}", n, rng, vocab, dim)
+        t = time.perf_counter()
+        eng.ns("scale", f"n{n}").fresh()
+        load_ms = (time.perf_counter() - t) * 1000
+        lat = []
+        for q in queries:
+            eng.ns("scale", f"n{n}").memo.clear()
+            embedder().query.cache_clear()
+            lat.append(eng.retrieve_sync("scale", f"n{n}", q, 800).ms)
+        res["sizes"][n] = {"p50": pct(lat, 50), "p95": pct(lat, 95), "load_ms": load_ms, "lat": lat}
+        print(f"{n:>7,} facts: retrieve p50 {pct(lat, 50):.2f} ms p95 {pct(lat, 95):.2f} ms; cold load {load_ms:.1f} ms",
+              flush=True)
+    # 50 users x 1,000 facts, queries round-robin across them
+    for u in range(50):
+        synth_ns(eng, f"u{u}", 1000, rng, vocab, dim)
+    for label, size in (("warm LRU (50 namespaces cached)", 50), ("no cache (every switch reopens)", 1)):
+        e = Engine(root, cache_size=size)
+        e.extract = False
+        e.log = False
+        for u in range(50):
+            e.retrieve_sync("scale", f"u{u}", "warm up", 800)
+        lat = []
+        for i, q in enumerate(queries * 2):
+            if size > 1:
+                e.ns("scale", f"u{i % 50}").memo.clear()
+            embedder().query.cache_clear()
+            lat.append(e.retrieve_sync("scale", f"u{i % 50}", q, 800).ms)
+        res["switch"][label] = {"p50": pct(lat, 50), "p95": pct(lat, 95)}
+        print(f"switching, {label}: p50 {pct(lat, 50):.2f} ms p95 {pct(lat, 95):.2f} ms", flush=True)
+    json.dump(res, open(OUT / f"scale_{EMB}.json", "w"), indent=1)
+    shutil.rmtree(root, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    {"keywords": gen_keywords, "maga": maga, "locomo": locomo, "qa": qa}[sys.argv[1]]()
+    {"keywords": gen_keywords, "maga": maga, "locomo": locomo, "qa": qa, "scale": scale}[sys.argv[1]]()

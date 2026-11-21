@@ -97,6 +97,8 @@ ACK = _fset("""thank thanks you ok okay haan ha han hmm theek thik hai accha ach
 WEEKDAYS = {t: i for i, ws in enumerate(["monday somvar", "tuesday mangalvar", "wednesday budhvar", "thursday guruvar",
                                          "friday shukravar", "saturday shanivar", "sunday ravivar itvar"])
             for t in _fset(ws)}
+T_YESTERDAY, T_TODAY = _fset("yesterday kal कल ನಿನ್ನೆ"), _fset("today aaj tonight morning आज ಇವತ್ತು")
+T_LAST, T_TIME, T_WEEK = _fset("last pichli pichle पिछली पिछले"), _fset("time baar बार"), _fset("week hafte hafta हफ्ते सप्ताह")
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
 MONTH_WORDS = _fset("january february march april june july august september october november december")
 # relation word -> extra aliases, so "call my son" / "beta ko phone" link to the person
@@ -128,13 +130,13 @@ def time_range(toks: list[str], now: float, raw: str = "") -> tuple[float, float
     d = datetime.fromtimestamp(now)
     day0 = d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     s = set(toks)
-    if s & _fset("yesterday kal कल ನಿನ್ನೆ"):
+    if s & T_YESTERDAY:
         return day0 - DAY, day0
-    if s & _fset("today aaj tonight morning आज ಇವತ್ತು"):
+    if s & T_TODAY:
         return day0, day0 + DAY
-    if s & _fset("last pichli pichle पिछली पिछले") and s & _fset("time baar बार"):  # "last time": recent, newest first
+    if s & T_LAST and s & T_TIME:  # "last time": recent, newest first
         return now - 30 * DAY, now
-    if s & _fset("week hafte hafta हफ्ते सप्ताह"):
+    if s & T_WEEK:
         return day0 - 13 * DAY, now  # "last week" said on a Saturday can mean 13 days back
     for t in toks:
         if t in WEEKDAYS:
@@ -257,8 +259,10 @@ class NS:
                 count[f] += 1
         return sorted(count, key=lambda f: (-count[f], -sim[f]))[:k]
 
-    def ppr(self, ents: list[int], dense_seeds: list[int], k: int = 50, alpha: float = 0.5, iters: int = 20) -> list[int]:
-        """HippoRAG-2 style personalized PageRank: reset on linked entities (1) and dense top facts (0.05)."""
+    def ppr(self, ents: list[int], dense_seeds: list[int], k: int = 50, alpha: float = 0.5, iters: int = 10) -> list[int]:
+        """HippoRAG-2 style personalized PageRank: reset on linked entities (1) and dense top facts (0.05).
+        10 iterations at damping 0.5 leave <0.1% of the mass unconverged.
+        ponytail: full-graph power iteration, ~7 ms at 100k facts; push-style local PPR if one namespace gets that big"""
         if self.PT.nnz == 0:
             return []
         s = np.zeros(self.PT.shape[0], np.float32)

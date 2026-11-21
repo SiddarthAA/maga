@@ -111,54 +111,80 @@ def main():
     fig.savefig(R / "latency.png", dpi=150)
     plt.close(fig)
 
-    # 3. ablation: recall and tokens when each piece is removed (Maga-CM, budget 800)
+    # 3. ablation: ranking quality with each channel removed, at a fixed 3 and 5 items (profile off)
     S = maga["systems"]
-    names = ["ours@800", "-dense", "-bm25", "-entity", "-graph", "-time", "-aliases", "-priors", "-profile",
-             "-adaptive cut"]
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
-    y = range(len(names))
-    a1.barh(y, [S[n]["recall"] for n in names], color=[OURS] + [MUTED] * (len(names) - 1), height=0.6)
-    a1.axvline(S["ours@800"]["recall"], color=OURS, lw=1, ls=":")
-    for i, n in enumerate(names):
-        a1.annotate(f"{S[n]['recall']:.3f}", (S[n]["recall"], i), xytext=(4, -3), textcoords="offset points",
-                    fontsize=8, color=INK)
-    a1.set_yticks(list(y), ["full engine" if n == "ours@800" else "without " + n[1:] for n in names])
-    a1.invert_yaxis()
-    a1.set_xlim(0.7, 1.04)
-    a1.set_xlabel("evidence recall")
-    a1.set_title("Ablation (Maga-CM, budget 800): recall", loc="left")
-    a2.barh(y, [S[n]["tokens"] for n in names], color=[OURS] + [MUTED] * (len(names) - 1), height=0.6)
-    for i, n in enumerate(names):
-        a2.annotate(f"{S[n]['tokens']:.0f}", (S[n]["tokens"], i), xytext=(4, -3), textcoords="offset points",
-                    fontsize=8, color=INK)
-    a2.set_xlabel("context tokens per query")
-    a2.set_title("... and what it costs in tokens", loc="left")
+    parts = ["dense", "bm25", "entity", "graph", "time", "aliases", "priors"]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
+    for ax, k in zip(axes, (3, 5)):
+        names = [f"ours-k@{k}"] + [f"-{p}@{k}" for p in parts]
+        y = range(len(names))
+        ax.barh(y, [S[n]["recall"] for n in names], color=[OURS] + [MUTED] * len(parts), height=0.6)
+        ax.axvline(S[f"ours-k@{k}"]["recall"], color=OURS, lw=1, ls=":")
+        for i, n in enumerate(names):
+            ax.annotate(f"{S[n]['recall']:.3f}", (S[n]["recall"], i), xytext=(4, -3), textcoords="offset points",
+                        fontsize=8, color=INK)
+        ax.set_yticks(list(y), ["full engine"] + ["without " + p for p in parts])
+        ax.set_xlim(0.5, 1.02)
+        ax.set_xlabel(f"evidence recall in the top {k}")
+        ax.set_title(f"Ablation, top {k} (Maga-CM)", loc="left")
+    axes[0].invert_yaxis()
     fig.tight_layout()
     fig.savefig(R / "ablation.png", dpi=150)
     plt.close(fig)
 
     # 4. by script, with and without write-time multi-script aliases
-    scripts = list(S["ours@800"]["by_script"])
+    scripts = list(S["ours-k@5"]["by_script"])
     fig, ax = plt.subplots(figsize=(6.5, 3.8))
     w = 0.38
-    for j, (n, color, label) in enumerate((("ours@800", OURS, "with write-time aliases"),
-                                           ("-aliases", VEC, "without aliases"))):
+    for j, (n, color, label) in enumerate((("ours-k@5", OURS, "with write-time aliases"),
+                                           ("-aliases@5", VEC, "without aliases"))):
         xs = [i + (j - 0.5) * w for i in range(len(scripts))]
         vals = [S[n]["by_script"][s] for s in scripts]
         ax.bar(xs, vals, width=w - 0.04, color=color, label=label)
         for x, v in zip(xs, vals):
             ax.annotate(f"{v:.2f}", (x, v), xytext=(0, 2), textcoords="offset points", ha="center", fontsize=8)
-    counts = {s: sum(1 for r in S["ours@800"]["rows"] if r["script"] == s and r["recall"] is not None) for s in scripts}
+    counts = {s: sum(1 for r in S["ours-k@5"]["rows"] if r["script"] == s and r["recall"] is not None) for s in scripts}
     labels = {"en": "English", "hi-Latn": "Hinglish", "hi-Deva": "Devanagari", "mixed": "code-mixed"}
     ax.set_xticks(range(len(scripts)), [f"{labels.get(s, s)}\n(n={counts[s]})" for s in scripts])
     ax.set_ylim(0, 1.25)
     ax.set_ylabel("evidence recall")
-    ax.set_title("Recall by script of the question (Maga-CM)", loc="left")
+    ax.set_title("Recall in the top 5, by script of the question (Maga-CM)", loc="left")
     ax.legend(loc="upper center", ncol=2, fontsize=8)
     fig.tight_layout()
     fig.savefig(R / "by_script.png", dpi=150)
     plt.close(fig)
 
+    sc = load("scale_e5.json")
+    if sc:
+        fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 3.8), gridspec_kw={"width_ratios": [1.3, 1]})
+        ns = sorted(int(n) for n in sc["sizes"])
+        for key, style, label in (("p50", "-o", "p50"), ("p95", "--o", "p95")):
+            a1.plot(ns, [sc["sizes"][str(n)][key] for n in ns], style, color=OURS, lw=2, ms=6, label=label,
+                    markeredgecolor=SURF, markeredgewidth=1.5)
+        for n in ns:
+            v = sc["sizes"][str(n)]
+            a1.annotate(f"{v['p50']:.1f} / {v['p95']:.1f} ms", (n, v["p95"]), xytext=(0, 8), textcoords="offset points",
+                        ha="center", fontsize=8, color=INK)
+        a1.set_xscale("log")
+        a1.set_xticks(ns, [f"{n:,}" for n in ns])
+        a1.set_ylim(0, max(sc["sizes"][str(n)]["p95"] for n in ns) * 1.35)
+        a1.set_xlabel("memories in one namespace (log)")
+        a1.set_ylabel("retrieve() ms")
+        a1.set_title("Latency vs namespace size (exact search, no index)", loc="left")
+        a1.legend(loc="upper left", fontsize=8)
+        sw = sc["switch"]
+        labels = list(sw)
+        a2.barh(labels, [sw[k]["p50"] for k in labels], color=[OURS, MUTED], height=0.5)
+        for i, k in enumerate(labels):
+            a2.annotate(f"p50 {sw[k]['p50']:.1f} ms, p95 {sw[k]['p95']:.1f} ms", (sw[k]["p50"], i), xytext=(4, -3),
+                        textcoords="offset points", fontsize=8, color=INK)
+        a2.set_xlim(0, max(sw[k]["p95"] for k in labels) * 1.6)
+        a2.invert_yaxis()
+        a2.set_xlabel("retrieve() ms, round-robin over 50 users")
+        a2.set_title("Switching between users/tenants", loc="left")
+        fig.tight_layout()
+        fig.savefig(R / "scale.png", dpi=150)
+        plt.close(fig)
     qa = load("qa_e5.json")
     if qa:
         fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
@@ -184,7 +210,7 @@ def main():
         fig.tight_layout()
         fig.savefig(R / "accuracy_vs_tokens.png", dpi=150)
         plt.close(fig)
-    write_md(maga, loco, maga_g, loco_g, qa)
+    write_md(maga, loco, maga_g, loco_g, qa, sc)
 
 
 def row(n, r, extra=""):
@@ -192,7 +218,7 @@ def row(n, r, extra=""):
             f"{(r['items'] or 0):.1f} | {r['p50']:.2f} | {r['p95']:.2f} |{extra}")
 
 
-def write_md(maga, loco, maga_g, loco_g, qa=None):
+def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
     S = maga["systems"]
     o = S["ours@800"]
     L = ["# Context engine benchmark results", "",
@@ -215,7 +241,8 @@ def write_md(maga, loco, maga_g, loco_g, qa=None):
         L += [f"- **LoCoMo-10** ({loco['n_questions']} questions, raw turns, no LLM extraction): at k=10 ours recalls "
               f"**{Ls['ours-k@10']['recall']:.3f}** of the evidence turns vs {Ls['vector@10']['recall']:.3f} (vector) "
               f"and {Ls['keyword@10']['recall']:.3f} (BM25); at k=5 {Ls['ours-k@5']['recall']:.3f} vs "
-              f"{Ls['vector@5']['recall']:.3f} / {Ls['keyword@5']['recall']:.3f}. A modest, honest gain: "
+              f"{Ls['vector@5']['recall']:.3f} / {Ls['keyword@5']['recall']:.3f}; the default adaptive pack recalls "
+              f"{Ls['ours@800']['recall']:.3f} with {Ls['ours@800']['tokens']:.0f} tokens. A modest, honest gain: "
               "LoCoMo is English chit-chat with few entities, so the graph and alias channels have little to grip."]
     if qa:
         m, lq = qa["maga"], qa["locomo"]
@@ -226,10 +253,8 @@ def write_md(maga, loco, maga_g, loco_g, qa=None):
               f"{lq['ours-k@10']['accuracy']:.0%} with {lq['ours-k@10']['tokens']:.0f} tokens vs full context "
               f"{lq['full']['accuracy']:.0%} with {lq['full']['tokens']:,.0f} tokens "
               f"(**{lq['full']['tokens'] / lq['ours-k@10']['tokens']:.0f}x the tokens**); vector k=10 "
-              f"{lq['vector@10']['accuracy']:.0%}. The default adaptive pack ({lq['ours@800']['tokens']:.0f} tokens) "
-              f"scored {lq['ours@800']['accuracy']:.0%} there, below vector k=10 although its retrieval recall is higher "
-              f"({loco['systems']['ours@800']['recall']:.3f} vs {loco['systems']['vector@10']['recall']:.3f}); with "
-              "n=100 the noise is about +-5 points, and on long chit-chat a bigger budget (lower cut) pays."]
+              f"{lq['vector@10']['accuracy']:.0%}; the default adaptive pack ({lq['ours@800']['tokens']:.0f} tokens) "
+              f"scored {lq['ours@800']['accuracy']:.0%}. With n=100 the noise is about +-5 points."]
     L += ["", "![recall vs tokens](recall_vs_tokens.png)", "", "![latency](latency.png)", ""]
     if qa:
         L += ["![accuracy vs tokens](accuracy_vs_tokens.png)", "", "| set | system | accuracy | tokens | n |",
@@ -253,10 +278,16 @@ def write_md(maga, loco, maga_g, loco_g, qa=None):
               "full"]:
         L.append(row(n, S[n]))
     L += ["", "By question type (ours@800): " + ", ".join(f"{k} {v:.2f}" for k, v in o["by_type"].items()), "",
-          "### Ablation (budget 800)", "", "![ablation](ablation.png)", "",
-          "| variant | recall | hit | precision | tokens | items | p50 ms | p95 ms |", "|---|---|---|---|---|---|---|---|"]
-    for n in ["ours@800", "-dense", "-bm25", "-entity", "-graph", "-time", "-aliases", "-priors", "-profile",
-              "-adaptive cut"]:
+          "### Ablation", "", "Ranking quality with one piece removed, at a fixed 3 and 5 items (profile off), so every "
+          "row costs the same tokens:", "", "![ablation](ablation.png)", "",
+          "| variant | recall@3 | recall@5 | hit@5 | precision@5 |", "|---|---|---|---|---|"]
+    for p in ["", "dense", "bm25", "entity", "graph", "time", "aliases", "priors"]:
+        a3, a5 = (S[f"ours-k@{k}"] if not p else S[f"-{p}@{k}"] for k in (3, 5))
+        L.append(f"| {'full engine' if not p else 'without ' + p} | {a3['recall']:.3f} | {a5['recall']:.3f} | "
+                 f"{a5['hit']:.3f} | {a5['precision']:.3f} |")
+    L += ["", "Packing at budget 800:", "", "| variant | recall | hit | precision | tokens | items | p50 ms | p95 ms |",
+          "|---|---|---|---|---|---|---|---|"]
+    for n in ["ours@800", "-profile", "-adaptive cut"]:
         L.append(row("full engine" if n == "ours@800" else "without " + n[1:], S[n]))
     L += ["", "Adaptive cut sweep (stop when a fact scores below cut x the top score; default 0.4):", "",
           "| cut | recall | hit | precision | tokens | items | p50 ms | p95 ms |", "|---|---|---|---|---|---|---|---|"]
@@ -295,6 +326,13 @@ def write_md(maga, loco, maga_g, loco_g, qa=None):
             G = loco_g["systems"]
             L += ["", "With embeddinggemma-300m: " + ", ".join(
                 f"{n} {G[n]['recall']:.3f}" for n in ("ours-k@5", "ours-k@10", "vector@5", "vector@10") if n in G)]
+    if sc:
+        L += ["", "## Scale and tenant switching (synthetic memories, real query embedding)", "", "![scale](scale.png)", "",
+              "| memories | p50 ms | p95 ms | cold load ms |", "|---|---|---|---|"]
+        for n in sorted(int(x) for x in sc["sizes"]):
+            v = sc["sizes"][str(n)]
+            L.append(f"| {n:,} | {v['p50']:.2f} | {v['p95']:.2f} | {v['load_ms']:.0f} |")
+        L += [""] + [f"- {k}: p50 {v['p50']:.2f} ms, p95 {v['p95']:.2f} ms" for k, v in sc["switch"].items()]
     L += ["", "## Honest caveats", "",
           "- Maga-CM is small (51 scored questions) and was written by us; the fusion constants (RRF k=10, adaptive "
           "cut 0.4) were tuned on it, so LoCoMo is the held-out check.",
@@ -302,7 +340,11 @@ def write_md(maga, loco, maga_g, loco_g, qa=None):
           "the reader runs with reasoning off, so absolute accuracies sit below published LoCoMo numbers; compare "
           "systems within this table only.",
           "- LoCoMo memories here are raw turns (no LLM extraction), the hardest setting for the engine.",
-          "- On LoCoMo the recency/importance priors cost ~2 points (`-priors` row): they are tuned for a live "
+          "- The graph channel (PPR) costs top-3/top-5 ranking on Maga-CM (it brings in multi-hop neighbours that push "
+          "out direct hits) but raises multi-hop recall inside the budget (0.75 -> 0.88, e.g. 'call the person who has "
+          "my spare key' -> the neighbour's phone) and LoCoMo k=10 recall a little, so it stays on. Weighting it 0.5 "
+          "fixes top-3 but loses the multi-hop wins.",
+          "- On LoCoMo the recency/importance priors cost ~2 points (`ours-k@10 -priors` row): they are tuned for a live "
           "assistant, where recent and important things matter, not for a quiz over months-old chit-chat.",
           "- Latency was measured with other heavy processes on the machine; on an idle machine e5-small embeds "
           "in ~2.6 ms (context/research/context-engines.md)."]
