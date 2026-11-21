@@ -20,8 +20,8 @@ export const STATUS_DOT: Record<Status, string> = { ok: "bg-good-dot", check: "b
 
 export function ParentAvatar({ p, className }: { p: Parent; className?: string }) {
   return (
-    <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-full bg-secondary font-heading text-[15px] text-foreground ring-1 ring-border", className)}>
-      {hindiName(p).slice(0, 2)}
+    <span aria-hidden style={{ fontFamily: "var(--font-mukta)" }} className={cn("grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-[13px] font-medium leading-none text-foreground ring-1 ring-border", className)}>
+      {hindiName(p)}
     </span>
   );
 }

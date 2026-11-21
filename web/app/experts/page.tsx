@@ -41,7 +41,7 @@ const EXPERTS: Expert[] = [
 ];
 
 type Answer = {
-  answer?: string; citations?: { title: string; url?: string }[]; risk?: string;
+  answer?: string; citations?: { n?: number; title: string; url?: string }[]; risk?: string;
   video_id?: string; title?: string; channel?: string; why?: string; url?: string;
   app?: string; items?: { item: string; qty: number }[]; plan?: { tool: string; args: Record<string, unknown> }[];
 };
@@ -49,6 +49,9 @@ const step = (p: { tool: string; args: Record<string, unknown> }) => {
   const t = String(p.args.goal ?? p.args.question ?? (p.tool === "open_app" ? `Open ${APPS[String(p.args.package)] ?? p.args.package}` : p.tool));
   return t[0].toUpperCase() + t.slice(1);
 };
+/** Keep only [n] markers that have a source chip (the backend merges several chunks of one page into one chip). */
+const cited = (text: string, ns: number[]) =>
+  text.replace(/\s*\[(\d+(?:,\s*\d+)*)\]/g, (_, g: string) => { const keep = g.split(",").map((x) => x.trim()).filter((x) => ns.includes(Number(x))); return keep.length ? ` [${keep.join(", ")}]` : ""; });
 const riskTone = (r: string) => (/emerg|high|critical/i.test(r) ? "alert" : /med|caution|attention/i.test(r) ? "check" : "ok");
 
 function Proof({ e }: { e: Expert }) {
@@ -115,10 +118,10 @@ function TryIt({ e }: { e: Expert }) {
               <p className="mt-3">On <b className="font-semibold">{res.app ? res.app[0].toUpperCase() + res.app.slice(1) : "the app"}</b>, {res.items.map((it) => `${it.qty} × ${it.item}`).join(", ")}.</p>
               {!!res.plan?.length && <ol className="mt-3 space-y-1.5 text-[15px]">{res.plan.map((p, i) => <li key={i} className="flex gap-2"><span className="tnum grid size-6 shrink-0 place-items-center rounded-full bg-card text-[13px] ring-1 ring-border">{i + 1}</span>{step(p)}</li>)}</ol>}
             </>}
-            {res.answer && !res.items && !res.video_id && <p className="mt-3 whitespace-pre-wrap leading-relaxed">{res.answer}</p>}
+            {res.answer && !res.items && !res.video_id && <p className="mt-3 whitespace-pre-wrap leading-relaxed">{cited(res.answer, (res.citations ?? []).map((c, i) => c.n ?? i + 1))}</p>}
             {!!res.citations?.length && !res.video_id && (
               <ol className="mt-3 flex flex-wrap gap-2">{res.citations.map((c, i) => (
-                <li key={i}><a href={c.url} target="_blank" rel="noreferrer" className="inline-flex max-w-[280px] items-center gap-1.5 rounded-full bg-card px-3 py-1 text-[13px] ring-1 ring-border hover:bg-background"><span className="tnum font-semibold">{i + 1}</span><span className="truncate">{c.title}</span></a></li>
+                <li key={i}><a href={c.url} target="_blank" rel="noreferrer" className="inline-flex max-w-[280px] items-center gap-1.5 rounded-full bg-card px-3 py-1 text-[13px] ring-1 ring-border hover:bg-background"><span className="tnum font-semibold">{c.n ?? i + 1}</span><span className="truncate">{c.title}</span></a></li>
               ))}</ol>
             )}
           </div>

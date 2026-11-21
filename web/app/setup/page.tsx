@@ -37,7 +37,7 @@ function PairPanel({ id, name }: { id: string; name: string }) {
       <div>
         <h2 className="font-display text-[31px] font-medium leading-tight sm:text-[39px]">Open Maga on {name}&apos;s phone and scan this.</h2>
         <ol className="mt-5 space-y-2 text-[16px]">
-          {[`Unlock ${name}'s phone and open Maga.`, "Tap “I have a family code” and point the camera at this screen.", "Allow the permissions Maga asks for, one at a time."].map((t, i) => (
+          {[`Unlock ${name}'s phone and open Maga. It opens straight to the scanner.`, "Point the camera at this code.", "Allow the permissions Maga asks for, one at a time."].map((t, i) => (
             <li key={i} className="flex gap-3"><span className="tnum grid size-6 shrink-0 place-items-center rounded-full bg-secondary text-[13px] font-medium">{i + 1}</span>{t}</li>
           ))}
         </ol>
@@ -60,7 +60,7 @@ export default function Setup() {
   const [mode, setMode] = useState<"instruct" | "auto">("instruct");
   const [meds, setMeds] = useState<MedIn[]>([{ name: "", dose: "", time: "08:00", food: "after breakfast", purpose: "" }]);
   const [people, setPeople] = useState<PersonIn[]>([{ name: "Siddarth", relation: "son", phone: "" }]);
-  const [paired, setPaired] = useState<{ id: string; name: string } | null>(null);
+  const [paired, setPaired] = useState<{ id: string; name: string; direct?: boolean } | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const who = name.trim() || "them";
@@ -80,6 +80,7 @@ export default function Setup() {
 
   return (
     <>
+      {paired?.direct ? <PageTitle title={`Pairing ${paired.name}'s phone`} lede={`${paired.name} is already set up. One scan connects the phone.`} /> : <>
       <PageTitle title="Set up a parent" lede="Four short steps, then one scan on their phone. You can change everything later." />
       <ol className="mb-6 grid grid-cols-5 gap-2" aria-label="Steps">
         {STEPS.map((s, i) => (
@@ -91,10 +92,10 @@ export default function Setup() {
             </div>
           </li>
         ))}
-      </ol>
+      </ol></>}
       {step === 0 && !paired && !!parents?.length && (
         <p className="mb-4 text-[15px] text-muted-foreground">Already set up: {parents.map((p, i) => (
-          <span key={p.id}>{i > 0 && ", "}<button className="font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground" onClick={() => { setPaired({ id: p.id, name: p.name }); setStep(4); }}>pair {p.name}&apos;s phone</button></span>
+          <span key={p.id}>{i > 0 && ", "}<button className="font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground" onClick={() => { setPaired({ id: p.id, name: p.name, direct: true }); setStep(4); }}>pair {p.name}&apos;s phone</button></span>
         ))}.</p>
       )}
       {step < 4 && (
