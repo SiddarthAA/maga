@@ -1,0 +1,78 @@
+# Voice: research and measurements
+
+Owner: `voice`. Code: `server/voice/`. Every number below was measured from this laptop on 2026-11-21 unless marked as a vendor fact. Reproduce: `cd server && uv run --env-file ../.env python -m voice.bench stt --keyterms` and `... voice.bench tts --fresh`; offline checks: `uv run python -m voice.test_voice`.
+
+## 1. Chain (DECISIONS #10)
+
+```
+mic 16 kHz s16le ──► Sarvam realtime STT, two sockets on the same audio
+                       ├─ mode=translate  → final = English pivot (Transcript.english → Turn.text)
+                       └─ mode=transcribe → partials = live captions, final = her words (Transcript.text → Turn.native)
+brain replies in Hindi (Devanagari) ──► clause splitter ──► Bulbul v4-flash HTTP stream, linear16 16 kHz ──► app
+                                                     └──► disk cache (sha1 of provider|model|voice|lang|pace|text)
+```
+
+## 2. Sarvam facts (docs + `sarvamai` 0.1.48 SDK source)
+
+**STT**
+- Realtime endpoint `wss://api.sarvam.ai/speech-to-text-realtime/ws` (`client.speech_to_text_realtime_streaming`). Model `saaras:v4` (the only one valid there; `saaras:v3-realtime` is legacy). The older `/speech-to-text/ws` still exists (legacy). The docs no longer mention Saarika; Saaras v4 covers both jobs through `mode`.
+- `mode` applies to the **final only**: `transcribe` (native script), `translate` (to English), `verbatim`, `translit`, `codemix`. **Partials are always plain transcription in native script**, whatever the mode. The final carries only `text`: there's no native text in a translate final, which is why we run two sockets.
+- `stream_type`: `fast` (low-latency partials; we use this), `balanced` (default), `simulated` (no partials).
+- Server VAD (`endpointing=vad`, the default) with `silence_duration_ms` (default 1000), `threshold` 0.3, `prefix_padding_ms` 300, `min_speech_duration_ms` 250; or `endpointing=manual` with `speech_start`/`speech_end`/`flush`.
+- `keyterms`: a JSON array of up to 50 terms of 64 chars or less (v4 only). This is how names and medicines get biased (backend passes people, aliases and routine titles).
+- Audio: JSON `{"event":"audio_input","audio":"<base64>"}`, mono `linear16` at 16 or 8 kHz, ~100 ms frames recommended (3,200 bytes), 500 ms cap per frame on `fast`.
+- Events: `session.begin`, `vad.speech_start`, `transcript.partial`, `vad.speech_end`, `transcript.final` (with `utterance_idx`), `session.end` (with `audio_duration_s`, the billed quantity), `error`. **The server does not close the socket after `session.end`**: the client has to stop reading itself, or it hangs.
+- Inactivity: 60 s without audio closes the socket (1008). A `ping` keeps it open (we ping after 20 s idle).
+- Partials repeat themselves on rewrites (e.g. `फोन लगाओ फोन लगाओ`). Treat them as live captions only, never as the turn text.
+
+**TTS**
+- Models: `bulbul:v4-flash` (latest, 200+ persona voices `name_lang_style`, ₹2 per 1,000 chars) and `bulbul:v3` (37 speakers, ₹3 per 1,000 chars); v2 is legacy. v3/v4 have no pitch or loudness controls; `pace` is 0.5-2.0, and preprocessing is always on (numbers, English words).
+- Transports: REST (2,500 chars), **HTTP stream `POST /text-to-speech/stream`** (3,500 chars, raw audio as it's generated; we use this), and a WebSocket `/text-to-speech/ws` (one connection, many utterances, base64 chunks).
+- `output_audio_codec=linear16` gives **raw headerless s16le PCM** at `speech_sample_rate` 8000/16000/22050/24000 (verified: no RIFF header, starts with zeros).
+- Measured transport probe (one short line): HTTP stream first byte 417 ms cold and 234 ms warm. The WebSocket took 276 ms to connect plus 226 ms to first byte, so it's no faster than a warm HTTP stream and needs a socket kept per session. HTTP wins on simplicity.
+- httpx's default keepalive (5 s) drops the TLS connection between turns; we pass our own client with `keepalive_expiry=600` and `warm()` opens it at startup.
+
+**Pricing and limits** (vendor): STT ₹0.49/min (realtime, streaming and batch alike, billed per second; two sockets means ₹0.98 per minute of her speech); TTS as above. Pay-as-you-go limits: 20 concurrent STT sockets, 60 concurrent TTS sockets, 60 TTS REST/HTTP requests per minute.
+
+## 3. Endpointing for elderly speech
+
+- Server VAD with `STT_SILENCE_MS=1000` (tunable). In the clip set, a **900 ms mid-sentence pause** (c08) stays one turn.
+- **Trailing filler hold:** if the final's native text ends on a connective or filler (`और, तो, फिर, मतलब, कि, वो, लेकिन`, `aur/toh/matlab`, `um/hmm`...), the turn is held another `STT_FILLER_HOLD_MS=1500` ms; if she resumes, the two finals merge (native and English concatenated). c10 has a **1.4 s pause right after 'कि और'** and stays one turn (it was split before the danda fix; there's a test for it now). Cost: the merged English is two translations glued together ("Tell Priya to do more. I also brought milk."), which is worse than one translation of the whole sentence.
+- Latency marks (`bench/logs/latency.jsonl`): `stt_first_partial` (first loud frame to first non-empty partial), `endpoint` (last loud frame to `vad.speech_end`), `stt_final` (last loud frame to the final we yield; `finalize_ms` is `speech_end` to final; `held` flags a filler merge). "Loud" means a frame peak of 800 or more, used for the marks only.
+- Lever: lowering `STT_SILENCE_MS` buys back latency almost 1:1 but splits slow speakers. The app's `end_of_speech` hint ends the audio iterator, which sends `end` and finalizes at once (backend already wires this).
+
+## 4. Measurements
+
+**Clip set:** 10 short Hindi/Hinglish utterances synthesized with Polly Kajal (neural, hi-IN, 16 kHz), with names (Ravi, Priya, Dr. Sharma), a medicine (Metformin), OTP and bhajan, plus one 900 ms mid-sentence pause and one 1.4 s pause after a trailing 'और'. The clips are streamed in real time (100 ms frames every 100 ms) with 2.5 s of trailing silence. They are synthetic, so a real elderly voice will do worse; Sid's recordings should replace them.
+
+| STT (Sarvam saaras:v4, fast, 2 sockets) | no keyterms | keyterms |
+|---|---|---|
+| First partial after voice onset, p50 | 881 ms | 1,029 ms |
+| **Final after her last voiced frame, p50 (max)** | **1,419 ms (1,478)** | **1,417 ms (1,477)** |
+| ...of which the silence window plus VAD lag (`endpoint`) | ~1,230-1,300 ms | same |
+| ...of which finalize (`speech_end` to final) | ~260-280 ms | same |
+| Native text similarity to the script (difflib ratio), mean | 0.91 | 0.91 |
+| English keywords kept (names, medicine, OTP...) | 18/19 | **19/19** |
+| Turns kept whole (pauses not split) | 9/10 (filler bug, since fixed) | **10/10** |
+
+Errors seen: "Dr." is transcribed as `डी आर` in native text both ways (English becomes "Dr. Sharma" only with keyterms); "OTP" dropped without keyterms (`वो मांग रहे थे` → "asking for something") and fixed with them; Metformin comes back in Devanagari (`मेटफॉर्मिन`), which costs similarity but is correct.
+
+| TTS (bulbul:v4-flash, shubh_enhi_companion, HTTP stream, 16 kHz PCM) | value |
+|---|---|
+| **First byte per clause (API, warm TLS), 5 replies** | **215-325 ms (p50 245)** |
+| First audio after the first LLM token (fake LLM: 4 chars per 25 ms), API | p50 408 ms (321-578) |
+| Same, all clauses cached | p50 153 ms (bound by the fake LLM's typing speed) |
+| Cached clause read | 0.2 ms |
+| **Ack cache hit** (`await tts.ack()`) | **0.04 ms** p50 (max 0.08) |
+| Outlier | one 5.7 s first byte on the very first request of a run (not reproduced in 3 later cold starts at 324-382 ms) |
+
+**End to end** (backend's measurement on main, warm turn): ttfa 1.92 s from her last voiced frame = stt_final 849 ms + context 2 ms + brain first text 745 ms + TTS first byte 257 ms. With the ack, she hears 'हाँ माँ' about 800 ms after the final if the brain is slow.
+
+**Voice choice (no cloning tonight):** a round trip of one line (TTS then our STT) is equally intelligible for all five candidates (similarity 0.81-0.83, identical English). Default: **`shubh_enhi_companion`**, a Hinglish 'companion' persona with the slowest, calmest delivery (6.6 s for the line vs 4.0 s for v3 `shubh`), which suits elderly listeners. Samples for Sid to pick by ear are in `server/data/voice_samples/*.wav` (gitignored); switch with `TTS_VOICE`.
+
+**Credits used (approx.):** STT ~4 socket-minutes ≈ ₹2; TTS ~1,000 chars ≈ ₹2. **About ₹4 of 500.** Every TTS output is cached, so demo reruns of the same lines are free.
+
+## 5. Later: speech-to-speech and cloning
+
+- Sarvam has `voice_cloning` and `voice_cloning_streaming` clients in the SDK (Instant Voice Cloning, ₹2 per 1,000 chars, beta): a short reference clip gives a voice id. This is the natural next step for 'the son's voice', with consent (DECISIONS #10 says only after the core works).
+- Speech-to-speech (OpenAI Realtime, Gemini Live) would collapse STT, brain and TTS into one hop, but it loses the English pivot and the context and guard steps between hops, and Hindi voice quality is weaker than Bulbul's. Not for tonight.
