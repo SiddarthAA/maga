@@ -81,8 +81,15 @@ export function MakeExpert({ open, onOpenChange, onBuilt, result }: { open: bool
     setStartError(""); setJob(null);
     const spec = { name: slug(title), title: title.trim(), goal: goal.trim(), sources: srcs.map(({ kind, ref }) => ({ kind, ref })),
       may_do: may.map((x) => x.trim()).filter(Boolean), never: never.map((x) => x.trim()).filter(Boolean), users };
-    const r = await api<{ job: string }>("/v1/experts", "POST", spec);
-    if (!r?.job) { setStartError("Couldn't start the build: the backend doesn't build experts yet, or isn't running. Try again in a minute."); return; }
+    // fetch directly (not api()) so the backend's reason reaches the son when it refuses
+    const res = await fetch("/api/v1/experts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(spec) }).catch(() => null);
+    const body = await res?.json().catch(() => null);
+    const r = res?.ok ? (body as { job?: string }) : null;
+    if (!r?.job) {
+      const why = typeof body?.detail === "string" ? body.detail : Array.isArray(body?.detail) ? body.detail.map((d: { loc?: string[]; msg?: string }) => `${d.loc?.at(-1)}: ${d.msg}`).join("; ") : "";
+      setStartError(`Couldn't start the build${why ? `: ${why}` : ": the backend isn't answering"}. ${res?.status === 422 ? "Fix that field and build again." : "Try again in a minute."}`);
+      return;
+    }
     setJob({ state: "running", steps: [] });
     timer.current = setInterval(async () => {
       const j = await api<Job>(`/v1/experts/jobs/${r.job}`);
