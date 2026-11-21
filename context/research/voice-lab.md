@@ -122,7 +122,7 @@ Owner: `voice`. Sid said `shubh_enhi_companion` sounds seductive and breathy. Th
 - Clause streaming: 2 clauses for that line.
 - The cache: a repeat played in 0 ms with no API call.
 - Barge-in: `aclose` closes the HTTP stream and never starts the next clause; there's an offline test (`test_barge_in`) and the same path ran 50 times live.
-- ElevenLabs characters used: 4,850 of 10,000 in total (flash and turbo cost 0.5 per character).
+- ElevenLabs characters used: 6,300 of 10,000 in total. Flash and turbo cost 0.5 per character, and the TTFA runs were billed for the whole first clause even though each run was cut off.
 
 **Recommendation:** **George (el-son-1) as the demo voice.** He was the best male in the lab final and in tuning, has the lowest male TTFA (286 ms), and isn't breathy on flash. **Alice (el-daughter-1)** is the daughter, at the same latency. Sarah on multilingual_v2 is the warmer-judged alternative if Sid prefers her by ear.
 
