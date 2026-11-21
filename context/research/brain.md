@@ -96,3 +96,11 @@ Same launcher screen (`bench/phone/pointing/home.png`, 1080x2400 sent as 576x128
 | Sonnet 5.5 (earlier prompt that still offered `#n`) | 9/10 | 2.86 s |
 
 The only miss for the big models is "where's today's date" (answered `[DONE]`, arguably right). Two fixes came out of this: with an empty list the models invented element ids, so a thin tree (<3 nodes) now gets an explicit "point in pixels" line; and thin-tree pointing goes to the strong model. Trees with real nodes stay on gpt-5.4-mini (18/19, 0.71 s to the tag).
+
+## Fixes from the Pixel and e2e runs (2026-11-21 ~17:45)
+
+- **Call gate (code, not prompt):** on the Pixel, the emergency beat had the model call `call_contact` by itself, and a real call went out. Now `call_contact` is emitted unconfirmed only if her words this turn ask for a call (`asked_to_call`); otherwise `confirm` goes first and the call happens only on `confirmed: true`. Emergency turns: `alert_family(critical)` first, then the strong model's calm line and 1-2 questions (it's told not to dial or offer), then the brain offers the call via `confirm`.
+- **Open the app first:** from Maga's own screen (the app sends `app: ""`), `guide`/`ui_task` produced text only. The loops now resolve the task's app (the model's `app` arg, else a keyword map), say "चलिए Settings खोलते हैं, अम्मा।", `open_app`, and re-read until it's up. Live on scripted Pixel-like screens: 3/3 runs went Settings > Display > Display size and text > the Font size slider ("drag right") > `[DONE]`.
+- **Settle:** a tap's `tool_result` arrives before the next window exists, so the post-tap read was a 7-node, `app: ""` transitional screen that sent pointing down the screenshot path. Post-tap reads now retry every 0.6 s (up to 3 times) until `app` is set and there are at least 3 nodes.
+- **Tags never spoken:** gpt-5.5 answered `[POINT:0.5,0.408:...]` (0-1 fractions), the regex missed it, and the tag was read aloud. Fractions and 0-1000 values are now parsed, any leading `[...]` is stripped, and `respond()` strips pointer tags from every chunk.
+- **`expects_reply(session)`:** after a turn, True if Maga ended on a question or it was an emergency check-in (unless she's now on the call); False after media/app/call actions and plain answers. Backend uses it for the short listening window (DECISIONS #31).
