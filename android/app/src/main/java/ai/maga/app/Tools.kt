@@ -19,6 +19,7 @@ import org.json.JSONObject
 /** Device tools from the contracts.md table. Each replies with exactly one frame for its id. */
 object Tools {
     private const val YT = "com.google.android.youtube"
+    private const val MAPS = "com.google.android.apps.maps"
 
     // ponytail: hard-coded bhajans (DECISIONS #19); the server can also pass args.video_id directly
     private val bhajans = linkedMapOf(
@@ -69,6 +70,19 @@ object Tools {
             "open_camera_and_capture" -> {
                 Maga.screen.value = Screen.Camera(id, args.optString("purpose")) // the camera screen replies with `image`
                 Maga.bringToFront()
+            }
+            "open_maps" -> {
+                val q = Uri.encode(args.optString("query"))
+                val mode = args.optString("mode", "search")
+                val nav = mode == "navigate" || mode == "drive"
+                val travel = if (mode == "drive" || args.optString("travel") in setOf("drive", "d")) "d" else "w"   // she walks unless told to drive
+                val uri = Uri.parse(if (nav) "google.navigation:q=$q&mode=$travel" else "geo:0,0?q=$q")
+                // Maga.launch goes through the a11y service, so this works while we're in the background
+                when {
+                    Maga.launch(Intent(Intent.ACTION_VIEW, uri).setPackage(MAPS)) -> ok(JSONObject().put("opened", true).put("app", MAPS))
+                    Maga.launch(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$q"))) -> ok(JSONObject().put("opened", true).put("app", "other"))
+                    else -> fail("no maps app")
+                }
             }
             "open_app" -> {
                 val pkg = args.optString("package").ifBlank { findApp(args.optString("name")) } ?: return fail("app not found")
