@@ -324,8 +324,16 @@ object Maga {
         }
     }
 
+    /** A runtime permission a feature needs right now; MainActivity asks for it (never as a burst at launch). */
+    val askPermission = MutableStateFlow<String?>(null)
+
     /** Her tap, hold or wake word: tell the server a turn starts, then stream (12 s of silence ends it). */
     fun listen() {
+        if (app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            askPermission.value = android.Manifest.permission.RECORD_AUDIO
+            if (!foreground) bringToFront()
+            return
+        }
         connect()
         send(frame("listen"))
         talking = true
@@ -363,10 +371,11 @@ object Maga {
         val en = lang.value.startsWith("en")
         val who = guardian.value?.let { if (en) it.first else it.second.ifBlank { it.first } } ?: if (en) "your son" else "बेटे"
         val title = o.optString("title").ifBlank { o.optString("request") }
+        // only these states are a live task; cancelled, done, declined, failed, offline or anything unknown ends it
         val text = when (o.optString("state")) {
             "needs_approval" -> if (en) "Asking $who…" else "$who से पूछ ${rh()} हूँ…"
-            "done", "declined", "failed", "offline" -> null
-            else -> if (en) "From $who: $title" else "$who की ओर से: $title"
+            "running", "queued" -> if (en) "From $who: $title" else "$who की ओर से: $title"
+            else -> null
         }
         if (text != null) {
             taskId = o.optString("id").ifBlank { o.optString("task") }.ifBlank { "task" }

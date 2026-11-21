@@ -11,6 +11,8 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.util.Size
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -108,12 +110,12 @@ class MainActivity : ComponentActivity() {
         Maga.init(this)
         if (!Maga.paired) Maga.screen.value = Screen.Pair   // fresh install: the son's QR first
         debugIntent(intent)
-        // during pairing and onboarding the steps ask one permission at a time; otherwise catch up on the rest
-        if (Maga.screen.value != Screen.Pair && Maga.screen.value != Screen.Onboard && intent.getStringExtra("screen") == null)
-            registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(arrayOf(
-            Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
-            Manifest.permission.READ_CONTACTS, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS,
-            Manifest.permission.RECEIVE_SMS))
+        // permissions are asked one at a time: inside onboarding, or when a feature needs one (never a burst at launch)
+        val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val p = Maga.askPermission.value; Maga.askPermission.value = null
+            if (granted && p == Manifest.permission.RECORD_AUDIO) { startForegroundService(Intent(this, VoiceService::class.java)); Maga.listen() }
+        }
+        lifecycleScope.launch { Maga.askPermission.collect { p -> if (p != null) ask.launch(p) } }
         // the mic service can only start from the foreground; once up, it also listens for "Hey Maga"
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
             startForegroundService(Intent(this, VoiceService::class.java))
@@ -465,11 +467,14 @@ fun CameraScreen(s: Screen.Camera) {
             override fun onError(e: ImageCaptureException) { done(newestPhoto(ctx), "no camera") }
         })
     }
-    LaunchedEffect(s.id) { while (count > 0) { delay(1000); count-- }; shoot() }   // hands-free: shoots after 5 s
+    var camOk by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
+    val askCam = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camOk = it }
+    LaunchedEffect(Unit) { if (!camOk) askCam.launch(Manifest.permission.CAMERA) }
+    LaunchedEffect(s.id, camOk) { if (!camOk) return@LaunchedEffect; count = 5; while (count > 0) { delay(1000); count-- }; shoot() }   // hands-free: shoots after 5 s
     BackHandler { done(null) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView({ c ->
+        if (camOk) AndroidView({ c ->
             PreviewView(c).also { pv ->
                 val f = ProcessCameraProvider.getInstance(c)
                 f.addListener({
