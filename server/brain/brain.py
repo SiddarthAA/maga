@@ -288,6 +288,37 @@ def deva(text: str, p: dict) -> str:
     return _LATIN.sub(one, text) if d else text
 
 
+_DEV_RUN = re.compile(r"[\u0900-\u097f][\u0900-\u097f.]*(?:\s[\u0900-\u097f][\u0900-\u097f.]*)*")
+_LEAD_NAME = re.compile(r"\s*(?:-\s*)?(?:\[[^\]]*\]\s*)?([A-Z][\w.']*(?:\s[A-Z][\w.']*)*)")
+
+
+def _norm_name(w: str) -> str:
+    """'Siddharth' and 'Siddarth' (STT vs the seed) compare equal: lower, no h, no doubled letters."""
+    return re.sub(r"(.)\1+", r"\1", w.lower().replace("h", ""))
+
+
+def names_hi(context: ContextPack | None, p: dict) -> dict:
+    """Latin -> Devanagari for her people and places (first Devanagari alias in the person/place note) and the guardian."""
+    out = {}
+    for i in (context.items if context else []):
+        if i.kind in ("person", "place") and (lead := _LEAD_NAME.match(i.text)) and (dev := _DEV_RUN.search(i.text)):
+            out[lead.group(1)] = dev.group(0)
+    g, gh = guardian(p), guardian(p, True)
+    if g and gh and g != gh:
+        out.setdefault(g, gh)
+    return out
+
+
+def hindi_names(text: str, names: dict) -> str:
+    """In a Devanagari reply, swap her people's and places' Latin names for their Devanagari forms (longest first)."""
+    if not names:
+        return text
+    for latin in sorted(names, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(latin)}(?!\w)", names[latin], text, flags=re.I)
+    single = {_norm_name(k): v for k, v in names.items() if " " not in k and len(k) >= 4}
+    return re.sub(r"[A-Za-z][\w']{3,}", lambda m: single.get(_norm_name(m.group(0)), m.group(0)), text)
+
+
 def _latin_name(name: str, p: dict) -> str | None:
     """'रवि' -> 'Ravi' via the persona's Devanagari dictionary, when the model wrote a contact name in Devanagari."""
     return next((k.title() for k, v in (p.get("deva") or {}).items() if v == name.strip()), None)
@@ -693,7 +724,7 @@ class LLMBrain:
     # --- one turn ------------------------------------------------------------------
 
     @staticmethod
-    async def _mark_hindi(items, p: dict, turn: Turn):
+    async def _mark_hindi(items, p: dict, turn: Turn, names: dict | None = None):
         """Devanagari safety net on every Hindi spoken line and on-screen string (confirm question, highlight hint).
         Decided by the text's script, not turn.lang: a Hindi reply to an English turn still gets it, and the English
         address word ('Amma') becomes the Hindi one ('माँ')."""
@@ -701,11 +732,12 @@ class LLMBrain:
         a_hi, a_en = who(p, hi_t)["addr"], who(p, en_t)["addr"]
 
         def fix(t: str) -> str:
-            if not (turn.lang.lower().startswith("hi") or re.search("[\u0900-\u097f]", t)):
-                return t
+            dev = re.search("[\u0900-\u097f]", t)
+            if not (dev or (turn.lang.lower().startswith("hi") and len(re.findall(r"[A-Za-z]+", t)) < 4)):
+                return t  # an English sentence stays English, even on a Hindi turn
             if a_en and a_hi:
                 t = re.sub(rf"\b{re.escape(a_en)}\b", a_hi, t, flags=re.I)
-            return deva(t, p)
+            return deva(hindi_names(t, names or {}), p)
         async for x in items:
             if isinstance(x, ToolCall):
                 for k in ("question", "hint"):
@@ -766,7 +798,7 @@ class LLMBrain:
         p = persona(turn.tenant)
         hi = turn.lang.startswith("hi")
         try:
-            async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p, turn):
+            async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p, turn, names_hi(context, p)):
                 if isinstance(x, ToolCall):
                     em = em or (x.name == "alert_family" and x.args.get("severity") == "critical")  # incl. an expert red flag
                     if x.name in ACTION_TOOLS:

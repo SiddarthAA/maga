@@ -816,7 +816,7 @@ def test_ride_unknown_place_asks_and_night_tells_the_son(monkeypatch):
     seen = iter([CHOOSE, CHOOSE])
     out = _ride_run(monkeypatch, night, lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": False}))
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
-    assert seq[:4] == ["माँ, Temple के लिए उबर Go देख रहा हूँ, लगभग ₹160 लगेंगे।", "माँ, रात हो गई है, इसलिए मैं कैब देख रहा हूँ और रवि को भी बता रहा हूँ।",
+    assert seq[:4] == ["माँ, मंदिर के लिए उबर गो देख रहा हूँ, लगभग ₹160 लगेंगे।", "माँ, रात हो गई है, इसलिए मैं कैब देख रहा हूँ और रवि को भी बता रहा हूँ।",
                        "alert_family", "open_app"], seq
     assert out[2].args["severity"] == "attention"
 
@@ -861,3 +861,24 @@ def test_explicit_call_dials_by_rule_and_never_just_says_so(monkeypatch):
     scripted(monkeypatch, says_only)
     out = _go(brain(), "Could you ring my boy Siddarth for me", "", "auto", people, lambda c: ToolResult(c.id, True))
     assert names(out)[-1] == "call_contact" and out[-1].args == {"name": "Siddarth"} and out[0] == "मैं सिद्धार्थ को कॉल कर रहा हूँ, माँ.", out
+
+
+def test_hindi_reply_uses_her_devanagari_names(monkeypatch):
+    pack = ContextPack([ContextItem("Siddarth is her son, phone +91 99999 00001, aliases: सिद्धार्थ, beta", "person", "p1", 1.0),
+                        ContextItem("Dr. Sharma (डॉक्टर शर्मा) is her doctor", "person", "p2", 1.0),
+                        ContextItem("Temple: ISKCON Temple, Rajajinagar; aliases मंदिर, mandir", "place", "pl1", 1.0)])
+
+    def fn(model, tools, force, msgs):
+        yield "Siddharth और Dr. Sharma को बता दिया है, Temple वाली बात भी।"  # STT spelling 'Siddharth' vs the seed's 'Siddarth'
+    scripted(monkeypatch, fn)
+    out = _go(brain(), "Tell them", "उनको बता दो", "auto", pack, lambda c: ToolResult(c.id, True))
+    assert out == ["सिद्धार्थ और डॉक्टर शर्मा को बता दिया है, मंदिर वाली बात भी।"], out
+    assert B.hindi_names("Calling Siddharth, Amma.", {}) == "Calling Siddharth, Amma."  # no names known: untouched
+
+
+def test_english_sentence_on_hindi_turn_stays_english(monkeypatch):
+    def fn(model, tools, force, msgs):
+        yield "Calling Siddharth now, Amma, he should pick up soon."
+    scripted(monkeypatch, fn)
+    pack = ContextPack([ContextItem("Siddarth is her son, aliases सिद्धार्थ", "person", "p1", 1.0)])
+    assert _go(brain(), "hello", "hello", "auto", pack, lambda c: ToolResult(c.id, True)) == ["Calling Siddharth now, Amma, he should pick up soon."]
