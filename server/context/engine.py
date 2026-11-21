@@ -837,6 +837,7 @@ class Engine:
         id (stable source id; a new write with the same kind+id supersedes the old fact), entities, relations,
         keywords, ts, valid_from, valid_to, importance, supersedes, scope (household|personal), deleted."""
         meta = dict(meta or {})
+        pre = meta.pop("_emb", None)  # bulk imports may bring a precomputed embedding
         if meta.get("deleted"):
             return self.forget(tenant, user, kind, meta["id"])
         stable = f"{kind}:{meta['id']}" if meta.get("id") not in (None, "") else None
@@ -857,8 +858,7 @@ class Engine:
         observed = _ts(meta.get("ts")) or time.time()
         vf, vt = _ts(meta.get("valid_from")), _ts(meta.get("valid_to"))
         imp = float(meta.get("importance") or IMPORTANCE.get(kind, 3))
-        emb = meta.pop("_emb", None)  # bulk imports may bring a precomputed embedding
-        emb = embedder().docs([text + (" | " + kw if kw else "")])[0] if emb is None else np.asarray(emb, np.float32)
+        emb = embedder().docs([text + (" | " + kw if kw else "")])[0] if pre is None else np.asarray(pre, np.float32)
         ns = self.ns(tenant, self.target(tenant, user, kind, meta))
         speaker = user if ns.household else ""
         keep = {k: v for k, v in meta.items() if k not in ("keywords", "relations")} | {"by": user}
@@ -975,6 +975,13 @@ class Engine:
                            (time.time(), int(fid))).rowcount
             ns.dirty = True
         return n > 0
+
+    # the names backend feature-detects (board, round 5)
+    def list_facts(self, tenant: str, user: str, kind: str | None = None, q: str | None = None, limit: int = 100):
+        return self.list(tenant, user, kind, q, limit)
+
+    def forget_fact(self, tenant: str, user: str, fact_id: str) -> bool:
+        return self.forget_id(tenant, user, fact_id)
 
     def _files(self, tenant: str, user: str) -> list[tuple[str, str]]:
         hid = self.household_of(tenant, user)[0]
