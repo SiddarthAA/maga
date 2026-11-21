@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maga</title>
+<meta name="description" content="Maga is a voice on your mother's phone that knows the family, shows her where to tap, and warns her about scams.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #dce5f0;      /* inland letter card */
+    --sheet: #fafbfd;
+    --ink: #1c3566;        /* the blue the letters were printed in */
+    --ink-soft: #4a5f86;
+    --post: #c21f32;       /* post-office red */
+    --marigold: #f2a900;   /* Maga's pointer */
+    --rule: #b9c7da;
+    --measure: 36rem;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 400 1.125rem/1.6 "Atkinson Hyperlegible", system-ui, sans-serif;
+  }
+  img { display: block; max-width: 100%; height: auto; }
+  a { color: var(--ink); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  a:focus-visible { outline: 3px solid var(--marigold); outline-offset: 3px; border-radius: 2px; }
+  .hindi { font-family: "Tiro Devanagari Hindi", serif; }
+  .wrap { max-width: 68rem; margin: 0 auto; padding: 0 1.5rem; }
+
+  /* the one bold thing: the hero is an airmail letter */
+  .letter {
+    margin: 2rem auto 0; max-width: 68rem; padding: 14px;
+    background: repeating-linear-gradient(135deg, var(--post) 0 22px, var(--sheet) 22px 34px, var(--ink) 34px 56px, var(--sheet) 56px 68px);
+  }
+  .letter-inner {
+    background: var(--sheet); display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 2.5rem;
+    padding: clamp(1.5rem, 4vw, 3.5rem); align-items: center;
+  }
+  .mark { display: flex; align-items: baseline; gap: 0.75rem; margin: 0 0 2.25rem; }
+  .mark b { font-size: 1.75rem; letter-spacing: -0.01em; }
+  .mark span { color: var(--ink-soft); font-size: 1rem; }
+  .said {
+    font-size: clamp(2.1rem, 4.6vw, 3.6rem); line-height: 1.35; margin: 0;
+    padding-left: 1.25rem; border-left: 6px solid var(--marigold);
+  }
+  .said-en { color: var(--ink-soft); font-style: italic; margin: 0.75rem 0 2.5rem 1.6rem; max-width: var(--measure); }
+  h1 { font-size: clamp(1.6rem, 2.6vw, 2.1rem); line-height: 1.2; margin: 0 0 0.75rem; letter-spacing: -0.01em; }
+  .lede { margin: 0; max-width: var(--measure); }
+  .phone {
+    border: 10px solid var(--ink); border-radius: 34px; overflow: hidden; background: var(--ink);
+    max-width: 300px; justify-self: center; box-shadow: 0 18px 40px -18px rgba(28, 53, 102, 0.55);
+  }
+
+  section { padding: 5rem 0 0; }
+  h2 { font-size: 1.75rem; line-height: 1.25; margin: 0 0 0.5rem; letter-spacing: -0.01em; }
+  .sub { margin: 0 0 2.5rem; max-width: var(--measure); color: var(--ink-soft); }
+
+  .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; }
+  .mode .phone { max-width: 230px; border-width: 8px; border-radius: 28px; margin-bottom: 1.25rem; justify-self: start; }
+  .mode h3 { font-size: 1.25rem; margin: 0 0 0.35rem; }
+  .mode p { margin: 0; font-size: 1.05rem; }
+
+  .family { display: grid; grid-template-columns: 0.7fr 1.3fr; gap: 3rem; align-items: start; }
+  .family .phone { max-width: 260px; }
+  .family ul { margin: 0; padding: 0; list-style: none; }
+  .family li { padding: 0.9rem 0; border-top: 1px solid var(--rule); }
+  .family li:last-child { border-bottom: 1px solid var(--rule); }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; background: var(--sheet); }
+  caption { text-align: left; color: var(--ink-soft); padding: 0 0 0.75rem; font-size: 1rem; }
+  th, td { text-align: right; padding: 0.8rem 1rem; border-bottom: 1px solid var(--rule); }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { font-weight: 700; border-bottom: 2px solid var(--ink); }
+  tr.ours td { font-weight: 700; background: #fff6dc; }
+  .table-scroll { overflow-x: auto; }
+
+  .turn { counter-reset: step; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; }
+  .turn li { counter-increment: step; padding: 1rem 1rem 1rem 0; border-top: 6px solid var(--ink); }
+  .turn li:nth-child(odd) { border-top-color: var(--post); }
+  .turn li::before { content: counter(step); display: block; font-weight: 700; color: var(--ink-soft); margin-bottom: 0.4rem; }
+  .turn strong { display: block; }
+  .turn span { color: var(--ink-soft); font-size: 1rem; }
+  .ttfa { margin: 2rem 0 0; font-size: 1.35rem; max-width: var(--measure); }
+
+  footer { padding: 5rem 0 3rem; color: var(--ink-soft); font-size: 1rem; }
+  footer p { max-width: var(--measure); margin: 0 0 0.5rem; }
+
+  @media (max-width: 860px) {
+    .letter { margin: 0; padding: 10px; }
+    .letter-inner, .family { grid-template-columns: 1fr; }
+    .modes { grid-template-columns: 1fr; gap: 3rem; }
+    .turn { grid-template-columns: 1fr; }
+    .turn li { padding: 1rem 0; }
+    .phone { justify-self: start; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .said { animation: write 900ms ease-out both; }
+    @keyframes write { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+  }
+</style>
+</head>
+<body>
+
+<header class="letter">
+  <div class="letter-inner">
+    <div>
+      <p class="mark"><b>Maga</b><span>Kannada for “son”</span></p>
+      <p class="said hindi" lang="hi">अम्मा, ऊपर Apps लिखा है, उस पर दबाइए।</p>
+      <p class="said-en">“Amma, see where it says Apps? Tap there.”</p>
+      <h1>A son’s voice on his mother’s phone.</h1>
+      <p class="lede">Maga listens in Hindi, knows who Ravi is and which pills she takes at night, points at the button she needs, and tells her when a message is a scam. The family sets it up and gets the alerts.</p>
+    </div>
+    <div class="phone"><img src="img/pointer.jpg" width="540" height="1200" alt="Maga's yellow arrow pointing at the Apps row in Android Settings, with the hint 'Apps पर दबाइए'"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section aria-labelledby="modes">
+    <h2 id="modes">Three ways it helps</h2>
+    <p class="sub">She talks to one big button. Everything else happens on the screen she is already looking at.</p>
+    <div class="modes">
+      <div class="mode">
+        <div class="phone"><img src="img/flight.jpg" width="540" height="1200" alt="Maga's arrow in mid-flight toward the Apps row, the ring fading in" loading="lazy"></div>
+        <h3>Shows her where to tap</h3>
+        <p>An arrow flies to the right button and a ring stays on it until she taps. Then Maga moves to the next step.</p>
+      </div>
+      <div class="mode">
+        <div class="phone"><img src="img/confirm.jpg" width="540" height="1200" alt="A card asking 'the cab is ₹182, shall I book it?' with Yes and No buttons" loading="lazy"></div>
+        <h3>Does it for her, and asks before paying</h3>
+        <p>Calls, bhajans, photos, the camera. Anything that pays, sends or deletes stops at a big Yes or No.</p>
+      </div>
+      <div class="mode">
+        <div class="phone"><img src="img/guardian.jpg" width="540" height="1200" alt="A caption over the home screen warning that a message looks like a scam" loading="lazy"></div>
+        <h3>Warns her about scams</h3>
+        <p>Every SMS and notification is checked. A fake KYC message gets a calm spoken warning, and the family gets an alert.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="family">
+    <div class="family">
+      <div class="phone"><img src="img/family.jpg" width="540" height="1200" alt="The family screen with a critical scam alert, the mode switch and the list of people" loading="lazy"></div>
+      <div>
+        <h2 id="family">The family side</h2>
+        <p class="sub">Behind a PIN in the same app, or on Telegram.</p>
+        <ul>
+          <li>Alerts as they happen: scams, emergencies, anything Maga could not finish.</li>
+          <li>People, routines and medicines, so “call my son” and “my night tablet” mean something.</li>
+          <li>Whether Maga only points or also taps, which apps it may touch, and a spending limit.</li>
+          <li>Consent for using a family member’s voice, which can be taken back at any time.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="memory">
+    <h2 id="memory">It remembers the family, cheaply</h2>
+    <p class="sub">Under Maga is a context engine that picks the few facts a question needs, on the laptop, in milliseconds. Measured on 51 code-mixed questions about one family (Hindi, Hinglish and English).</p>
+    <div class="table-scroll">
+      <table>
+        <caption>Answer accuracy with each way of giving the model context (reader gpt-5.4-mini, judge gpt-5.5)</caption>
+        <thead><tr><th scope="col">Context given to the model</th><th scope="col">Accuracy</th><th scope="col">Tokens</th></tr></thead>
+        <tbody>
+          <tr class="ours"><td>Maga’s context engine</td><td>82%</td><td>574</td></tr>
+          <tr><td>Everything we know about her</td><td>80%</td><td>3,070</td></tr>
+          <tr><td>Keyword search, top 5</td><td>71%</td><td>181</td></tr>
+          <tr><td>Vector search, top 5</td><td>63%</td><td>212</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="ttfa">It finds 98% of the facts a question needs, in 3.3 ms at the median, with no network call.</p>
+  </section>
+
+  <section aria-labelledby="turn">
+    <h2 id="turn">One spoken turn</h2>
+    <p class="sub">From the moment she stops talking to the moment she hears Maga.</p>
+    <ol class="turn">
+      <li><strong>She speaks</strong><span>Hindi, mixed with English, with long pauses</span></li>
+      <li><strong>Speech to English</strong><span>Sarvam, streamed, with family names as hints</span></li>
+      <li><strong>Safety check and memory</strong><span>scam and emergency check next to a 3 ms context fetch</span></li>
+      <li><strong>The reply</strong><span>written straight in Hindi, with a tool call if needed</span></li>
+      <li><strong>Maga speaks</strong><span>Sarvam voice, first words while the rest is generated</span></li>
+    </ol>
+    <p class="ttfa">1.71 s at the median and 1.88 s at the 95th percentile, from her last word to Maga’s first sound.</p>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>Built in one day: a Kotlin app with one accessibility service, a FastAPI backend, and models from OpenAI and Sarvam.</p>
+  <p>Every number on this page is reproducible from <code>bench/</code> in the repository.</p>
+</footer>
+
+</body>
+</html>
