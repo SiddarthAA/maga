@@ -168,13 +168,15 @@ textarea.input:focus { border-color: var(--marigold); }
 @media (max-width: 860px) {
   .sheet { grid-template-columns: 1fr; }
   .margin { border-left: 0; border-top: 2px solid rgba(194, 31, 50, 0.35); padding: 1.5rem 0 0; }
-  .postmark { right: 5.5rem; top: 0.8rem; width: 6.5rem; }
+  .postmark { right: 3.2rem; top: 0.9rem; width: 9rem; }
   .envelopes { gap: 0.75rem; padding-left: 0.25rem; flex-wrap: nowrap; }
   .env { width: calc(50% - 0.4rem); aspect-ratio: 1.45; }
   .env .stamp { display: none; }
   .env .to b { font-size: 1.35rem; }
   .env .to span { font-size: 0.78rem; }
-  .letter .sheet { padding-top: 6.5rem; }
+  .letter .sheet { padding-top: 6.75rem; }
+  .letter > .stamp { top: 1rem; right: 1rem; width: 4.2rem; height: 5rem; }
+  .letter > .stamp i { font-size: 1.05rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .letter.arrive { animation: arrive 520ms cubic-bezier(.2,.8,.2,1) both; }
@@ -263,3 +265,9 @@ textarea.input:focus { border-color: var(--marigold); }
 .slip .meta { font-size: 0.88rem; color: var(--ink-soft); }
 .slip p { margin: 0.2rem 0 0; }
 .day { font-family: var(--font-kalam); font-size: 1.35rem; margin: 2rem 0 0; }
+
+.video { display: grid; grid-template-columns: 7.5rem 1fr; gap: 0.2rem 0.75rem; text-decoration: none; color: var(--ink); align-items: start; }
+.video img { grid-row: span 2; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 3px; }
+.video b { font-weight: 600; line-height: 1.35; font-size: 0.95rem; }
+.video span { font-size: 0.85rem; color: var(--ink-soft); }
+.basket { list-style: none; margin: 0.3rem 0 0; padding: 0; font-family: var(--font-kalam); font-size: 1.15rem; }

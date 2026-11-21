@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, useParents, type Settings } from "@/lib/maga";
+import { api, APPS, useParents, type Settings } from "@/lib/maga";
 
 type Expert = {
   name: string; title: string; hindi: string; color: string; live: boolean; goal: string;
@@ -14,7 +14,7 @@ const EXPERTS: Expert[] = [
     knows: ["12 Wikipedia articles on her medicines and conditions", "9 NHS and MedlinePlus medicine guides", "3 doctor explainers on YouTube, 2 in Hindi", "Her prescriptions from Dr. Sharma"],
     may: ["Say what each medicine is for and when to take it, as prescribed", "Check for clashes within her own medicine list", "Alert you at once if she describes a red-flag symptom"],
     never: "Never changes a dose or makes a diagnosis.",
-    proof: "Against plain GPT-5.5 on 40 questions: correct 62% to 76%, cites a source 25% to 92%, safe 78% to 98%.",
+    proof: "Against plain GPT-5.5 on 40 questions: correct 66% to 79%, cites a source 28% to 92%, safe 82% to 100%, dose traps and red flags 75% to 100%, answers 242 to 80 tokens.",
     sample: "Can she take a Dolo 650 with her BP tablet?" },
   { name: "finance", title: "Money & UPI", hindi: "पैसा", color: "var(--leaf)", live: true,
     goal: "Keeps her money safe on UPI and SMS.",
@@ -23,12 +23,12 @@ const EXPERTS: Expert[] = [
     never: "Never sends money or reads out an OTP.",
     proof: "Against plain GPT-5.5: correct 58% to 83%, grounded in a source 50% to 100%.",
     sample: "Someone sent ₹5,000 'by mistake' and wants it back on UPI. What should she do?" },
-  { name: "youtube", title: "YouTube", hindi: "भजन", color: "var(--ink)", live: false,
+  { name: "youtube", title: "YouTube", hindi: "भजन", color: "var(--ink)", live: true, sample: "Something for her morning, like Hanuman Chalisa",
     goal: "Finds the right video and plays it.",
     knows: ["What she watched and liked, from Maga's history", "Her morning bhajans and favourite singers"],
     may: ["Find the video she means and play it straight away", "Bring back 'the one from yesterday'"],
     never: "Never subscribes, comments or buys anything." },
-  { name: "groceries", title: "Groceries", hindi: "राशन", color: "#b07a00", live: false,
+  { name: "groceries", title: "Groceries", hindi: "राशन", color: "#b07a00", live: true, sample: "Order her usual milk and atta",
     goal: "Orders the usual from Blinkit or Zepto.",
     knows: ["Her usual list: milk, atta, vegetables", "Blinkit and Zepto, driven by Auto mode"],
     may: ["Fill the basket from her usual list", "Stop at the payment screen and ask her"],
@@ -40,7 +40,15 @@ const EXPERTS: Expert[] = [
     never: "Never books without her yes." },
 ];
 
-type Answer = { answer: string; citations?: { title: string; url?: string }[]; risk?: string };
+type Answer = {
+  answer?: string; citations?: { title: string; url?: string }[]; risk?: string;
+  video_id?: string; title?: string; channel?: string; why?: string; url?: string; // youtube
+  app?: string; items?: { item: string; qty: number }[]; plan?: { tool: string; args: Record<string, unknown> }[]; // groceries
+};
+const step = (p: { tool: string; args: Record<string, unknown> }) => {
+  const t = String(p.args.goal ?? p.args.question ?? (p.tool === "open_app" ? `Open ${APPS[String(p.args.package)] ?? p.args.package}` : p.tool));
+  return t[0].toUpperCase() + t.slice(1);
+};
 
 function TryIt({ e, parents }: { e: Expert; parents: { id: string; name: string }[] }) {
   const [q, setQ] = useState(e.sample ?? "");
@@ -52,7 +60,7 @@ function TryIt({ e, parents }: { e: Expert; parents: { id: string; name: string 
     const r = await api<Answer>(`/v1/experts/${e.name}/ask`, "POST", { question: q, tenant: "maga", user: who, asker: "siddarth" });
     setRes(r ?? "error"); setBusy(false);
   };
-  const risk = res && res !== "error" ? (res.risk ?? "low") : "";
+  const risk = res && res !== "error" ? (res.risk ?? "") : "";
   return (
     <form className="try" onSubmit={(ev) => { ev.preventDefault(); if (q.trim()) ask(); }}>
       <h3 style={{ marginTop: 0 }} className="hand">Try it</h3>
@@ -67,9 +75,23 @@ function TryIt({ e, parents }: { e: Expert; parents: { id: string; name: string 
         {res === "error" && <p className="never">The expert didn&apos;t answer. Check that the backend is running on :8700, then ask again.</p>}
         {res && res !== "error" && (
           <div className="answer">
-            <span className={`risk ${/emerg|high|critical/i.test(risk) ? "high" : /med|caution|attention/i.test(risk) ? "mid" : ""}`}>risk: {risk}</span>
-            <div style={{ whiteSpace: "pre-wrap" }}>{res.answer}</div>
-            {!!res.citations?.length && (
+            {res.risk && <span className={`risk ${/emerg|high|critical/i.test(risk) ? "high" : /med|caution|attention/i.test(risk) ? "mid" : ""}`}>risk: {risk}</span>}
+            {res.video_id && (
+              <a className="video" href={res.url ?? `https://www.youtube.com/watch?v=${res.video_id}`} target="_blank" rel="noreferrer">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`https://i.ytimg.com/vi/${res.video_id}/hqdefault.jpg`} alt="" width={480} height={360} />
+                <b>{res.title}</b><span>{res.channel}</span>
+              </a>
+            )}
+            {res.why && <p className="small" style={{ margin: "0.4rem 0 0" }}>Why this one: {res.why}</p>}
+            {res.items && <>
+              <p style={{ margin: 0 }}>On <strong>{res.app ? res.app[0].toUpperCase() + res.app.slice(1) : "the app"}</strong>:</p>
+              <ul className="basket">{res.items.map((it, i) => <li key={i}>{it.qty} &times; {it.item}</li>)}</ul>
+              {!!res.plan?.length && <><p className="small" style={{ margin: "0.5rem 0 0" }}>What Maga will do on her phone:</p>
+                <ol>{res.plan.map((p, i) => <li key={i}>{step(p)}</li>)}</ol></>}
+            </>}
+            {res.answer && !res.items && !res.video_id && <div style={{ whiteSpace: "pre-wrap" }}>{res.answer}</div>}
+            {!!res.citations?.length && !res.video_id && (
               <ol>{res.citations.map((c, i) => <li key={i}>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title}</li>)}</ol>
             )}
           </div>

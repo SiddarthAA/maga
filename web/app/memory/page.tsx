@@ -18,9 +18,11 @@ const SECTIONS: Section[] = [
   { key: "doctors", title: "Doctors", list: "profile/doctors", item: "profile/doctors", line: (d) => [s(d.name), join(d.speciality, d.clinic, d.phone)] },
   { key: "routines", title: "Routines", list: "routines", item: "routines", flat: true, line: (d) => [s(d.title), join(d.schedule, d.details)] },
   { key: "preferences", title: "Likes and habits", list: "profile/preferences", item: "profile/preferences", line: (d) => [s(d.text), s(d.topic)] },
-  { key: "memory", title: "Recent memories", list: "memory?limit=30", item: "memory", flat: true, readonly: true, line: (d) => [s(d.text), join(d.kind, d.source, d.ts && new Date(Number(d.ts) * 1000).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }))] },
+  { key: "memory", title: "Recent memories", list: "memory?limit=60", item: "memory", flat: true, readonly: true, line: (d) => [s(d.text).length > 220 ? s(d.text).slice(0, 220) + "…" : s(d.text), join(d.kind, d.ts && new Date(Number(d.ts) * 1000).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }))] },
 ];
 const HIDDEN = new Set(["id", "tenant", "user", "spoken"]);
+// the engine mirrors the profile rows too; those already have their own cards above
+const MIRRORED = new Set(["person", "relation", "medication", "condition", "doctor", "routine", "preference"]);
 
 function Fact({ sec, base, it, onChange }: { sec: Section; base: string; it: Item; onChange: () => void }) {
   const [editing, setEditing] = useState(false);
@@ -29,17 +31,17 @@ function Fact({ sec, base, it, onChange }: { sec: Section; base: string; it: Ite
   const keys = Object.keys(it.data).filter((k) => !HIDDEN.has(k));
   const save = async () => {
     const patch = Object.fromEntries(keys.map((k) => [k, Array.isArray(it.data[k]) ? draft[k].split(",").map((x) => x.trim()).filter(Boolean) : draft[k]]));
-    await api(`${base}/${sec.item}/${it.id}`, "PATCH", patch);
+    await api(`${base}/${sec.item}/${encodeURIComponent(it.id)}`, "PATCH", patch);
     setEditing(false); onChange();
   };
   const forget = async () => {
     if (!confirm(`Forget "${title}"? Maga won't use it any more.`)) return;
-    await api(`${base}/${sec.item}/${it.id}`, "DELETE"); onChange();
+    await api(`${base}/${sec.item}/${encodeURIComponent(it.id)}`, "DELETE"); onChange();
   };
   return (
     <li>
       <div className="fact">
-        <div>{title}{sub && <span>{sub}</span>}</div>
+        <div style={{ whiteSpace: "pre-line" }}>{title}{sub && <span>{sub}</span>}</div>
         <div className="tools">
           {!sec.readonly && <button className="link" onClick={() => { setDraft(Object.fromEntries(keys.map((k) => [k, s(it.data[k])]))); setEditing(!editing); }}>{editing ? "Cancel" : "Edit"}</button>}
           <button className="link danger" onClick={forget}>Forget</button>
@@ -68,7 +70,7 @@ export default function Memory() {
     const out = await Promise.all(SECTIONS.map(async (sec) => {
       const raw = await api<unknown>(`${base}/${sec.list}`);
       const rows = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { items?: unknown[] }).items) ? (raw as { items: unknown[] }).items : null;
-      return [sec.key, rows && rows.map((r) => { const row = r as D & { id: number }; return { id: row.id, data: sec.flat ? row : (row.data as D) }; })] as const;
+      return [sec.key, rows && rows.filter((r) => sec.key !== "memory" || !MIRRORED.has(String((r as D).kind))).slice(0, 15).map((r) => { const row = r as D & { id: number }; return { id: row.id, data: sec.flat ? row : (row.data as D) }; })] as const;
     }));
     setItems(Object.fromEntries(out));
   }, [base]);
