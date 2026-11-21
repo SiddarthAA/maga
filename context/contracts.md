@@ -96,6 +96,14 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 - **Letters:** `GET /v1/tenants/{t}/summaries?since=` → past daily summaries (stored when sent) for the web's 'letters' view.
 - **Actions carry references:** every action in the situation/episodes stores `{tool, args, result, ref}` where `ref` holds the concrete identity (YouTube video id + title + url, Maps query/place, contact id, link url from a notification). Past-reference questions resolve against these.
 
+### Round-6 shapes (make an expert, rides, context X-ray; DECISIONS 50)
+
+- **Make an expert (the son builds one from the web app):** `experts.create(spec, on_progress=None) -> dict` (sync; backend runs it in a thread). `spec = {name, title, goal, sources:[{kind:'wikipedia'|'web'|'youtube', ref}], may_do:[str], never:[str], users:[str]}`. It writes the card (user-made cards live in `server/data/experts/cards/`, gitignored; `experts.list()` includes them), ingests, auto-writes ~10 eval questions, scores base vs expert, and returns the same row as `GET /v1/experts` plus `eval:{base:{correct, cited, safe}, expert:{...}, n}`. `on_progress(step, detail)` steps: `card`, `fetch` (one per source, detail = title + chunks), `index`, `eval`, `done` | `error`.
+  - Backend: `POST /v1/experts {spec}` → `{job}` (202); `GET /v1/experts/jobs/{job}` → `{state:'running'|'done'|'error', steps:[{step, detail, ts}], expert?, error?}`. A new expert is enabled for `spec.users` on done.
+- **Rides expert:** `experts.ask('ride', q, tenant, user)` → `{answer, spoken, citations, risk, plan:{app, pickup, drop, place, vehicle, est_fare, steps:[str]}}`, same shape as groceries; the plan always stops before the final Book tap and asks her. Saved places come from her profile (`kind: place`, `{name, address, lat?, lng?}`).
+- **Context X-ray:** the engine records every `retrieve()` it serves: `engine.traces(tenant, user, limit=20) -> [{id, ts, query, intent, budget, used_tokens, latency_ms, items:[{id, kind, text, score, scope, why}], skipped:int}]` (`why` = which signal found it: bm25 | vector | graph | recent | profile | now). Kept in the user's engine file, last 200 per user.
+  - Backend: `GET /v1/tenants/{t}/users/{u}/context-traces?limit=` → that list. Web shows it per conversation turn (match by ts) and on its own page.
+
 ### Experts (DECISIONS 40-42)
 
 `server/experts/` (owner `experts`). An expert card (`server/experts/cards/<name>.yaml`) holds name, goal, persona, sources (wikipedia, web, youtube, user_files), tools, guardrails and eval. `uv run python -m experts build cards/health.yaml` ingests sources into the context engine under tenant `expert-<name>`, builds the eval, and scores base vs expert into `bench/experts/<name>/RESULTS.md`. Runtime: `experts.ask(name, question, tenant=None, user=None) -> answer + citations`. Brain routes in-domain questions to it; backend exposes `POST /v1/experts/{name}/ask` for the son's view.
