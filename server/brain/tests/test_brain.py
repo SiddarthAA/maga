@@ -352,10 +352,11 @@ def test_hindi_is_devanagari_and_tone(monkeypatch):
     assert B.deva("good morning माँ, Wi-Fi चालू है", p) == "गुड मॉर्निंग माँ, वाई-फ़ाई चालू है"
     assert B.deva("Navigate up दबाइए", p) == "Navigate up दबाइए"  # unknown words stay for the TTS normalizer
     # persona: माँ + आप, a son's calm tone, no endearments; every fixed Hindi line already Devanagari
-    assert "माँ" in p["system"] and "आप" in p["system"] and "darling" in p["system"] and "flirty" in p["system"]
+    assert "आप" in p["system"] and "darling" in p["system"] and "flirty" in p["system"]
+    assert "माँ" in B.talking_to(p, Turn("maga", "amma", "s", "x", "hi-IN", 0))
     import re
     for k, v in p["lines"]["hi-IN"].items():
-        assert "अम्मा" not in v and not re.search("[A-Za-z]", re.sub(r"\{\w+\}", "", v)), (k, v)
+        assert "अम्मा" not in v and not re.search("[A-Za-z]", re.sub(r"\{\w+\}", "", v)), (k, v)  # {addr}/{guardian} filled per user
 
     def fn(model, tools, force, msgs):
         if model == "fast" and len(msgs) == 1:
@@ -415,3 +416,31 @@ def test_devanagari_contact_name_goes_out_latin(monkeypatch):
     scripted(monkeypatch, fn)
     out = run(brain(), "auto", says_yes(True), text="Call Ravi")
     assert out[-1].args == {"name": "Ravi"}
+
+
+def test_reply_language_and_household(monkeypatch):
+    p = B.persona("maga")
+    t = lambda user, lang: Turn("maga", user, "s", "x", lang, 0)
+    # per utterance: English in -> English lines and an English REPLY LANGUAGE; Hindi in -> Devanagari Hindi
+    assert B.lines_for(p, t("amma", "en-IN"))["paused"] == "I've paused it, Amma."
+    assert B.lines_for(p, t("amma", "hi"))["paused"] == "रोक दिया है, माँ।"
+    assert B.lines_for(p, t("appa", "hi-IN"))["paused"] == "रोक दिया है, पापा।"
+    assert B.lines_for(p, t("appa", "en"))["call_declined"] == "Okay Appa, I won't call now."
+    assert "रवि" in B.lines_for(p, t("amma", "hi-IN"))["abort"] and "Ravi" in B.lines_for(p, t("amma", "en-IN"))["abort"]
+    assert "masculine forms for him" in B.talking_to(p, t("appa", "hi-IN")) and "पापा" in B.talking_to(p, t("appa", "hi-IN"))
+    monkeypatch.setenv("MAGA_GUARDIAN", "Siddarth")
+    monkeypatch.setenv("MAGA_GUARDIAN_HI", "सिद्धार्थ")
+    assert "सिद्धार्थ" in B.lines_for(p, t("amma", "hi-IN"))["app_blocked"] and B.guardian(p) == "Siddarth"
+    systems = []
+
+    async def stream(model, system, messages, tools, force=None, max_tokens=500):
+        systems.append(system)
+        yield "Hello Appa, I'm here."
+    monkeypatch.setattr(B.llm, "stream", stream)
+    monkeypatch.setattr(B, "mark", lambda *a, **k: None)
+    b = brain()
+
+    async def go():
+        return [x async for x in b.respond(Turn("maga", "appa", "s9", "Hello", "en-IN", 0), ContextPack(), "auto", Verdict("safe"))]
+    assert asyncio.run(go()) == ["Hello Appa, I'm here."]  # English reply untouched by the Devanagari net
+    assert "simple, warm Indian English" in systems[0] and "Appa" in systems[0]
