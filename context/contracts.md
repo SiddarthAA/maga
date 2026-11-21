@@ -92,7 +92,7 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 
 - **Pairing:** `POST /v1/tenants/{t}/users/{u}/pair` → `{code, expires_at, qr_payload}` where `qr_payload` = `maga://pair?host=<backend host>&tenant=<t>&user=<u>&code=<code>`; the app scans it and calls `POST /v1/pair/claim {code}` → `{tenant, user, name, lang, mode}` and stores them.
 - **Experts per parent:** `GET /v1/experts` → `[{name, title, goal, built, sources, tools}]`; per-user setting `experts_enabled: [names]` (via `/users/{u}/settings`); brain routes only to enabled experts (default: health on).
-- **Memory view:** `GET /v1/tenants/{t}/users/{u}/memory?kind=&q=&limit=` → the engine's live facts for that person (id, kind, text, ts, source), plus `DELETE …/memory/{id}` (forget) for the son's editor.
+- **Memory view:** `GET /v1/tenants/{t}/users/{u}/memory?kind=&q=&limit=` → the engine's live facts for that person (id, kind, text, ts, source, scope), plus `DELETE …/memory/{id}` (forget) for the son's editor. **Engine method names (settled):** `engine.list_facts(tenant, user, kind=None, q=None, limit=50)` and `engine.forget_fact(tenant, user, id)`.
 - **Letters:** `GET /v1/tenants/{t}/summaries?since=` → past daily summaries (stored when sent) for the web's 'letters' view.
 - **Actions carry references:** every action in the situation/episodes stores `{tool, args, result, ref}` where `ref` holds the concrete identity (YouTube video id + title + url, Maps query/place, contact id, link url from a notification). Past-reference questions resolve against these.
 
