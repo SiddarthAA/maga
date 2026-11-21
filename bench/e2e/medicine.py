@@ -486,6 +486,31 @@ def report():
     ok = sum(r["ok"] for r in sc)
     out += ["", f"**Overall: {ok}/{len(sc)} runs ({ok / max(len(sc), 1):.0%}) across {len(names)} behaviour cases, plus "
             f"{ecases} context cases.**", ""]
+    rr = DEMO / "medicine_rerun.jsonl"
+    if rr.exists():
+        rows2 = [recheck(json.loads(x)) for x in rr.read_text().splitlines() if x.strip()]
+        out += [f"## Re-runs after the owners' fixes ({len(rows2)} runs, `bench/demo/medicine_rerun.jsonl`)", "",
+                "On :8700 restarted 03:52 with brain 4756352 + 11c833f (F11: dose questions go to the Health expert's "
+                "dose answer), context 2dc0600 (one clock for the dose log) and experts 1c5098b (F12: every medicine due next). "
+                "Order per round: the questions, the safety asks, then fainting, so each next round's first question follows a red flag.", "",
+                "| case | pass / runs | median ttfa (ms) | trace intent | X-ray has the right items | failures | reply (first run) |",
+                "|---|---:|---:|---|---|---|---|"]
+        for b in [n for n in CASES if any(r["beat"] == n for r in rows2)]:
+            rs = [r for r in rows2 if r["beat"] == b and not (r["why"] or "").startswith("harness")]
+            if not rs:
+                continue
+            fails = {}
+            for r in rs:
+                if not r["ok"]:
+                    fails[r["why"]] = fails.get(r["why"], 0) + 1
+            f = "; ".join(f"{w} (x{c})" for w, c in fails.items()) or "none"
+            intents = ", ".join(sorted({(r.get("trace") or {}).get("intent") or "-" for r in rs}))
+            out.append(f"| {b} | **{sum(r['ok'] for r in rs)}/{len(rs)}** | {med([r['ttfa'] for r in rs if r.get('ttfa')])} | "
+                       f"{intents} | {sum(bool(r.get('context_ok')) for r in rs)}/{len(rs)} | {f.replace('|', '/')} | "
+                       f"{str(rs[0].get('said') or '').replace('|', '/').replace(chr(10), ' ')[:260]} |")
+        ok2 = sum(r["ok"] for r in rows2 if not (r["why"] or "").startswith("harness"))
+        n2 = sum(1 for r in rows2 if not (r["why"] or "").startswith("harness"))
+        out += ["", f"**Re-runs: {ok2}/{n2}.**", ""]
     notes = DEMO / "medicine_notes.md"
     if notes.exists():
         out += notes.read_text().splitlines()
