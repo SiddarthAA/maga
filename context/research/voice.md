@@ -110,3 +110,18 @@ Every failover logs a `stt_failover` stage with the error.
 | Cached clause / ack | 0.25-0.33 ms / 0.16 ms |
 | Forced failure (bad voice id) → Sarvam speaks it | 1.4 s cold; `warm()` now also warms the Sarvam fallback |
 | ElevenLabs characters spent testing | 130 (4,505 of 10,000 used in total) |
+
+## 7. Per-utterance Sarvam sessions (the Pixel window 3 bug)
+
+**What went wrong:**
+- `stt.stream()` used to keep ONE Sarvam session open for the whole app connection.
+- Sarvam closes a session after 1800 s (`session_time_limit_exceeded`), and a connect sometimes timed out at 3 s.
+- After either one, the failover stuck to OpenAI for the rest of the connection, so stt_final was 2.4-3.5 s and ttfa p50 was 3.2 s.
+
+**Now (`voice/sarvam.py`):**
+- Each utterance takes a pre-opened spare socket pair the moment her first audio arrives, and closes it after the final.
+- The next spare opens in the background. Idle spares are pinged every 20 s, and replaced if one dies or is older than 20 min.
+- A failure sends only that utterance to OpenAI, replaying its buffered audio. After 3 failures in a row OpenAI is preferred for 60 s, then Sarvam is tried again.
+- Sarvam's session cap, or a dead spare, mid-utterance reconnects and replays instead of failing over.
+- New marks: `stt_provider` (per final), `stt_connect` (time spent waiting for a pair), `stt_reconnect`, and `stt_failover` (with a fails count).
+- Offline checks in `voice.test_voice` cover each case with fake sockets: one session per utterance, the cap mid-utterance, a one-utterance failover, and the breaker.
