@@ -65,6 +65,7 @@ object Maga {
     val alerts = MutableStateFlow<List<JSONObject>>(emptyList())
     @Volatile var foreground = false            // MainActivity resumed
     @Volatile var talking = false               // she started a conversation (tap) and hasn't gone quiet
+    @Volatile private var deferred: String? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
@@ -106,6 +107,7 @@ object Maga {
     private fun dropped(w: WebSocket) {
         if (ws !== w) return
         ws = null; connected.value = false
+        main.post { player.stop(); talking = false; deferred = null; setStatus("idle") }
         main.postDelayed(::connect, 2000)
     }
 
@@ -135,7 +137,8 @@ object Maga {
 
     /** The server says "listening" whenever it's ready; we only show it while she's in a conversation. */
     private fun setStatus(s: String) {
-        if (s == "listening" && player.busy) return   // still playing; the player flips us when it drains
+        // while audio is still playing she should see "speaking"; apply the server's latest state when it drains
+        if (s == "speaking") deferred = null else if (player.busy) { deferred = s; return }
         val v = if (s == "listening" && !talking) "idle" else s
         status.value = v
         MagaA11yService.instance?.onStatus(v)
@@ -158,7 +161,7 @@ object Maga {
         if (status.value == "listening" && (!started || heldMs > 600)) { send(frame("end_of_speech")); setStatus("thinking") }
     }
 
-    private fun listen() {
+    fun listen() {
         connect()
         talking = true
         lastHeard = System.currentTimeMillis()
@@ -255,7 +258,7 @@ object Maga {
                     val b = q.take()
                     if (b === END) {
                         Thread.sleep(track.bufferSizeInFrames / 16L + 60) // let the buffer drain
-                        if (q.isEmpty()) { busy = false; main.post { if (status.value == "speaking") setStatus("listening") } }
+                        if (q.isEmpty()) { busy = false; main.post { val d = deferred ?: "listening"; deferred = null; if (status.value == "speaking") setStatus(d) } }
                         continue
                     }
                     if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()

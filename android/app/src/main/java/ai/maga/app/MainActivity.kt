@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
     private fun debugIntent(i: Intent) {
         i.getStringExtra("host")?.let { Maga.host = it }
         i.getStringExtra("pcm")?.let { f ->
-            Maga.press()
+            Maga.listen()
             Maga.mic.inject = java.io.File(getExternalFilesDir(null), f).inputStream()
         }
         i.getStringExtra("tool")?.let { t ->
