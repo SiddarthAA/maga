@@ -2,15 +2,15 @@
 
 ## Live status (updated by lead at every check-in)
 
-**Last update:** 2026-11-21 ~3:30 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
+**Last update:** 2026-11-21 ~3:55 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
 
 | Vertical | Worktree | State | Next |
 |---|---|---|---|
-| lead | `builders-26-sidd` (main) | Decisions locked, contracts updated, 5 agents started, Clicky research running | Brief #brain/#frontend on Clicky pointing; check-in at 4:15; wire one voice turn on the emulator at 5:00 |
-| backend | `builders-26-sidd-backend` | Building: FastAPI, SQLite CRUD, seed, `/v1/session` orchestrator on stubs | Swap stubs for the real voice/brain/context as each lands |
+| lead | `builders-26-sidd` (main) | Decisions 25-29 locked (feature order, Telegram plus app alerts, Pixel demo, placeholders, OpenAI default); listening on the board | Clicky brief to #brain/#frontend when research lands; wire one voice turn on the emulator at ~5:00 |
+| backend | `builders-26-sidd-backend` | **v1 on main:** FastAPI, SQLite CRUD + seed, `/v1/session` orchestrator with stub fallbacks, parental-control settings, tests | Swap in the real voice/brain/context; Telegram alerts; seed.local.json; photo REST |
 | voice | `builders-26-sidd-voice` | Building: Sarvam STT (speech to English) and Hindi TTS streaming, endpointing, cached acks | Latency numbers in `context/research/voice.md` |
-| brain | `builders-26-sidd-brain` | Building: OpenAI/Bedrock gateway (measuring latency first), Maga persona, tools, guard | Auto-mode loop plus confirmation gate; instruct-mode pointing |
-| context | `builders-26-sidd-context` | Building: v0 engine (~30 min), then the v1 hybrid read path | Benchmark plus charts in `bench/context/results/` |
+| brain | `builders-26-sidd-brain` | **Gateway on main:** OpenAI (gpt-5.4-mini 673 ms / gpt-5.5 961 ms first token) + Bedrock fallback, tools, images | Persona, `respond`, guard, auto loop, instruct pointing |
+| context | `builders-26-sidd-context` | **v1 on main:** per-user SQLite, e5-small int8 embedder, dense + FTS5 + alias + PPR graph, RRF, priors, profile block, prefetch | Move extraction to OpenAI; benchmark + charts |
 | frontend | `builders-26-sidd-frontend` | Building: Kotlin app on emulator-5554 (elder screen, voice I/O, tools, overlay, guardian, family side) | Install on the emulator and connect to the backend |
 
 **Decided:** English + Hindi; a Sarvam chain with an English pivot; a standard voice; our own SQLite context engine; Kotlin + Compose; Clicky-on-Android UX (DECISIONS 9-24). **Feature order after the core:** Clicky pointing → scam SMS guardian → 'Hey Maga' wake word → auto-mode cab booking (DECISIONS 25-29: alerts via Telegram plus the app, demo on the Pixel, placeholder family data until the demo, OpenAI as the default LLM). **Waiting on Sid:** Telegram bot token, Pixel adb connection.
