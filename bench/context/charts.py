@@ -219,7 +219,7 @@ def row(n, r, extra=""):
 
 
 def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
-    ep, tn = load("episodic_e5.json"), load("tenants_e5.json")
+    ep, tn, hh = load("episodic_e5.json"), load("tenants_e5.json"), load("household_e5.json")
     S = maga["systems"]
     o = S["ours@800"]
     L = ["# Context engine benchmark results", "",
@@ -270,6 +270,15 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
               f"Switching tenant on every query costs p50 {tn['alternating']['p50']:.1f} ms vs "
               f"{tn['same_tenant']['p50']:.1f} ms staying in one (both warm); a cold switch (namespace not in RAM) "
               f"{tn['cold_switch']['p50']:.1f} ms."]
+    if hh:
+        H = hh["systems"]["ours (routed)"]
+        U = hh["systems"]["ours (no routing)"]
+        L += [f"- **Household + intent routing** (Amma, Appa and guardian Siddarth; {hh['n_questions']} questions "
+              f"asked as different members): intent picked right **{H['intent_acc']:.0%}**, recall **{H['recall']:.3f}** "
+              f"with **{H['tokens']:.0f} tokens** per pack (unrouted: {U['recall']:.3f} with {U['tokens']:.0f}), "
+              f"**{H['leaks']} leaks** of one elder's personal facts into the other's packs, p50 **{H['p50']:.1f} ms** / "
+              f"p95 {H['p95']:.1f} ms. One node per person: {hh['entities'].get('Siddarth')} entity for Siddarth across "
+              f"both parents' entries and aliases, {hh['entities'].get('Ravi')} for two different Ravis."]
     L += ["", "![recall vs tokens](recall_vs_tokens.png)", "", "![latency](latency.png)", ""]
     if qa:
         L += ["![accuracy vs tokens](accuracy_vs_tokens.png)", "", "| set | system | accuracy | tokens | n |",
@@ -354,6 +363,27 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
               "| system | recall | hit | precision | tokens | items | p50 ms | p95 ms |", "|---|---|---|---|---|---|---|---|"]
         for n, r in E.items():
             L.append(row(n, r))
+    if hh:
+        H = hh["systems"]
+        L += ["", "## Household, structured profile and intent routing", "",
+              "`data/household.json`: one household (guardian `siddarth`, elders `amma` and `appa`), written with the "
+              "contract's structured kinds (person, relation, doctor, medication, dose_event, condition, routine, "
+              "preference, event). People, relations and doctors go to the shared family file; medicines, doses, "
+              "routines and episodes to each person's own file. Each question is asked as a specific member and "
+              "labelled with its intent; `forbid` lists the other elder's personal facts. A leak is any item from the "
+              "other elder's file when the question doesn't name them, or any forbidden key.", "",
+              "| system | recall | tokens | leaks | intent accuracy | p50 ms | p95 ms |", "|---|---|---|---|---|---|---|"]
+        for n, r in H.items():
+            acc = f"{r['intent_acc']:.2f}" if n == "ours (routed)" else "n/a"
+            L.append(f"| {n} | {r['recall']:.3f} | {r['tokens']:.0f} | {r['leaks']} | {acc} | {r['p50']:.2f} | {r['p95']:.2f} |")
+        L += ["", "Per intent (routed):", "", "| intent | n | routed right | recall | tokens | p50 ms | p95 ms |",
+              "|---|---|---|---|---|---|---|"]
+        for i, v in H["ours (routed)"]["by_intent"].items():
+            rec = "empty pack (correct)" if v["recall"] is None else f"{v['recall']:.3f}"
+            L.append(f"| {i} | {v['n']} | {v['routed_ok']:.2f} | {rec} | {v['tokens']:.0f} | {v['p50']:.2f} | {v['p95']:.2f} |")
+        L += ["", "Event extraction (live, gpt-5.4-mini, `python -m context.extract`): 'मैंने दवाई ले ली' at 21:20 -> "
+              "dose_event Metformin taken (2.8 s, background), and the medicine pack then says 'Metformin 500 mg - "
+              "taken at 09:20 PM'; 'Siddarth ka phone aaya tha' -> a call event linked to Siddarth (1.4 s)."]
     if tn:
         L += ["", "## Multi-tenant demo", "",
               "Tenant `bench` (Maga's elder, the 2-week seed) and tenant `shop` (a kirana-shop assistant, "
@@ -388,6 +418,8 @@ def write_md(maga, loco, maga_g, loco_g, qa=None, sc=None):
           "fixes top-3 but loses the multi-hop wins.",
           "- On LoCoMo the recency/importance priors cost ~2 points (`ours-k@10 -priors` row): they are tuned for a live "
           "assistant, where recent and important things matter, not for a quiz over months-old chit-chat.",
+          "- The household question set and the intent rules were written by the same session, so 100% routing "
+          "there is an upper bound; the prototype fallback (embedding similarity) only decides queries no rule covers.",
           "- The episodic and multi-tenant runs were measured at a load average of ~20 on 16 threads (the whole team "
           "building at once), so their latencies are pessimistic.",
           "- Latency was measured with other heavy processes on the machine; on an idle machine e5-small embeds "

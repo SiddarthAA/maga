@@ -125,3 +125,32 @@ def test_episodes_are_first_class(tmp_path):
     # the episode is linked to Ravi at write time (no LLM): the entity channel finds it
     p = eng.retrieve_sync("t1", "amma", "Ravi", 800, now=now, channels=("entity",), profile=False, recent=0, route=False)
     assert any("drawing prize" in i.text for i in p.items)
+
+
+def test_household_shared_graph_personal_files_and_routing(tmp_path):
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    eng.set_household("t", "home", [{"user": "sid", "name": "Siddarth", "aliases": ["Sid"]}, "amma", "appa"])
+    w = eng.write_sync
+    w("t", "amma", "", "person", {"id": 1, "name": "Siddarth", "relation": "son", "phone": "+91 90000 00001",
+                                  "aliases": ["सिद्धार्थ", "मेरा बेटा"]})
+    w("t", "appa", "", "person", {"id": 2, "name": "Sid", "relation": "son", "phone": "90000 00001"})
+    w("t", "amma", "", "person", {"id": 3, "name": "Appa", "relation": "husband", "phone": "+91 90000 00002"})
+    w("t", "amma", "", "person", {"id": 4, "name": "Ravi", "relation": "driver", "phone": "+91 90000 00099"})
+    w("t", "appa", "", "person", {"id": 5, "name": "Ravi", "relation": "friend", "phone": "+91 90000 00055"})
+    w("t", "amma", "", "medication", {"id": 6, "name": "Metformin", "dose": "500 mg", "times": ["21:00"]})
+    w("t", "appa", "", "medication", {"id": 7, "name": "Atorvastatin", "dose": "10 mg", "times": ["22:00"]})
+    w("t", "amma", "", "dose_event", {"medication": "Metformin", "status": "taken", "ts": time.time() - 60})
+    hdb = eng.ns("t", "household-home").db
+    names = dict(hdb.execute("select name, count(*) from entity group by name"))
+    assert names["Siddarth"] == 1 and "Sid" not in names and names["Ravi"] == 2  # one node per person, never merged
+    p = eng.retrieve_sync("t", "amma", "Call my husband", 800)
+    assert p.trace["intent"] == "call" and "Appa" in p.items[0].text
+    p = eng.retrieve_sync("t", "amma", "मेरे बेटे सिद्धार्थ को फ़ोन लगाओ", 800)
+    assert "90000 00001" in p.render()
+    p = eng.retrieve_sync("t", "amma", "Did I take my medicine?", 800)
+    assert p.trace["intent"] == "medicine" and "Metformin 500 mg - taken at" in p.render()
+    assert "Atorvastatin" not in p.render()  # appa's medicines stay in appa's file
+    assert "Atorvastatin" in eng.retrieve_sync("t", "amma", "When does Appa take his tablet?", 800).render()
+    assert eng.retrieve_sync("t", "amma", "How do I turn on WiFi?", 800).items == []

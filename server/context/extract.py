@@ -151,20 +151,7 @@ def enrich(engine, tenant: str, user: str, fid: int, where: str | None = None) -
             meta = {k: f.get(k) for k in ("entities", "keywords", "valid_from", "valid_to", "importance", "supersedes")}
             meta |= {"src": f"extract:{fid}", "ts": observed}
             engine.write_sync(tenant, user_for_writes, f["text"], f.get("kind") or "fact", meta)
-        day = datetime.fromtimestamp(observed)
-        for ev in out.get("events") or []:
-            ts = observed
-            if re.fullmatch(r"\d{1,2}:\d{2}", str(ev.get("time") or "")):
-                hh, mm = map(int, ev["time"].split(":"))
-                ts = min(observed, day.replace(hour=hh, minute=mm, second=0).timestamp())
-            if ev.get("type") in ("dose_taken", "dose_missed") and ev.get("medication"):
-                engine.write_sync(tenant, user_for_writes, "", "dose_event",
-                                  {"medication": ev["medication"], "ts": ts, "src": f"extract:{fid}",
-                                   "status": "taken" if ev["type"] == "dose_taken" else "missed"})
-            elif ev.get("text"):
-                engine.write_sync(tenant, user_for_writes, ev["text"], "event",
-                                  {"entities": [ev["person"]] if ev.get("person") else [], "ts": ts,
-                                   "src": f"extract:{fid}"})
+        apply_events(engine, tenant, user_for_writes, out.get("events") or [], observed, f"extract:{fid}")
         if out.get("relations"):
             with ns.lock, _tx(ns.db) as db:
                 for r in out["relations"]:
@@ -172,6 +159,23 @@ def enrich(engine, tenant: str, user: str, fid: int, where: str | None = None) -
                                (engine._entity(db, r["src"]), r["rel"], engine._entity(db, r["dst"]), fid))
                 ns.dirty = True
     return out
+
+
+def apply_events(engine, tenant: str, user: str, events: list[dict], observed: float, src: str) -> None:
+    """Things that happened in a conversation become structured facts: dose_event for a dose, event for a call/visit."""
+    day = datetime.fromtimestamp(observed)
+    for ev in events:
+        ts = observed
+        if re.fullmatch(r"\d{1,2}:\d{2}", str(ev.get("time") or "")):
+            hh, mm = map(int, ev["time"].split(":"))
+            ts = min(observed, day.replace(hour=hh, minute=mm, second=0).timestamp())
+        if ev.get("type") in ("dose_taken", "dose_missed") and ev.get("medication"):
+            engine.write_sync(tenant, user, "", "dose_event",
+                              {"medication": ev["medication"], "ts": ts, "src": src,
+                               "status": "taken" if ev["type"] == "dose_taken" else "missed"})
+        elif ev.get("text"):
+            engine.write_sync(tenant, user, ev["text"], "event",
+                              {"entities": [ev["person"]] if ev.get("person") else [], "ts": ts, "src": src})
 
 
 if __name__ == "__main__":  # live smoke test: uv run --env-file ../.env python -m context.extract

@@ -91,7 +91,7 @@ def seed(root: Path, aliases: bool = True) -> tuple[Engine, dict]:
 
 
 def keys(pack):
-    return [i.source.split(":", 1)[1] for i in pack.items]
+    return [i.source.split(":", 1)[-1] for i in pack.items]
 
 
 def evaluate(eng, qs, now, budget=800, reps=1, tenant="bench", user="amma", **kw):
@@ -139,9 +139,9 @@ def maga():
     for B in (300, 600, 1200):
         S[f"ours@{B}"] = evaluate(eng, qs, now, B, reps=5)
     for k in (1, 3, 5, 10):
-        S[f"ours-k@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, k=k)
-        S[f"vector@{k}"] = evaluate(eng, qs, now, 10**6, channels=("dense",), profile=False, recent=0, priors=False, k=k, reps=5 if k == 5 else 1)
-        S[f"keyword@{k}"] = evaluate(eng, qs, now, 10**6, channels=("bm25",), profile=False, recent=0, priors=False, k=k, reps=5 if k == 5 else 1)
+        S[f"ours-k@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, route=False, k=k)
+        S[f"vector@{k}"] = evaluate(eng, qs, now, 10**6, channels=("dense",), profile=False, recent=0, route=False, priors=False, k=k, reps=5 if k == 5 else 1)
+        S[f"keyword@{k}"] = evaluate(eng, qs, now, 10**6, channels=("bm25",), profile=False, recent=0, route=False, priors=False, k=k, reps=5 if k == 5 else 1)
     # full context: every item, every time
     ns = eng.ns("bench", "amma")
     ns.fresh()
@@ -157,9 +157,9 @@ def maga():
     eng2, _ = seed(WORK / f"maga_{EMB}_noalias", aliases=False)
     for k in (3, 5):
         for ch in chans:
-            S[f"-{ch}@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, k=k, channels=tuple(c for c in chans if c != ch))
-        S[f"-priors@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, k=k, priors=False)
-        S[f"-aliases@{k}"] = evaluate(eng2, qs, now, 10**6, profile=False, recent=0, k=k)
+            S[f"-{ch}@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, route=False, k=k, channels=tuple(c for c in chans if c != ch))
+        S[f"-priors@{k}"] = evaluate(eng, qs, now, 10**6, profile=False, recent=0, route=False, k=k, priors=False)
+        S[f"-aliases@{k}"] = evaluate(eng2, qs, now, 10**6, profile=False, recent=0, route=False, k=k)
     for c in (0.2, 0.3, 0.5, 0.6):  # the cut is the recall-vs-tokens knob (default 0.4)
         S[f"cut {c}"] = evaluate(eng, qs, now, 800, cut=c)
     # speed tricks: a memoized pack (prefetch on a partial transcript hit) and a cold namespace (new process view)
@@ -241,15 +241,15 @@ def locomo():
         qs = [q for q in qs if q["gold"]]
         convs.append((user, last + DAY_S, qs))
     ingest_s = time.perf_counter() - t
-    systems = {"ours-k@5": dict(profile=False, recent=0, k=5), "ours-k@10": dict(profile=False, recent=0, k=10),
+    systems = {"ours-k@5": dict(profile=False, recent=0, route=False, k=5), "ours-k@10": dict(profile=False, recent=0, route=False, k=10),
                "ours@800": dict(), "ours@2400": dict(budget=2400),
                "cut 0.2": dict(cut=0.2), "cut 0.3": dict(cut=0.3), "cut 0.6": dict(cut=0.6),
-               "vector@5": dict(channels=("dense",), profile=False, recent=0, priors=False, k=5),
-               "vector@10": dict(channels=("dense",), profile=False, recent=0, priors=False, k=10),
-               "keyword@5": dict(channels=("bm25",), profile=False, recent=0, priors=False, k=5),
-               "keyword@10": dict(channels=("bm25",), profile=False, recent=0, priors=False, k=10),
-               "ours-k@10 -graph": dict(profile=False, recent=0, k=10, channels=("dense", "bm25", "entity", "time")),
-               "ours-k@10 -priors": dict(profile=False, recent=0, k=10, priors=False)}
+               "vector@5": dict(channels=("dense",), profile=False, recent=0, route=False, priors=False, k=5),
+               "vector@10": dict(channels=("dense",), profile=False, recent=0, route=False, priors=False, k=10),
+               "keyword@5": dict(channels=("bm25",), profile=False, recent=0, route=False, priors=False, k=5),
+               "keyword@10": dict(channels=("bm25",), profile=False, recent=0, route=False, priors=False, k=10),
+               "ours-k@10 -graph": dict(profile=False, recent=0, route=False, k=10, channels=("dense", "bm25", "entity", "time")),
+               "ours-k@10 -priors": dict(profile=False, recent=0, route=False, k=10, priors=False)}
     res = {"embedder": EMB, "ingest_s": ingest_s, "n_turns": sum(eng.ns("locomo", u).db.execute("select count(*) from fact").fetchone()[0] for u, _, _ in convs),
            "n_questions": sum(len(q) for _, _, q in convs), "systems": {}}
     for name, kw in systems.items():
@@ -342,8 +342,8 @@ def qa():
     ns.fresh()
     full = "\n".join(f"- [{ns.kind[f]}] {eng._item(ns, f, 0).text}" for f in range(len(ns.ids)))
     full_t = max(1, len(full) // 4)
-    systems = {"ours@800": dict(), "vector@5": dict(channels=("dense",), profile=False, recent=0, priors=False, k=5),
-               "keyword@5": dict(channels=("bm25",), profile=False, recent=0, priors=False, k=5)}
+    systems = {"ours@800": dict(), "vector@5": dict(channels=("dense",), profile=False, recent=0, route=False, priors=False, k=5),
+               "keyword@5": dict(channels=("bm25",), profile=False, recent=0, route=False, priors=False, k=5)}
     for name, kw in systems.items():
         if not want(name):
             continue
@@ -371,8 +371,8 @@ def qa():
                 pool.append((ci, q, last))
     rnd = random.Random(0)
     pick = [x for cat in CATS for x in rnd.sample([p for p in pool if p[1]["category"] == cat], 25)]
-    systems = {"ours@800": dict(), "ours-k@10": dict(profile=False, recent=0, k=10),
-               "vector@10": dict(channels=("dense",), profile=False, recent=0, priors=False, k=10)}
+    systems = {"ours@800": dict(), "ours-k@10": dict(profile=False, recent=0, route=False, k=10),
+               "vector@10": dict(channels=("dense",), profile=False, recent=0, route=False, priors=False, k=10)}
     for name, kw in systems.items():
         if not want(name):
             continue
@@ -473,18 +473,41 @@ def put(eng, tenant, user, items, kw=None):
         eng.write_sync(tenant, user, it["text"], it.get("kind", "episode"), meta)
 
 
+EVENTS = HERE / "data/amma_recent_events.json"
+
+
+def gen_events():
+    """Once: the background extraction's events for the 2-day log (dose taken, calls), cached and committed."""
+    from context.extract import call
+    seedd, d = json.load(open(SEED)), json.load(open(HERE / "data/amma_recent.json"))
+    meds = [it["text"] for it in seedd["items"] if it["kind"] == "medication" and "valid_to" not in (it.get("meta") or {})]
+    t = time.time()
+    with ThreadPoolExecutor(8) as ex:
+        outs = list(ex.map(lambda it: call("amma", "episode", it["text"], datetime.fromisoformat(it["ts"]).timestamp(),
+                                           [], meds), d["items"]))
+    ev = {it["key"]: o.get("events") or [] for it, o in zip(d["items"], outs)}
+    json.dump(ev, open(EVENTS, "w"), ensure_ascii=False, indent=1)
+    print(f"events for {len(ev)} conversations in {time.time() - t:.1f}s:",
+          {k: [e.get("type") + ":" + str(e.get("medication") or e.get("person") or "") for e in v] for k, v in ev.items() if v})
+
+
 def episodic():
     """Episodic/temporal recall: 2 days of Maga conversations (with actions) on top of the 2-week seed."""
     eng, _ = seed(WORK / f"episodic_{EMB}")
     d = json.load(open(HERE / "data/amma_recent.json"))
     put(eng, "bench", "amma", d["items"], json.load(open(KW)) if "--no-keywords" not in sys.argv else None)
+    if EVENTS.exists() and "--no-events" not in sys.argv:  # what the background extraction adds (cached LLM run)
+        from context.extract import apply_events
+        for it in d["items"]:
+            apply_events(eng, "bench", "amma", json.load(open(EVENTS)).get(it["key"], []),
+                         datetime.fromisoformat(it["ts"]).timestamp(), f"extract:{it['key']}")
     now = datetime.fromisoformat(d["now"]).timestamp()
     qs = d["questions"]
     chans = ("dense", "bm25", "entity", "graph", "time")
     systems = {"ours@800": dict(reps=5), "-recent block": dict(recent=0), "-time": dict(channels=chans[:4]),
                "-recent -time": dict(recent=0, channels=chans[:4]),
-               "vector@5": dict(budget=10**6, channels=("dense",), profile=False, recent=0, priors=False, k=5, reps=5),
-               "keyword@5": dict(budget=10**6, channels=("bm25",), profile=False, recent=0, priors=False, k=5)}
+               "vector@5": dict(budget=10**6, channels=("dense",), profile=False, recent=0, route=False, priors=False, k=5, reps=5),
+               "keyword@5": dict(budget=10**6, channels=("bm25",), profile=False, recent=0, route=False, priors=False, k=5)}
     res = {"embedder": EMB, "n_questions": len(qs), "systems": {}}
     print(f"{'system':16s} recall  hit  prec  tokens items  p50ms  p95ms")
     for name, kw in systems.items():
@@ -552,6 +575,80 @@ def tenants():
     print("'Call Ravi' in each tenant:\n" + "\n".join(f"[{t}]\n{v}" for t, v in res["example"].items()))
 
 
+def household():
+    """Household (amma, appa, guardian siddarth): shared family file + personal files, intent routing accuracy,
+    per-intent recall/latency, and leaks of one elder's personal facts into the other's packs."""
+    d = json.load(open(HERE / "data/household.json"))
+    root = WORK / f"household_{EMB}"
+    shutil.rmtree(root, ignore_errors=True)
+    eng = Engine(root)
+    eng.extract = False
+    eng.log = False
+    T = d["tenant"]
+    eng.set_household(T, d["household"], d["members"])
+    for w in d["writes"]:
+        meta = dict(w.get("meta") or {}) | {"id": w["key"]}
+        eng.write_sync(T, w["user"], w.get("text", ""), w["kind"], meta)
+    now = datetime.fromisoformat(d["now"]).timestamp()
+    hns = eng.ns(T, f"household-{d['household']}")
+    ents = dict(hns.db.execute("select name, count(*) from entity where name in ('Siddarth', 'Ravi') group by name"))
+    elders = {"amma", "appa"}
+    systems = {"ours (routed)": dict(), "ours (no routing)": dict(route=False),
+               "vector@5": dict(channels=("dense",), profile=False, recent=0, route=False, priors=False, k=5)}
+    res = {"embedder": EMB, "n_questions": len(d["questions"]), "entities": ents, "systems": {}}
+    for name, kw in systems.items():
+        rows, lat = [], []
+        for rep in range(5 if name == "ours (routed)" else 1):
+            for q in d["questions"]:
+                for u in {q["user"]} | ({"amma", "appa"} - {q["user"]}):
+                    eng.ns(T, u).memo.clear()
+                embedder().query.cache_clear()
+                p = eng.retrieve_sync(T, q["user"], q["q"], 800, now=now, **kw)
+                lat.append(p.ms)
+                if rep:
+                    continue
+                got = keys(p)
+                other = (elders - {q["user"]}) if q["user"] in elders else set()
+                names_other = any(o in p.trace.get("sources", []) for o in other)
+                leak = sum(1 for (owner, _), k in zip(p.ids, got) if owner in other and not names_other)
+                leak += len(set(q.get("forbid", [])) & set(got))
+                gold = set(q["gold"])
+                rows.append({"id": q["id"], "intent": q["intent"], "routed": p.trace.get("intent"), "tokens": p.tokens,
+                             "recall": len(gold & set(got)) / len(gold) if gold else None,
+                             "empty_ok": (not got) if not gold else None, "leaks": leak, "got": got})
+        scored = [r for r in rows if r["recall"] is not None]
+        intents = sorted({r["intent"] for r in rows})
+        lat_by = {}
+        if name == "ours (routed)":  # per-intent latency from the 5 passes (same order every pass)
+            n = len(d["questions"])
+            for i, q in enumerate(d["questions"]):
+                lat_by.setdefault(q["intent"], []).extend(lat[i::n])
+        res["systems"][name] = {
+            "recall": st.mean(r["recall"] for r in scored), "tokens": st.mean(r["tokens"] for r in rows),
+            "leaks": sum(r["leaks"] for r in rows), "p50": pct(lat, 50), "p95": pct(lat, 95), "lat": lat,
+            "intent_acc": st.mean(r["routed"] == r["intent"] for r in rows),
+            "howto_empty": [r["empty_ok"] for r in rows if r["intent"] == "howto"],
+            "by_intent": {i: {"n": sum(r["intent"] == i for r in rows),
+                              "recall": (st.mean(r["recall"] for r in scored if r["intent"] == i)
+                                         if any(r["intent"] == i for r in scored) else None),
+                              "tokens": st.mean(r["tokens"] for r in rows if r["intent"] == i),
+                              "routed_ok": st.mean(r["routed"] == i for r in rows if r["intent"] == i),
+                              "p50": pct(lat_by[i], 50) if lat_by else None,
+                              "p95": pct(lat_by[i], 95) if lat_by else None} for i in intents},
+            "rows": rows}
+        r = res["systems"][name]
+        print(f"{name:18s} recall {r['recall']:.3f} tokens {r['tokens']:5.0f} leaks {r['leaks']} intent-acc "
+              f"{r['intent_acc']:.2f} p50 {r['p50']:.2f} p95 {r['p95']:.2f} ms")
+    for i, v in res["systems"]["ours (routed)"]["by_intent"].items():
+        print(f"  {i:15s} n={v['n']:2d} recall {v['recall'] if v['recall'] is None else round(v['recall'], 3)} "
+              f"tokens {v['tokens']:4.0f} routed-ok {v['routed_ok']:.2f} p50 {v['p50']:.2f} p95 {v['p95']:.2f} ms")
+    for row in res["systems"]["ours (routed)"]["rows"]:
+        if (row["recall"] is not None and row["recall"] < 1) or row["leaks"] or row["routed"] != row["intent"]:
+            print("  check", row["id"], row["intent"], "->", row["routed"], row["recall"], "leaks", row["leaks"], row["got"][:6])
+    print("entities:", ents)
+    json.dump(res, open(OUT / f"household_{EMB}.json", "w"), ensure_ascii=False, indent=1)
+
+
 if __name__ == "__main__":
     {"keywords": gen_keywords, "maga": maga, "locomo": locomo, "qa": qa, "scale": scale, "episodic": episodic,
-     "tenants": tenants}[sys.argv[1]]()
+     "tenants": tenants, "household": household, "events": gen_events}[sys.argv[1]]()

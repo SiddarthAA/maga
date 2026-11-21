@@ -1,0 +1,109 @@
+{
+ "c_1120_0710": [
+  {
+   "type": "other",
+   "text": "Amma played Venkatesa Suprabhatam on YouTube and then asked for the volume to be turned up.",
+   "time": "07:10"
+  }
+ ],
+ "c_1120_0915": [
+  {
+   "type": "dose_taken",
+   "medication": "Amlodipine 5 mg",
+   "time": "09:15",
+   "text": "Amma took her BP tablet after breakfast."
+  }
+ ],
+ "c_1120_1130": [
+  {
+   "type": "other",
+   "text": "Amma said she would make sabudana khichdi for the Ekadashi fast."
+  }
+ ],
+ "c_1120_1630": [
+  {
+   "type": "other",
+   "text": "Amma asked to see the photos Ravi sent of Anu's dance.",
+   "time": "16:30"
+  }
+ ],
+ "c_1120_2130": [
+  {
+   "type": "dose_missed",
+   "medication": "Metformin",
+   "time": "21:30",
+   "text": "Amma had not taken her Metformin before dinner that night."
+  },
+  {
+   "type": "dose_taken",
+   "medication": "Metformin",
+   "time": "21:30",
+   "text": "Amma said she took her Metformin after dinner that night."
+  }
+ ],
+ "c_1121_0640": [
+  {
+   "type": "other",
+   "text": "Amma asked to play the Hanuman Chalisa on YouTube and it was paused when the milkman rang the bell.",
+   "time": "06:40"
+  }
+ ],
+ "c_1121_0820": [
+  {
+   "type": "other",
+   "text": "Maga warned Amma about a scam electricity disconnection message and Ravi received an attention alert.",
+   "time": "08:20"
+  }
+ ],
+ "c_1121_0905": [
+  {
+   "type": "dose_taken",
+   "medication": "Amlodipine",
+   "time": "09:05",
+   "text": "Amma took her morning blood pressure tablet after breakfast at 09:05."
+  }
+ ],
+ "c_1121_1010": [
+  {
+   "type": "call",
+   "person": "Lakshmi",
+   "time": "10:10",
+   "text": "Lakshmi called and said she will come at 4 pm and they will go to the vegetable market together."
+  }
+ ],
+ "c_1121_1230": [
+  {
+   "type": "other",
+   "text": "Amma identified the medicine strip as Dolo 650 and decided to keep it aside after being advised to ask Dr. Sharma before taking it."
+  }
+ ],
+ "c_1121_1430": [
+  {
+   "type": "call",
+   "person": "Ravi",
+   "time": "14:30",
+   "text": "Amma called Ravi."
+  }
+ ],
+ "c_1121_1710": [
+  {
+   "type": "visit",
+   "person": "Lakshmi",
+   "time": "17:10",
+   "text": "Amma went to the vegetable market with Lakshmi and bought tomatoes, methi, and bananas for 220 rupees."
+  }
+ ],
+ "c_1121_1745": [
+  {
+   "type": "other",
+   "text": "At 2026-11-21 17:45, old Lata Mangeshkar songs were played on YouTube for Amma."
+  }
+ ],
+ "c_1121_1815": [
+  {
+   "type": "other",
+   "text": "Amma felt a little dizzy and checked her sugar, which was 112, and Ravi was informed.",
+   "time": "18:15"
+  }
+ ]
+}

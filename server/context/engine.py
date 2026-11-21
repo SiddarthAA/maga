@@ -112,8 +112,8 @@ PARTS = {t: hours for words, hours in [("morning subah subha savere सुबह
                                        ("night tonight raat rat रात ರಾತ್ರಿ", (19, 28))] for t in _fset(words)}
 # conversational/episodic cues: the query is about what happened, so the recent-episodes block rides along
 EPISODIC = _fset("""did happened said saying told talked talk talking doing conversation discuss earlier before remember
- was were maine humne hamne kiya hua bola boli kaha kahi baat pehle abhi suna dekha tha thi मैंने हमने किया कहा
- बोला बोली बात पहले अभी हुआ सुना देखा था थी""")
+ was were bataya batayi maine humne hamne kiya hua bola boli kaha kahi baat pehle abhi suna dekha tha thi मैंने हमने किया कहा
+ बोला बोली बताया बताई बात पहले अभी हुआ सुना देखा था थी""")
 T_LAST, T_TIME, T_WEEK = _fset("last pichli pichle पिछली पिछले"), _fset("time baar बार"), _fset("week hafte hafta हफ्ते सप्ताह")
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
 MONTH_WORDS = _fset("january february march april june july august september october november december")
@@ -168,7 +168,7 @@ def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
         return "howto"
     if s & R_MED:
         return "medicine"
-    episodic = bool(s & EPISODIC) or bool(s & T_JUST)
+    episodic = bool(s & (EPISODIC | T_JUST | T_YESTERDAY | T_TODAY | set(WEEKDAYS))) and not s & T_HABIT
     if s & R_CALL and not episodic:
         return "call"
     if s & R_HEALTH:
@@ -606,8 +606,8 @@ class Engine:
             cands += [(sc, label, owner, ns, f) for f, sc in score.items()]
         trace["entities"] = ent_names
         kinds = spec.get("kinds") if route else None
-        if kinds:
-            cands = [c for c in cands if c[3].kind[c[4]] in kinds] or cands
+        if kinds:  # orient, don't filter: "call the person who has my spare key" needs the fact that names her
+            cands = [(sc * (1.6 if ns.kind[f] in kinds else 1.0), lb, o, ns, f) for sc, lb, o, ns, f in cands]
         cands.sort(key=lambda c: -c[0])
         trace["search_ms"] = (t() - a) * 1000
         items, used, ids, taken = [], 0, [], set()
@@ -624,7 +624,8 @@ class Engine:
                 taken.add((owner, f))
             return True
 
-        if profile:  # always-on block, intent-specific kinds
+        if profile and not (route and intent == "call" and ent_names):  # always-on block, intent-specific kinds
+            # (a call to a named person gets that person first, not the whole address book)
             pk = set(spec["profile"] if route else ("medication", "person", "routine"))
             cap = used + min(profile_tokens, budget // 3 if route else budget // 4)
             for label, owner, ns in sources:
