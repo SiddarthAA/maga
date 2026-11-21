@@ -810,8 +810,10 @@ class LLMBrain:
             return None
         return experts if callable(getattr(experts, "ask", None)) else None
 
-    async def _ask_expert(self, experts, name: str, turn: Turn, timeout: float = 7.0) -> dict | None:
-        """experts.ask(name, question, tenant, user) -> {answer, citations, risk}; sync or async; None on error/timeout."""
+    async def _ask_expert(self, experts, name: str, turn: Turn, timeout: float = 7.0, origin: str = "parent",
+                          asker: str | None = None, ctx: dict | None = None) -> dict | None:
+        """experts.ask(name, question, tenant, user, ..., origin, asker, ctx) -> {answer, spoken, citations, risk, ...};
+        sync or async; only the kwargs its signature takes; None on error/timeout. origin='family' for the son's tasks."""
         q = turn.native or turn.text
         if turn.native and turn.text and turn.native != turn.text:
             q = f"{turn.text} (her words: {turn.native})"
@@ -819,8 +821,9 @@ class LLMBrain:
             fn = experts.ask
             params = inspect.signature(fn).parameters
             kw = {k: v for k, v in dict(tenant=turn.tenant, user=turn.user, session=turn.session, lang=turn.lang,
-                                        speaker=speaker(turn)).items()
-                  if k in params or k in ("tenant", "user") or any(x.kind == x.VAR_KEYWORD for x in params.values())}
+                                        speaker=speaker(turn), origin=origin, asker=asker, ctx=ctx).items()
+                  if (v is not None or k in ("tenant", "user")) and
+                  (k in params or k in ("tenant", "user") or any(x.kind == x.VAR_KEYWORD for x in params.values()))}
             call = fn(name, q, **kw) if inspect.iscoroutinefunction(fn) else asyncio.to_thread(fn, name, q, **kw)
             t0 = perf_counter()
             r = await asyncio.wait_for(call, timeout)
@@ -853,18 +856,25 @@ class LLMBrain:
 
     async def _task(self, t: Turn, expert: str, task: dict, p: dict, lines: dict, on_step, ask_family):
         ex = await self._expert_ready()
+        fam = dict(origin="family", asker=task.get("asker"))  # the son asked: experts word it for him and for her
+
+        async def ask(name):
+            r = await self._ask_expert(ex, name, t, **fam) if ex else None
+            if r and r.get("answer"):
+                await _call(on_step, r["answer"][:240])  # the expert's plain English, for the son's dashboard
+            return r
         if expert == "ride":
-            r = await self._ask_expert(ex, "ride", t) if ex else None
+            r = await ask("ride")
             plan = (r or {}).get("plan") or {}
             if not r or not plan.get("drop"):
                 await _call(on_step, "Couldn't work out the place: please name one of her saved places")
                 return
-            yield lines["task_ride"].format(place=plan.get("place") or plan.get("drop"))
+            yield (r.get("spoken") or lines["task_ride"].format(place=plan.get("place") or plan.get("drop")))
             async for x in self._ride(t, r, p, lines, approve=ask_family, on_step=on_step, intro=False):
                 yield x
         elif expert == "youtube":
-            yield lines["task_youtube"]
-            r = await self._ask_expert(ex, "youtube", t) if ex else None
+            r = await ask("youtube")
+            yield (r or {}).get("spoken") or lines["task_youtube"]
             vid, title = youtube_pick(r)
             call = ToolCall(_id(), "play_youtube", {"video_id": vid, "title": title, "query": title or task.get("request", "")} if vid
                             else {"query": task.get("request", "")})
@@ -872,8 +882,8 @@ class LLMBrain:
             res = await self._wait(call)
             await _call(on_step, f"Playing '{title or call.args.get('query')}' on her phone" if res.ok else "Couldn't play it on her phone")
         elif expert == "groceries":
-            yield lines["task_groceries"]
-            r = await self._ask_expert(ex, "groceries", t) if ex else None
+            r = await ask("groceries")
+            yield (r or {}).get("spoken") or lines["task_groceries"]
             goals = [st.get("args", {}).get("goal", "") for st in (r or {}).get("plan") or [] if isinstance(st, dict)]
             plan = "; ".join(g for g in goals if g) or (r or {}).get("answer", "")
             await _call(on_step, f"Plan: {plan[:160]}" if plan else "No plan from the groceries expert; trying the request as is")

@@ -962,7 +962,8 @@ def _task_run(monkeypatch, task, device, approve_answer=True, expert=None, speak
 def test_family_task_ride_son_approves(monkeypatch):
     seen = iter([CHOOSE, TRIP, TRIP])
     dev = lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {})
-    out, steps, asked = _task_run(monkeypatch, {"expert": "ride", "request": "book Amma an auto to the temple"}, dev, True, FakeRide(TEMPLE))
+    out, steps, asked = _task_run(monkeypatch, {"expert": "ride", "request": "book Amma an auto to the temple"}, dev, True,
+                                  FakeRide(TEMPLE, spoken=""))  # no expert 'spoken': Maga's own family line
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
     assert seq[0] == "माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करवाई है। मैं कर देता हूँ।", seq
     assert "confirm" not in seq and asked and asked[0][1]["fare"] == "₹80"  # the son approves, not her
@@ -973,7 +974,8 @@ def test_family_task_ride_son_approves(monkeypatch):
     out, steps, _ = _task_run(monkeypatch, {"expert": "ride", "request": "x"}, dev, False, FakeRide(TEMPLE), speaker="daughter")
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
     assert "ui_action" not in seq and seq[-1] == "माँ, रवि ने अभी मना कर दिया है। कोई बात नहीं, बाद में देखेंगे।"
-    assert seq[0].endswith("मैं कर देती हूँ।") and "रवि से पूछ रही हूँ, माँ, एक मिनट।" in seq  # daughter voice
+    assert seq[0] == "माँ, मंदिर के लिए उबर ऑटो देख रही हूँ, लगभग ₹80 लगेंगे।"  # the expert's spoken, in the daughter's voice
+    assert "रवि से पूछ रही हूँ, माँ, एक मिनट।" in seq
 
 
 def test_family_task_youtube_and_medicine(monkeypatch):
@@ -1001,3 +1003,27 @@ def test_onboarding_lines_both_speakers():
 
 def test_dose_status_is_not_an_expert_question():
     assert not B.wants_health(Turn("maga", "amma", "s", "Did I take my night medicine?", "hi-IN", 0, "मैंने रात की दवाई ली क्या?"))
+
+
+def test_family_task_passes_origin_and_asker(monkeypatch):
+    class Ex:
+        def __init__(self):
+            self.kw = None
+
+        async def ask(self, name, question, tenant=None, user=None, session=None, asker=None, lang=None, speaker="son",
+                      origin="parent", ctx=None):
+            self.kw = dict(name=name, question=question, origin=origin, asker=asker, speaker=speaker)
+            return {"video_id": "AETFvQonfV8", "title": "Hanuman Chalisa", "answer": "Playing Hanuman Chalisa (T-Series, 10 min) on Amma's phone.",
+                    "spoken": "माँ, सिद्धार्थ ने आपके लिए हनुमान चालीसा भेजा है, अभी लगा रहा हूँ।"}
+    ex = Ex()
+    out, steps, _ = _task_run(monkeypatch, {"expert": "youtube", "request": "play Hanuman Chalisa on her phone", "asker": "siddarth"},
+                              lambda c: ToolResult(c.id, True), expert=ex)
+    assert ex.kw == dict(name="youtube", question="play Hanuman Chalisa on her phone", origin="family", asker="siddarth", speaker="son")
+    assert out[0] == "माँ, सिद्धार्थ ने आपके लिए हनुमान चालीसा भेजा है, अभी लगा रहा हूँ।"  # the expert's spoken, for her
+    assert steps[0] == "Playing Hanuman Chalisa (T-Series, 10 min) on Amma's phone."  # its answer, for the son
+    # her own voice turns keep origin='parent'
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", ex)
+    on = ContextPack([ContextItem("enabled experts: youtube", "settings", "settings", 1.0)])
+    _go(brain(), "Play Hanuman Chalisa", "हनुमान चालीसा लगाओ", "auto", on, lambda c: ToolResult(c.id, True))
+    assert ex.kw["origin"] == "parent" and ex.kw["asker"] is None
