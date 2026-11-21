@@ -1,0 +1,195 @@
+"""Voice lab: the same Hindi lines across providers, voices and settings, for Sid to pick by ear.
+
+    cd server && uv run --env-file ../.env python -m voice.lab <batch> [<batch> ...]
+Batches are listed in BATCHES. Writes server/data/voice_lab/<provider>/<slug>/<sid>.mp3 and rewrites
+server/data/voice_lab/manifest.json after every few samples (the /voices page reads it while we work).
+Re-running skips samples that already exist, so no credits are spent twice.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+LAB = Path(__file__).resolve().parents[1] / "data/voice_lab"
+SENT = {  # fully Devanagari (DECISIONS #33), plus one raw mixed-script copy of s2
+    "s1": "नमस्ते माँ, मैं मगा हूँ। आज आप कैसी हैं? खाना खाया?",
+    "s2": "माँ, आपके फ़ोन पर एक मैसेज आया है जिसमें ओटीपी माँगा गया है। किसी को मत बताइए। मैं रवि भैया को व्हाट्सऐप पर बता देता हूँ।",
+    "s3": "चलिए, यूट्यूब पर हनुमान चालीसा का वीडियो लगा देता हूँ।",
+    "s4": "आपकी रात वाली दवाई मेटफॉर्मिन पाँच सौ एमजी है, खाने के बाद लीजिए।",
+    "s5": "माँ, घबराइए मत। आराम से बैठ जाइए, मैंने रवि को बता दिया है।",
+    "s2mix": "माँ, आपके phone पर एक message आया है जिसमें OTP माँगा गया है। किसी को मत बताइए। मैं Ravi भैया को WhatsApp पर बता देता हूँ।",
+}
+ALL = list(SENT)
+# the daughter set: the same lines with the 'मैं' verbs in the feminine
+SENT_F = {k: v.replace("बता देता हूँ", "बता देती हूँ").replace("लगा देता हूँ", "लगा देती हूँ") for k, v in SENT.items()}
+
+# --- Sarvam -------------------------------------------------------------------
+# bulbul:v2 (the only one with pitch/loudness) is deprecated by the API, so the knobs are model, voice, pace, temperature.
+V3_MALE = "shubh aditya rahul rohan amit dev ratan varun manan sumit kabir aayan ashutosh advait anand tarun sunny mani gokul vijay mohit rehan soham".split()
+V3_FEMALE = "ritu priya neha pooja simran kavya ishita shreya roopa tanya shruti suhani kavitha rupali".split()
+# every male hi/enhi persona of bulbul:v4-flash except kids/sports/suspense/ads/character styles
+V4_MALE = """aayan_hi_conversational amit_hi_conversational ashutosh_hi_conversational kabir_hi_conversational
+manan_hi_conversational rahul_hi_conversational sumit_hi_conversational aditya_hi_conversational mani_hi_conversational
+mohit_hi_conversational tarun_hi_conversational shubh_hi_customer shubh_hi_recovery shubh_hi_devotional shubh_hi_ecomm
+shubh_hi_stories_mixed shubh_enhi_companion shubh_enhi_banking sunny_enhi_customer ratan_hi_latenight_warm
+ratan_hi_latenight ratan_hi_recovery ratan_hi_documentary ratan_hi_devotional ratan_hi_social ratan_hi_customer_expressive
+mani_hi_devotional nachiket_hi_devotional girish_hi_devotional anand_hi_documentary anand_hi_news mahesh_hi_documentary
+rehan_hi_social chirag_hi_social vaibhav_hi_social vipul_hi_social aditya_hi_sales tarun_hi_sales""".split()
+# female hi/enhi personas in warm/calm styles (companion, conversational, assistant, customer_warm, medical, narration...)
+V4_FEMALE = """kavya_hi_conversational roopa_hi_companion roopa_hi_conversational roopa_hi_narration shalini_hi_companion
+sanchita_hi_assistant sarika_hi_conversation shreya_hi_conversational simran_hi_assistant simran_hi_conversation
+ritu_hi_customer_warm ritu_hi_conversation ritu_hi_medical ishita_hi_devotional aparna_hi_customer aarti_hi_customer
+chaitra_hi_customer tanya_hi_narration shilpa_hi_narration priya_hi_recovery suman_hi_companion ishita_enhi_companion
+sanchita_enhi_companion shalini_enhi_companion simran_enhi_companion""".split()
+SARVAM_RATE = {"bulbul:v3": 3.0, "bulbul:v4-flash": 2.0}  # ₹ per 1,000 chars
+
+# --- ElevenLabs (free tier: premade voices only; library and designed voices return 402/403) -----------
+EL_VOICES = {  # premade, name -> id
+    "brian": "nPczCjzI2devNBz1zQrb", "eric": "cjVigY5qzO86Huf0OWal", "chris": "iP95p4xoKVk53GoZ742B",
+    "george": "JBFqnCBsd6RMkjVDRZzb", "will": "bIHbv24MWmeRgasZH58o", "daniel": "onwK4e9ZLuTAKqWW03F9",
+    "bill": "pqHfZKP75CvOlQylNhV4", "roger": "CwhRBWXzGAHq8TQ4Fs17", "sarah": "EXAVITQu4vr4xnSDxMaL",
+    "alice": "Xb7hH8MSUJpSbSDYk0k2", "matilda": "XrExE9yKIg1WjnnlVkGX", "bella": "hpp4J3VqNfWAUOO0d1Us",
+}
+EL_FEMALE = {"sarah", "alice", "matilda", "bella"}
+FEMALE = set(V3_FEMALE) | set(V4_FEMALE) | EL_FEMALE
+
+
+def persona(voice: str) -> str:
+    return "daughter" if voice in FEMALE else "son"
+
+
+def text_for(j) -> str:
+    return (SENT_F if persona(j["voice"]) == "daughter" else SENT)[j["sentence_id"]]
+EL_MULT = {"eleven_v4": 1, "eleven_v3": 1, "eleven_multilingual_v2": 1, "eleven_v4_turbo": .5, "eleven_flash_v2_5": .5,
+           "eleven_turbo_v2_5": .5, "eleven_v3_conversational": .5}
+EL_BASE = {"stability": 0.7, "similarity_boost": 0.75, "style": 0.0, "use_speaker_boost": True}
+
+
+def job(provider, model, voice, sid, **settings):
+    return {"provider": provider, "model": model, "voice": voice, "sentence_id": sid, "settings": settings}
+
+
+def sarvam_jobs(models_voices, sids, **settings):
+    s = {"pace": 0.9, **settings}
+    return [job("sarvam", m, v, sid, **s) for m, vs in models_voices for v in vs for sid in sids]
+
+
+def el_jobs(models, voices, sids, **settings):
+    return [job("elevenlabs", m, v, sid, **{**EL_BASE, **settings}) for m in models for v in voices for sid in sids]
+
+
+BATCHES = {
+    # Sarvam: screen every male voice on the greeting and the hard line, then fill the rest
+    "sarvam-screen": lambda: sarvam_jobs([("bulbul:v3", V3_MALE + V3_FEMALE), ("bulbul:v4-flash", V4_MALE + V4_FEMALE)], ["s1", "s2"]),
+    "sarvam-rest": lambda: sarvam_jobs([("bulbul:v3", V3_MALE + V3_FEMALE), ("bulbul:v4-flash", V4_MALE + V4_FEMALE)], ["s3", "s4", "s5", "s2mix"]),
+    "sarvam-female": lambda: sarvam_jobs([("bulbul:v3", V3_FEMALE), ("bulbul:v4-flash", V4_FEMALE)], ALL),
+    # ElevenLabs: every premade voice x the Hindi-capable models on the greeting
+    "el-screen": lambda: el_jobs(["eleven_v4", "eleven_multilingual_v2", "eleven_v3"], list(EL_VOICES), ["s1"]),
+    "el-fast": lambda: el_jobs(["eleven_v4_turbo", "eleven_flash_v2_5"], list(EL_VOICES), ["s1"]),
+}
+
+
+def slug(j) -> str:
+    s = j["settings"]
+    extra = "-".join(f"{k[:4]}{v}" for k, v in sorted(s.items()) if (j["provider"], k, v) not in (
+        ("sarvam", "pace", 0.9), *(("elevenlabs", k2, v2) for k2, v2 in EL_BASE.items())))
+    return f"{j['model'].replace(':', '-')}--{j['voice']}" + (f"--{extra}" if extra else "")
+
+
+def load() -> dict:
+    try:
+        return {e["id"]: e for e in json.loads((LAB / "manifest.json").read_text())}
+    except FileNotFoundError:
+        return {}
+
+
+def save(entries: dict):
+    merged = {**load(), **entries}  # merge with the file: another lab process may be writing too
+    tmp = LAB / f"manifest.json.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(sorted(merged.values(), key=lambda e: e["id"]), ensure_ascii=False, indent=1))
+    tmp.replace(LAB / "manifest.json")  # atomic: the page never reads half a file
+
+
+async def sarvam(client, j, text):
+    from sarvamai import AsyncSarvamAI  # noqa: F401  (client is an AsyncSarvamAI)
+    s = j["settings"]
+    t0, first, out = time.perf_counter(), None, bytearray()
+    async for b in client.text_to_speech.convert_stream(
+            text=text, language_code="hi-IN", speaker=j["voice"], model=j["model"], speech_sample_rate=24000,
+            output_audio_codec="mp3", **s):
+        first = first or time.perf_counter()
+        out += b
+    return bytes(out), first - t0, time.perf_counter() - t0, f"₹{len(text) * SARVAM_RATE[j['model']] / 1000:.3f}"
+
+
+async def eleven(http, j, text):
+    t0, first, out = time.perf_counter(), None, bytearray()
+    body = {"text": text, "model_id": j["model"], "voice_settings": j["settings"]}
+    if j["model"].startswith("eleven_v3"):  # v3 takes only stability (0, 0.5 or 1)
+        body["voice_settings"] = {"stability": min((0.0, 0.5, 1.0), key=lambda x: abs(x - j["settings"]["stability"]))}
+    async with http.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{EL_VOICES[j['voice']]}/stream",
+                           params={"output_format": "mp3_44100_128"}, json=body) as r:
+        if r.status_code != 200:
+            raise RuntimeError(f"{r.status_code} {(await r.aread())[:200]!r}")
+        async for b in r.aiter_bytes():
+            first = first or time.perf_counter()
+            out += b
+    return bytes(out), first - t0, time.perf_counter() - t0, f"{len(text) * EL_MULT[j['model']]:.0f} EL credits"
+
+
+async def run(jobs: list[dict]):
+    entries = load()
+    todo = []
+    for j in jobs:
+        j["id"] = f"{j['provider']}/{slug(j)}/{j['sentence_id']}"
+        if j["id"] not in entries and j["id"] not in {t["id"] for t in todo}:
+            todo.append(j)
+    print(f"{len(todo)} to make ({len(jobs) - len(todo)} already in the manifest)", flush=True)
+    from sarvamai import AsyncSarvamAI
+    sv = AsyncSarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"])
+    el = httpx.AsyncClient(timeout=60, headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "")})
+    gates = {"sarvam": asyncio.Semaphore(3), "elevenlabs": asyncio.Semaphore(2)}  # EL free tier: 2 concurrent
+    pace = {"sarvam": 60 / 50}  # stay under Sarvam's 60 requests/min
+    last = {"sarvam": 0.0}
+    done = 0
+
+    async def one(j):
+        nonlocal done
+        text = text_for(j)
+        async with gates[j["provider"]]:
+            if j["provider"] in pace:
+                wait = last[j["provider"]] + pace[j["provider"]] - time.monotonic()
+                last[j["provider"]] = time.monotonic() + max(0, wait)
+                await asyncio.sleep(max(0, wait))
+            try:
+                audio, ttfb, total, cost = await (sarvam(sv, j, text) if j["provider"] == "sarvam" else eleven(el, j, text))
+            except Exception as e:
+                print(f"FAIL {j['id']}: {str(e)[:160]}", flush=True)
+                return
+        rel = Path(j["id"] + ".mp3")
+        (LAB / rel).parent.mkdir(parents=True, exist_ok=True)
+        (LAB / rel).write_bytes(audio)
+        entries[j["id"]] = {**{k: j[k] for k in ("id", "provider", "model", "voice", "settings", "sentence_id")},
+                            "persona": persona(j["voice"]),
+                            "text": text, "file": str(rel), "ttfb_ms": round(ttfb * 1000), "total_ms": round(total * 1000),
+                            "chars": len(text), "cost_note": cost}
+        done += 1
+        if done % 6 == 0:
+            save(entries)
+            print(f"  {done}/{len(todo)}", flush=True)
+
+    await asyncio.gather(*(one(j) for j in todo))
+    save(entries)
+    print(f"done: {done}/{len(todo)}; manifest has {len(entries)}", flush=True)
+
+
+if __name__ == "__main__":
+    LAB.mkdir(parents=True, exist_ok=True)
+    jobs = [j for b in sys.argv[1:] for j in BATCHES[b]()]
+    asyncio.run(run(jobs))

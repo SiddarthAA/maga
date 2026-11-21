@@ -125,6 +125,7 @@ class ClauseTTS:
             task.cancel()
 
     async def _synth(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
+        text = normalize_for_tts(text, lang)
         path = cache_path(self.name, self.model, voice, lang, self.pace, text)
         if path.exists():
             yield path.read_bytes()
@@ -160,3 +161,52 @@ class ClauseTTS:
         Call once at startup."""
         for p in phrases or ACKS.get(lang, []):
             await self.ack(lang, p)
+
+
+# --- normalize_for_tts: a safety net so Hindi TTS never reads Latin loanwords or digits in an English voice ----------
+LOANWORDS = {
+    "whatsapp": "व्हाट्सऐप", "youtube": "यूट्यूब", "otp": "ओटीपी", "video": "वीडियो", "videos": "वीडियो",
+    "phone": "फ़ोन", "mobile": "मोबाइल", "mg": "एमजी", "ml": "एमएल", "message": "मैसेज", "messages": "मैसेज",
+    "sms": "एसएमएस", "call": "कॉल", "app": "ऐप", "apps": "ऐप", "bank": "बैंक", "upi": "यूपीआई", "pin": "पिन",
+    "link": "लिंक", "google": "गूगल", "photo": "फ़ोटो", "photos": "फ़ोटो", "doctor": "डॉक्टर", "dr": "डॉक्टर",
+    "ok": "ओके", "okay": "ओके", "tablet": "टैबलेट", "bp": "बीपी", "sugar": "शुगर", "kyc": "केवाईसी",
+    "atm": "एटीएम", "online": "ऑनलाइन", "internet": "इंटरनेट", "wifi": "वाईफ़ाई", "camera": "कैमरा",
+    "hello": "हैलो", "sorry": "सॉरी", "please": "प्लीज़", "maga": "मगा", "uber": "उबर", "ola": "ओला",
+    "metformin": "मेटफॉर्मिन", "paracetamol": "पैरासिटामोल", "insulin": "इंसुलिन",
+}
+_LOAN_RE = re.compile(r"\b(" + "|".join(sorted(LOANWORDS, key=len, reverse=True)) + r")\b\.?", re.I)
+_HI_0_99 = """शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस
+इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस
+अड़तीस उनतालीस चालीस इकतालीस बयालीस तैंतालीस चौवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन
+तिरेपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरेसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर
+इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उन्यासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी
+छियासी सत्तासी अट्ठासी नवासी नब्बे इक्यानबे बानबे तिरानबे चौरानबे पचानबे छियानबे सत्तानबे अट्ठानबे निन्यानबे""".split()
+
+
+def hindi_number(n: int) -> str:
+    """Indian grouping: करोड़ (10^7), लाख (10^5), हज़ार, सौ."""
+    if n < 100:
+        return _HI_0_99[n]
+    for size, word in ((10**7, "करोड़"), (10**5, "लाख"), (1000, "हज़ार"), (100, "सौ")):
+        if n >= size:
+            head, rest = divmod(n, size)
+            return f"{hindi_number(head)} {word}" + (f" {hindi_number(rest)}" if rest else "")
+    return str(n)
+
+
+def _digits(m: re.Match) -> str:
+    raw = m.group(0).replace(",", "")
+    whole, _, frac = raw.partition(".")
+    if len(whole) >= 5 or whole.startswith("0"):  # phone numbers, OTPs, PINs: digit by digit
+        return " ".join(_HI_0_99[int(d)] for d in whole)
+    out = hindi_number(int(whole))
+    return out + (" दशमलव " + " ".join(_HI_0_99[int(d)] for d in frac) if frac else "")
+
+
+def normalize_for_tts(text: str, lang: str = "hi-IN") -> str:
+    """Latin loanwords -> Devanagari, digits -> Hindi words (Hindi only). The brain writes Devanagari already
+    (DECISIONS #33); this catches what slips through: WhatsApp, OTP, 500 mg, 9840950950."""
+    if not lang.startswith("hi"):
+        return text
+    text = _LOAN_RE.sub(lambda m: LOANWORDS[m.group(1).lower()], text)
+    return re.sub(r"\d[\d,]*(?:\.\d+)?", _digits, text)

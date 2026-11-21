@@ -4,7 +4,7 @@ import asyncio
 from array import array
 import math
 
-from voice.common import cut, ends_with_filler, peak, split_clauses
+from voice.common import cut, ends_with_filler, hindi_number, normalize_for_tts, peak, split_clauses
 from voice.openai_stt import turns
 from types import SimpleNamespace as NS
 from contextlib import asynccontextmanager
@@ -97,6 +97,14 @@ def test():
     assert ends_with_filler("प्रिया से कहना कि और।") and ends_with_filler("प्रिया से कहना कि और") and ends_with_filler("ravi ko bolo toh...")
     assert not ends_with_filler("दूध ले आए।") and not ends_with_filler("")
     assert peak(b"\x00\x80" + b"\xff\x7f") == 32768 and peak(b"") == 0
+    # loanwords and digits -> Devanagari (Hindi only)
+    assert normalize_for_tts("आपके phone पर OTP आया, WhatsApp पर YouTube video भेजो") == \
+        "आपके फ़ोन पर ओटीपी आया, व्हाट्सऐप पर यूट्यूब वीडियो भेजो"
+    assert normalize_for_tts("Metformin 500 mg, Dr. Sharma, 2.5 गोली") == "मेटफॉर्मिन पाँच सौ एमजी, डॉक्टर Sharma, दो दशमलव पाँच गोली"
+    assert normalize_for_tts("नंबर 9840950950 है") == "नंबर नौ आठ चार शून्य नौ पाँच शून्य नौ पाँच शून्य है"
+    assert hindi_number(1999) == "एक हज़ार नौ सौ निन्यानबे" and hindi_number(250000) == "दो लाख पचास हज़ार"
+    assert normalize_for_tts("1,500 रुपये") == "एक हज़ार पाँच सौ रुपये" and normalize_for_tts("call me", "en-IN") == "call me"
+    assert normalize_for_tts("Shopping बंद") == "Shopping बंद"  # only whole words ("shop" isn't "sho+pping")
     # local VAD (OpenAI fallback): an 800 ms pause stays one turn, a 1.2 s pause splits, a 100 ms blip is dropped,
     # and a turn still open when the audio ends is flushed
     sil = lambda ms: bytes(32 * ms)
