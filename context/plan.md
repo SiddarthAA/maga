@@ -26,6 +26,7 @@
    - Backend (integration, main checkout): `tools/backend` (restarts it safely on 127.0.0.1:8700; log `server/data/backend.log`)
    - Emulator (headless): `~/Android/Sdk/emulator/emulator -avd maga -no-window -gpu swiftshader_indirect -no-audio &`
    - Dashboard: `tools/control/run`
+   - Rides: `ride` is enabled for amma/appa via the settings API (not in seed.local.json, so a reseed drops it; add 'ride' to experts_enabled there on demo day)
    - Son's web app: `cd web && bun install && ./run` (https://shawarma.chipmunk-balance.ts.net:10000/)
 5. Keys live in `.env` (Sarvam with 500 credits, OpenAI), and AWS credentials in `~/.aws` (temporary; refresh them from the event dashboard).
 
