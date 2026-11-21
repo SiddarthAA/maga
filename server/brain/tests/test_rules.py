@@ -36,3 +36,32 @@ def test_guard_rules():
     assert rules("My chest hurts", "user").risk == "emergency"
     assert rules("I fell in the bathroom and can't get up", "user").risk == "emergency"
     assert rules("My chest hurts", "notification") is None  # someone else's message isn't her emergency
+
+
+def test_guard_known_contacts_and_calibration(monkeypatch):
+    import asyncio
+    from core.contracts import Verdict
+    from brain import guard as G
+    answers = {}
+
+    async def fake(model, system, msgs, tool, max_tokens=300):
+        text = msgs[-1]["content"][0]["text"]
+        answers["prompt"] = text
+        return answers["next"]
+    monkeypatch.setattr(G.llm, "structured", fake)
+    g = G.RuleLLMGuard()
+    known = [{"name": "Ravi", "relation": "son", "phone": "+91 98450 12345", "aliases": ["रवि"]}]
+    check = lambda text, sender=None: asyncio.run(g.check("maga", "amma", text, "notification", known=known, sender=sender, app="com.whatsapp"))
+    answers["next"] = {"risk": "scam", "confidence": 0.99, "reason": "x"}  # would be wrong; a known sender never asks the LLM
+    v = check("Ravi: check this out https://bit.ly/abc", "Ravi")
+    assert isinstance(v, Verdict) and v.risk == "safe" and v.confidence >= 0.9 and "Ravi" in v.reason
+    assert check("+91 98450 12345: hi maa", "+91 98450 12345").risk == "safe"  # matched by phone
+    assert check("Ravi: install AnyDesk so I can fix your phone", "Ravi").risk == "scam"  # strong rule beats a known sender
+    for raw, conf, want in (("scam", 0.9, "scam"), ("scam", 0.6, "suspicious"), ("suspicious", 0.7, "safe"), ("suspicious", 0.85, "suspicious")):
+        answers["next"] = {"risk": raw, "confidence": conf, "reason": "r"}
+        assert check("Unknown: hello", "+91 70000 00000").risk == want, (raw, conf)
+    assert "Her contacts: Ravi (son)" in answers["prompt"]
+    # weak rules are a hint, not a verdict, while the LLM is up
+    answers["next"] = {"risk": "safe", "confidence": 0.9, "reason": "official bank notice"}
+    v = check("AD-SBIINB: SBI: Your KYC is up to date. Visit the branch to update your address.", "AD-SBIINB")
+    assert v.risk == "safe" and "Rule hint" in answers["prompt"]
