@@ -24,7 +24,7 @@ export type Row<D = Record<string, unknown>> = { id: number; kind: string; data:
 export type Med = { name: string; dose: string; times: string[]; food: string; purpose: string; prescribed_by: string; spoken?: string };
 export type Dose = { medication: string; status: "taken" | "missed"; ts: number; slot?: string };
 export type Alert = { id: number; user: string; severity: "info" | "attention" | "critical"; text: string; ts: number; acked: number };
-export type Settings = { mode?: string; allowed_apps?: string[]; spend_limit?: number; experts_enabled?: string[]; voice?: string; address?: string; pronoun?: string };
+export type Settings = { mode?: string; allowed_apps?: string[]; spend_limit?: number; experts_enabled?: string[]; maga_voice?: "son" | "daughter"; address?: string; pronoun?: string };
 
 export type Memory = { id: string; kind: string; text: string; ts: number; source?: string };
 export type Status = "ok" | "check" | "alert";

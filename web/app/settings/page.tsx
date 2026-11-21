@@ -4,7 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { api, APPS, useParents, type Settings } from "@/lib/maga";
 import { PageTitle, ParentTabs } from "../ui";
 
-const VOICES = [["sarvam", "Sarvam, a warm son's voice", "Used every day while we test."], ["elevenlabs", "ElevenLabs", "The most natural voice, for the live demo."]];
+const VOICES = [["son", "Son", "as your son would, in a warm male voice"], ["daughter", "Daughter", "as a daughter would, in a warm female voice"]] as const;
 
 export default function SettingsPage() {
   const { parent } = useParents();
@@ -49,10 +49,17 @@ export default function SettingsPage() {
             </form>
           </section>
           <section className="grid gap-4 p-5 sm:grid-cols-[240px_1fr] sm:p-6">
-            <div><h2 className="font-display text-[20px] font-semibold">Voice</h2><p className="text-[13px] text-muted-foreground">Whichever voice speaks, Maga always says it is Maga.</p></div>
-            <div className="grid gap-3 sm:grid-cols-2">{VOICES.map(([v, t, d]) => (
-              <label key={v} className="choice"><input type="radio" name="voice" checked={(s.voice ?? "sarvam") === v} onChange={() => save({ voice: v }, t)} /><span className="block font-medium">{t}</span><span className="text-[15px] text-muted-foreground">{d}</span></label>
-            ))}</div>
+            <div><h2 className="font-display text-[20px] font-semibold">Maga&rsquo;s voice</h2><p className="text-[13px] text-muted-foreground">Applies from Maga&rsquo;s next sentence. Whichever voice speaks, Maga always says it is Maga.</p></div>
+            <div>
+              <div role="radiogroup" aria-label="Maga's voice" className="inline-flex rounded-full bg-secondary p-1">
+                {VOICES.map(([v, label]) => {
+                  const on = (s.maga_voice ?? "son") === v;
+                  return <button key={v} role="radio" aria-checked={on} onClick={() => !on && save({ maga_voice: v }, `${label.toLowerCase()}'s voice`)}
+                    className={`min-h-10 rounded-full px-6 text-[15px] transition-colors ${on ? "bg-card font-medium shadow-[0_1px_2px_rgba(31,37,71,.08)] ring-1 ring-border" : "text-muted-foreground hover:text-foreground"}`}>{label}</button>;
+                })}
+              </div>
+              <p className="mt-3 text-[15px] text-muted-foreground">Maga speaks to {name} {VOICES.find(([v]) => v === (s.maga_voice ?? "son"))![2]}.</p>
+            </div>
           </section>
         </div>
       )}
