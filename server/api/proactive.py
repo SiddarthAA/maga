@@ -69,11 +69,10 @@ class Reminder:
 def lines(user: dict, settings: dict, r: Reminder) -> tuple[str, str, str]:
     """(first reminder, gentle second, question) in her language."""
     spoken = r.med.get("spoken") or r.label
+    a = session.address(r.tenant, r.user, user.get("lang", "hi-IN"))
     if user.get("lang", "hi-IN").startswith("hi"):
-        a = settings.get("address") or "माँ"
         return (f"{a}, {r.slot_hi} की दवाई का समय हो गया। {spoken} लीजिए।",
                 f"{a}, याद दिला रहा हूँ, {spoken} अभी बाकी है। ले लीजिए।", "दवाई ले ली?")
-    a = user.get("name") or ""
     return (f"{a}, it's time for your {r.slot} medicine. Please take {r.label}.",
             f"{a}, just a reminder: {r.label} is still pending.", "Have you taken it?")
 
@@ -171,7 +170,7 @@ def offer(routine: dict, user: dict, settings: dict, s) -> tuple[str, str, ToolC
     _, at = parse_schedule(routine.get("schedule", ""))
     part_hi = slot(at or "09:00")[1]
     hi = user.get("lang", "hi-IN").startswith("hi")
-    a = (settings.get("address") or "माँ") if hi else (user.get("name") or "")
+    a = session.address(routine["tenant"], routine["user"], "hi-IN" if hi else "en-IN")
     new = lambda name, args: ToolCall(f"nudge-{uuid.uuid4().hex[:8]}", name, args)
     if "bhajan" in title or "भजन" in title:
         return ((f"{a}, {part_hi} के भजन लगा दूँ?" if hi else f"{a}, shall I put on your {slot(at or '07:00')[0]} bhajans?"),

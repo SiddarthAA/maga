@@ -44,12 +44,12 @@ EPISODE_IDLE_S = 90  # a conversation ends after this much quiet (or on disconne
 
 # ponytail: canned per-language lines, addressed to "amma"; move into the persona pack if a second tenant needs them
 SCAM_WARNING = {
-    "hi-IN": "अम्मा, अभी जो मैसेज आया है वो धोखा लग रहा है। किसी को OTP, PIN या पैसे मत दीजिए, "
+    "hi-IN": "{a}, अभी जो मैसेज आया है वो धोखा लग रहा है। किसी को OTP, PIN या पैसे मत दीजिए, "
              "और उस नंबर पर फ़ोन मत कीजिए। मैंने घरवालों को बता दिया है।",
-    "en-IN": "Amma, the message that just came looks like a scam. Please don't share any OTP, PIN or money, "
+    "en-IN": "{a}, the message that just came looks like a scam. Please don't share any OTP, PIN or money, "
              "and don't call that number. I have told the family.",
 }
-SORRY = {"hi-IN": "माफ़ कीजिए अम्मा, एक बार फिर से बोलिए।", "en-IN": "Sorry Amma, could you say that again?"}
+SORRY = {"hi-IN": "माफ़ कीजिए {a}, एक बार फिर से बोलिए।", "en-IN": "Sorry {a}, could you say that again?"}
 
 
 # ponytail: the assistant's name in Devanagari, per tenant name; move into the persona pack's aliases if tenants multiply
@@ -62,6 +62,14 @@ def assistant_name(tenant: str) -> str:
         return persona(tenant).get("name") or "Maga"
     except Exception:
         return "Maga"
+
+
+def address(tenant: str, user: str, lang: str) -> str:
+    """How Maga addresses her: settings.address in Hindi ('माँ'), address_en or her name in English."""
+    s = store.settings(tenant, user)
+    if lang.startswith("hi"):
+        return s.get("address") or "माँ"
+    return s.get("address_en") or (store.one("select name from users where tenant=? and id=?", tenant, user) or {}).get("name") or ""
 
 
 def line(table: dict, lang: str) -> str:
@@ -478,6 +486,10 @@ class Session:
         await asyncio.wait({self.turn_task})
         await self.go_idle()
 
+    def line(self, table: dict) -> str:
+        """A fixed line in her language, addressing her the way the family set (settings.address, e.g. 'माँ')."""
+        return line(table, self.speak_lang).format(a=address(self.tenant, self.user, self.speak_lang))
+
     def busy(self) -> bool:
         return bool(self.turn_task and not self.turn_task.done()) or bool(self.pending)
 
@@ -568,7 +580,7 @@ class Session:
             raise
         except Exception:
             log.exception("brain failed")
-            await self.say(line(SORRY, self.speak_lang))
+            await self.say(self.line(SORRY))
         finally:
             self.replied = True  # turn over (or cancelled): a late ack would talk after her answer
             self.sit.turns.append((turn.text, self.said))
@@ -751,7 +763,7 @@ class Session:
             await asyncio.wait({self.turn_task})  # don't talk over her current answer
         self.history.append(f"Maga warned {self.user} about a scam message: {text}")
         store.log_activity(self.tenant, self.user, "scam", f"warned her about a scam message via {n.get('app_label') or app}")
-        self.turn_task = asyncio.create_task(self.say(line(SCAM_WARNING, self.speak_lang)))
+        self.turn_task = asyncio.create_task(self.say(self.line(SCAM_WARNING)))
         await asyncio.wait({self.turn_task})
         self.touch()
         await self.go_idle()

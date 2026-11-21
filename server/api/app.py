@@ -113,6 +113,15 @@ class DoctorIn(BaseModel):
     clinic: str = ""
 
 
+class PlaceIn(BaseModel):
+    name: str                   # "the temple", "Dr. Sharma's clinic"
+    address: str = ""
+    aliases: list[str] = []     # "mandir", "मंदिर"
+    lat: float | None = None
+    lng: float | None = None
+    notes: str = ""
+
+
 class PreferenceIn(BaseModel):
     text: str
     topic: str = ""
@@ -136,8 +145,13 @@ PROFILE = {  # route section -> (engine kind, model, sentence for older engines,
                                                        d["clinic"] and f"at {d['clinic']}", d["phone"] and f"phone {d['phone']}") + ".",
                 lambda d: {"entities": [d["name"]]}),
     "preferences": ("preference", PreferenceIn, lambda u, d: f"{u}: {d['text']}.", lambda d: {}),
+    "places": ("place", PlaceIn, lambda u, d: _join(f"{u}'s saved place: {d['name']}" + (f", {d['address']}" if d["address"] else ""),
+                                                   f"(also called {', '.join(d['aliases'])})" if d["aliases"] else "",
+                                                   f"- {d['notes']}" if d["notes"] else "") + ".",
+               lambda d: {"entities": [d["name"], *d["aliases"]]}),
 }
 SECTION = {kind: section for section, (kind, *_) in PROFILE.items()}
+ENGINE_PHRASES = {"relation", "doctor", "medication", "condition"}  # a household-aware engine writes these sentences itself
 
 
 # --- memory hook: people and routines become facts in the context engine -----
@@ -162,10 +176,11 @@ async def remember(table: str, row: dict):
     if table == "profile":  # structured kind + meta per contracts; a household-aware engine writes its own sentence
         kind, _, fmt, graph = PROFILE[SECTION[row["kind"]]]
         d = row["data"]
-        if hasattr(app.state.v.engine, "set_household"):
+        who = (store.one("select name from users where tenant=? and id=?", row["tenant"], row["user"]) or {}).get("name") or row["user"]
+        if kind in ENGINE_PHRASES and hasattr(app.state.v.engine, "set_household"):
             text, meta = "", {**d, "id": row["id"]}
         else:
-            text, meta = fmt(row["user"], d), {**d, **graph(d), "id": row["id"]}
+            text, meta = fmt(who, d), {**d, **graph(d), "id": row["id"]}
     else:
         kind, _, fmt = KINDS[table]
         meta = {k: v for k, v in row.items() if k not in ("tenant", "user")}  # engine: same kind+id supersedes the old fact

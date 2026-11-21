@@ -75,3 +75,30 @@ def test_context_traces(client, monkeypatch):
               "latency_ms": 3.1, "items": [], "skipped": 4}]
     monkeypatch.setattr(stubs.StubEngine, "traces", lambda self, t, u, limit=20: got.update(limit=limit) or trace, raising=False)
     assert client.get(f"{B}/users/amma/context-traces", params={"limit": 5}).json() == trace and got["limit"] == 5
+
+
+def test_saved_places_per_tenant(client):
+    engine = client.app.state.v.engine
+    p = client.post(f"{B}/users/amma/profile/places", json={"name": "the temple", "address": "12 Temple Road, Jayanagar",
+                                                             "aliases": ["mandir", "मंदिर"], "lat": 12.93, "lng": 77.58}).json()
+    assert p["kind"] == "place" and p["data"]["lat"] == 12.93
+    t, u, text, kind, meta = engine.written[-1]
+    assert (t, u, kind) == ("maga", "amma", "place") and text == "Amma's saved place: the temple, 12 Temple Road, Jayanagar (also called mandir, मंदिर)."
+    assert meta["address"] == "12 Temple Road, Jayanagar" and meta["id"] == p["id"] and "मंदिर" in meta["entities"]
+    assert [x["data"]["name"] for x in client.get(f"{B}/users/amma/profile/places").json()] == ["the temple"]
+    client.post("/v1/tenants", json={"id": "e2e", "name": "E2E"})
+    client.post("/v1/tenants/e2e/users", json={"id": "amma", "name": "Amma", "role": "elder"})
+    assert client.get("/v1/tenants/e2e/users/amma/profile/places").json() == []  # no leak across tenants
+    assert client.post(f"{B}/users/amma/profile/places", json={"name": "x", "lat": "north"}).status_code == 422
+
+
+def test_fixed_lines_use_her_address(client):
+    from api.tests.test_session import frames, idle
+    client.patch(f"{B}/users/amma/settings", json={"address": "माँ जी"})
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "notification", "app": "sms", "title": "VM-BANK", "text": "share OTP to unblock KYC", "ts": 1})
+        out = frames(ws, idle)
+    warning = [m for k, m in out if k == "say"][-1]["text"]
+    assert warning.startswith("माँ जी, अभी जो मैसेज आया है") and "अम्मा" not in warning
