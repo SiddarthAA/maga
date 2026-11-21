@@ -278,3 +278,26 @@ def test_family_edge_cases():
     now = _t.mktime((2026, 11, 22, 10, 0, 0, 0, 0, -1))
     a = asyncio.run(runtime.ask("health", "When is her next dose?", user="amma", origin="family", ctx={"now": now}))
     assert a["answer"] == "Amma's next medicine is Metformin 500 mg at 9:30 PM (after dinner)."
+
+
+def test_next_dose_lists_all_due_in_spoken_hindi(monkeypatch):
+    import time as _t
+
+    from experts import actions
+    assert runtime.hindi_time(480) == "सुबह आठ बजे" and runtime.hindi_time(1290) == "रात साढ़े नौ बजे"
+    assert runtime.hindi_time(810) == "दोपहर डेढ़ बजे" and runtime.hindi_time(1185) == "रात पौने आठ बजे"
+
+    async def meta(tenant, user, kind):
+        return [{"name": "Amlodipine", "dose": "5 mg", "times": "08:00"}, {"name": "Metformin", "dose": "500 mg", "times": "21:30"},
+                {"name": "Telmisartan", "dose": "40 mg", "times": "08:00"}] if kind == "medication" else []
+
+    async def deva(names, card=None):
+        return {n: {"Amlodipine": "एम्लोडिपिन", "Metformin": "मेटफॉर्मिन", "Telmisartan": "टेल्मिसर्टन"}.get(n, n) for n in names}
+    monkeypatch.setattr(actions, "profile_meta", meta)
+    monkeypatch.setattr(actions, "to_devanagari", deva)
+    now = _t.mktime((2026, 11, 22, 6, 30, 0, 0, 0, -1))
+    hi = asyncio.run(actions.dose_answer(runtime.load_card("health"), "अगली दवाई कब है?", "maga", "amma", now=now))
+    assert hi["answer"] == "अगली दवाइयाँ सुबह आठ बजे: एम्लोडिपिन 5 मिलीग्राम और टेल्मिसर्टन 40 मिलीग्राम।"
+    en = asyncio.run(actions.dose_answer(runtime.load_card("health"), "When is her next dose?", "maga", "amma",
+                                         origin="family", now=now))
+    assert en["answer"] == "Amma's next medicines are Amlodipine 5 mg and Telmisartan 40 mg at 8:00 AM."

@@ -175,6 +175,74 @@ async def _mine(card: dict, question: str, tenant: str | None, user: str | None)
     return list(user_rows(card["name"], user)) if demo_ok(card, tenant) else []
 
 
+_TRANS: dict[str, str] = {}
+TRANSLIT = ("Transliterate each name into Devanagari script, the way a Hindi speaker would write it. Reply with only a "
+            "JSON list of strings, same order, each written ONLY in Devanagari letters (digits may stay). Example: "
+            '["Phoenix Mall", "Metformin"] -> ["फ़ीनिक्स मॉल", "मेटफॉर्मिन"]')
+
+
+async def to_devanagari(names: list[str], card: dict | None = None) -> dict[str, str]:
+    """Names as a Hindi speaker says them, in Devanagari, for Hindi lines (DECISIONS 33): the card's Devanagari
+    alias first (metformin -> मेटफॉर्मिन), else one fast-model call (cached; 2.5 s cap, falls back to the name)."""
+    out, todo = {}, []
+    aliases = (card or {}).get("aliases") or {}
+    for n in dict.fromkeys(names):
+        if not n or not re.search(r"[A-Za-z]", n):  # already Devanagari (or digits)
+            out[n] = n
+            continue
+        first, _, rest = n.partition(" ")
+        hit = next((a for a in aliases.get(first.lower(), []) if re.search(r"[\u0900-\u097F]", str(a))), None)
+        if hit:
+            out[n] = f"{hit} {rest}".strip()
+        elif n in _TRANS:
+            out[n] = _TRANS[n]
+        else:
+            todo.append(n)
+    if todo:
+        import os
+
+        from brain import llm
+        fast = llm.models()[0]
+        model = os.environ.get("EXPERTS_TRANSLIT_MODEL") or ("gpt-5.4-nano" if fast.startswith("gpt") else fast)
+
+        async def call():  # plain text: a forced tool call echoes the Latin names back unchanged
+            out = ""
+            async for ev in llm.stream(model, TRANSLIT, [{"role": "user", "content": [
+                    {"text": json.dumps(todo, ensure_ascii=False)}]}], max_tokens=200):
+                out += ev if isinstance(ev, str) else ""
+            return json.loads(out[out.index("["):out.rindex("]") + 1])
+        try:  # measured: nano ~0.6 s, mini ~1.5 s
+            got = await asyncio.wait_for(call(), 2.5)
+        except Exception:
+            got = []
+        for n, d in zip(todo, got if len(got) == len(todo) else []):
+            _TRANS[n] = d
+        out |= {n: _TRANS.get(n, n) for n in todo}
+    return out
+
+
+HI_NUM = "एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह".split()
+
+
+def hindi_time(mins: int) -> str:
+    """Spoken Hindi time: 'सुबह आठ बजे', 'रात साढ़े नौ बजे', 'दोपहर डेढ़ बजे'."""
+    h, m = divmod(mins % 1440, 60)
+    part = "सुबह" if 4 <= h < 12 else "दोपहर" if 12 <= h < 16 else "शाम" if 16 <= h < 19 else "रात"
+    n = lambda x: HI_NUM[(x - 1) % 12]  # noqa: E731
+    h12 = h % 12 or 12
+    if m == 0:
+        t = f"{n(h12)} बजे"
+    elif m == 30:
+        t = "डेढ़ बजे" if h12 == 1 else "ढाई बजे" if h12 == 2 else f"साढ़े {n(h12)} बजे"
+    elif m == 15:
+        t = f"सवा {n(h12)} बजे"
+    elif m == 45:
+        t = f"पौने {n(h12 % 12 + 1)} बजे"
+    else:
+        t = f"{n(h12)} बजकर {m} मिनट"
+    return f"{part} {t}"
+
+
 def demo_ok(card: dict, tenant: str | None) -> bool:
     """A card's user_files belong to one tenant (card user_files_tenant, default maga); None = CLI / eval runs."""
     return tenant is None or tenant == card.get("user_files_tenant", DEMO_TENANT)

@@ -14,7 +14,7 @@ import statistics
 import time
 from functools import lru_cache
 
-from .runtime import REPO, _mine, as_speaker, demo_ok, household, profile_meta
+from .runtime import REPO, _mine, as_speaker, demo_ok, hindi_time, household, profile_meta, to_devanagari
 
 DEVA = re.compile(r"[ऀ-ॿ]")
 WORD = re.compile(r"[\wऀ-ॿ]+")
@@ -360,8 +360,10 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
 
     def out(her: str, son: str, risk: str, plan: dict) -> dict:
         her = as_speaker(her, speaker)
+        # a question to her (where? which one? ठीक है?): brain opens a listening window
+        ask = her.rstrip().endswith("?") or bool(plan.get("confirm")) or "कहाँ जाना है" in her
         return {"answer": son if family else her, "spoken": her, "citations": [], "risk": risk, "origin": origin,
-                "plan": plan, "ms": ms()}
+                "expects_reply": ask, "plan": plan, "ms": ms()}
     base = {"app": app, "package": apps[app]["package"] if app else None, "pickup": "current location", "drop": None,
             "place": None, "vehicle": None, "est_fare": None, "choices": [], "notes": notes}
     if _has(request, g.get("red_flags") or []):
@@ -416,7 +418,9 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
                     after_booking=as_speaker("गाड़ी आने पर नंबर प्लेट और ड्राइवर की फ़ोटो ऐप से मिला लीजिए। मैं ट्रिप सिद्धार्थ को भेज रहा हूँ।"
                                              if her_hi else "When it arrives, check the number plate and the driver's "
                                              "photo match the app. I'm sending the trip to Siddarth.", speaker))
-        return out(f"{free} के लिए {label_hi} देख रहा हूँ, ठीक है?" if her_hi else f"Looking for an {label} to {free}, is that right?",
+        free_hi = (await to_devanagari([free]))[free] if her_hi else free
+        plan.update(confirm=True, drop_hi=free_hi, fare_from_app=True)
+        return out(f"{free_hi} के लिए {label_hi} देख रहा हूँ, ठीक है?" if her_hi else f"Looking for an {label} to {free}, is that right?",
                    f"Booking {who} an {label} to '{free}' (not a saved place: I'll search it in {app.capitalize()} and "
                    "confirm the match)" + (". " + "; ".join(n[0].upper() + n[1:] for n in notes) if notes else "")
                    + ". I'll wait for your OK at Book.", "caution", plan)
@@ -426,8 +430,8 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
         if choices:
             return out(f"कौन-से वाले? {' या '.join(choices)}?" if her_hi else f"Which one: {' or '.join(choices)}?",
                        f"{who} has {len(choices)} saved places that match: {', '.join(choices)}. Which one?", "caution", plan)
-        return out("आपको कहाँ जाना है? जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ।" if her_hi else
-                   "Where would you like to go? Tell me the place or address and I'll find a ride.",
+        return out("जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ। आपको कहाँ जाना है?" if her_hi else
+                   "Tell me the place or address and I'll find a ride. Where would you like to go?",
                    f"That isn't one of {who}'s saved places ({', '.join(p['name'] for p in rows) or 'none yet'}). "
                    "Which place, or an address?", "caution", plan)
     steps = [f"open_app {apps[app]['package']}",
@@ -439,12 +443,13 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
              "After booking: share the trip (driver, car number, live location) with Siddarth"]
     if night and not family:
         steps.insert(1, "It's late: tell Siddarth before booking (alert_family, severity info)")
-    hp = place.get("hi") or place["name"]
+    hp = place.get("hi") or ((await to_devanagari([place["name"]]))[place["name"]] if her_hi else place["name"])
     her = (f"{hp} के लिए {label_hi} देख रहा हूँ" + (f", लगभग {fare} लगेंगे" if fare else "") + "।" if her_hi else
            f"Looking for an {label} to {place['name']}" + (f", about {fare}" if fare else "") + ".")
     son = (f"Booking {who} an {label} to {place['name']}" + (f", about {fare}" if fare else "")
            + (". " + "; ".join(n[0].upper() + n[1:] for n in notes) if notes else "") + ". I'll wait for your OK at Book.")
     plan.update(steps=steps, place=place["name"], drop=place.get("address") or place["name"], est_fare=fare,
+                fare_from_app=fare is None,  # no distance known: brain reads the real fare off the app at Book
                 after_booking=as_speaker("गाड़ी आने पर नंबर प्लेट और ड्राइवर की फ़ोटो ऐप से मिला लीजिए। मैं ट्रिप सिद्धार्थ को भेज रहा हूँ।"
                                          if her_hi else "When it arrives, check the number plate and the driver's photo "
                                          "match the app. I'm sending the trip to Siddarth.", speaker))
@@ -543,22 +548,32 @@ async def dose_answer(card: dict, question: str, tenant=None, user=None, origin:
     if not meds:
         en = f"I don't have {who}'s medicine list yet." if third else "I don't have your medicine list yet."
         hi = "आपकी दवाइयों की लिस्ट अभी मेरे पास नहीं है।"
-    elif did:
-        def status(m):
-            ev = [d for d in today if str(d.get("medication") or "").lower().split()[:1] == str(m.get("name")).lower().split()[:1]]
-            return ev[-1].get("status") if ev else None
-        due = [m for t, m in sched if t <= nowm]
-        parts = [(name(m), status(m)) for m in (due or [m for _, m in sched])]
-        en = "; ".join(f"{n}: {'taken' if st == 'taken' else 'missed' if st == 'missed' else 'not marked yet'}" for n, st in parts)
-        en = (f"Today so far for {who}: " if third else "Today so far: ") + en + "."
-        hi = "आज अब तक: " + "; ".join(f"{n}: {'ले ली' if st == 'taken' else 'छूट गई' if st == 'missed' else 'अभी दर्ज नहीं'}" for n, st in parts) + "।"
     else:
-        up = [(t, m) for t, m in sched if t > nowm] or [(t + 24 * 60, m) for t, m in sched[:1]]
-        t, m = up[0]
-        tomorrow = t >= 24 * 60
-        en = (f"{who}'s next medicine" if third else "Your next medicine") + f" is {name(m)} at {clock(t % (24 * 60))}" \
-             + (" tomorrow" if tomorrow else "") + (f" ({m['food']})" if m.get("food") else "") + "."
-        hi = f"अगली दवा {name(m)} है, {(t % 1440) // 60}:{t % 60:02d} बजे" + (", कल" if tomorrow else "") + "।"
+        hn = await to_devanagari([str(m.get("name")) for m in meds], card) if hindi else {}
+        hname = lambda m: (hn.get(str(m.get("name")), m.get("name")) + (" " + str(m.get("dose")).replace("mg", "मिलीग्राम")  # noqa: E731
+                                                                         if m.get("dose") else "")).strip()
+        joinh = lambda xs: " और ".join(xs) if len(xs) < 3 else ", ".join(xs[:-1]) + " और " + xs[-1]  # noqa: E731
+        joine = lambda xs: " and ".join(xs) if len(xs) < 3 else ", ".join(xs[:-1]) + " and " + xs[-1]  # noqa: E731
+        if did:
+            def status(m):
+                ev = [d for d in today if str(d.get("medication") or "").lower().split()[:1] == str(m.get("name")).lower().split()[:1]]
+                return ev[-1].get("status") if ev else None
+            due = [m for t, m in sched if t <= nowm]
+            parts = [(m, status(m)) for m in (due or [m for _, m in sched])]
+            en = "; ".join(f"{name(m)}: {'taken' if st == 'taken' else 'missed' if st == 'missed' else 'not marked yet'}" for m, st in parts)
+            en = (f"Today so far for {who}: " if third else "Today so far: ") + en + "."
+            hi = "आज अब तक: " + "; ".join(f"{hname(m)}: {'ले ली' if st == 'taken' else 'छूट गई' if st == 'missed' else 'अभी दर्ज नहीं'}"
+                                          for m, st in parts) + "।"
+        else:  # every medicine due at the next time, not just the first one
+            later = [t for t, _ in sched if t > nowm]
+            t = min(later) if later else sched[0][0] + 1440
+            at = [m for tt, m in sched if tt == t % 1440 or tt == t]
+            tomorrow = t >= 1440
+            food = "; ".join(sorted({m["food"] for m in at if m.get("food")}))
+            en = (f"{who}'s next medicine" if third else "Your next medicine") + ("s are " if len(at) > 1 else " is ") \
+                 + f"{joine([name(m) for m in at])} at {clock(t % 1440)}" + (" tomorrow" if tomorrow else "") \
+                 + (f" ({food})" if food else "") + "."
+            hi = (f"अगली दवा{'इयाँ' if len(at) > 1 else ''} {'कल ' if tomorrow else ''}{hindi_time(t)}: {joinh([hname(m) for m in at])}।")
     answer = as_speaker(hi, speaker) if hindi else en
     return {"answer": answer, "spoken": answer, "citations": [], "risk": "safe", "red_flags": [], "origin": origin,
             "dose_log": today, "ms": {"retrieve": 0, "first_token": 0, "total": round((time.perf_counter() - t0) * 1000)}}

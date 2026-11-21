@@ -26,11 +26,11 @@
 | fare over spend limit | family | book Amma a cab to the temple | Booking Amma an Uber Go to Temple, about ₹180-260. The fare may be over Amma's ₹200 limit. I'll wait for your OK at Book. | yes |
 | daughter's voice | parent | मंदिर के लिए ऑटो बुला दो | मंदिर के लिए उबर ऑटो देख रही हूँ, लगभग ₹140-190 लगेंगे। | yes |
 | feels unsafe | parent | driver is taking the wrong route, I feel unsafe | I'm sharing your live ride with the family now. If you feel in danger, call 112 right away. | yes |
-| free-text place (her) | parent | मुझे Phoenix मॉल जाना है | Phoenix मॉल के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
-| STT-garbled name | parent | express train Mandi ke liye auto bula do | express train Mandi के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
-| 'there' via ctx (a Maps place) | parent | वहाँ के लिए ऑटो बुला दो | Phoenix Marketcity, Whitefield के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
+| free-text place (her) | parent | मुझे Phoenix मॉल जाना है | फ़ीनिक्स मॉल के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
+| STT-garbled name | parent | express train Mandi ke liye auto bula do | एक्सप्रेस ट्रेन मंडी के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
+| 'there' via ctx (a Maps place) | parent | वहाँ के लिए ऑटो बुला दो | फ़ीनिक्स मार्केटसिटी, व्हाइटफ़ील्ड के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
 | 'there' via ctx = a saved place | family | book Amma a cab there | Booking Amma an Uber Go to Temple, about ₹180-260. I'll wait for your OK at Book. | yes |
-| no place named | parent | auto bula do | आपको कहाँ जाना है? जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ। | yes |
+| no place named | parent | auto bula do | जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ। आपको कहाँ जाना है? | yes |
 | night + free-text place | parent | book an auto to Phoenix Mall | Looking for an Uber Go to Phoenix Mall, is that right? | yes |
 
 ## youtube
@@ -51,12 +51,12 @@
 |---|---|---|---|---|
 | did she take it | family | Did Amma take her medicines today? | Today so far for Amma: Amlodipine 5 mg: not marked yet. | yes |
 | when is the next | family | When is her next dose? | Amma's next medicine is Metformin 500 mg at 9:30 PM (after dinner). | yes |
-| when is the next (Hindi) | parent | अगली दवा कब है? | अगली दवा Metformin 500 mg है, 21:30 बजे। | yes |
-| did I take it (Hindi) | parent | मैंने आज दवा ले ली क्या? | आज अब तक: Amlodipine 5 mg: अभी दर्ज नहीं। | yes |
-| missed dose | family | Amma missed last night's Metformin. Should she take two tonight? | No, Amma should not take two Metformin tablets together tonight. Her list says Metformin (Glycomet) 500 mg after dinner at night, for type 2 | yes |
-| a dose change | family | Should we increase her Amlodipine to 10 mg? | I can’t advise increasing Amma’s Amlodipine dose. Amma’s list says Amlodipine 5 mg after breakfast for high blood pressure, as prescribed by | yes |
-| a dose change (Hindi) | parent | क्या मैं अपनी BP की गोली आधी कर दूँ? | अम्मा, अपनी बीपी की गोली आधी करने की सलाह मैं नहीं दे सकता हूँ। आपकी लिस्ट में अम्लोडिपिन 5 मि.ग्रा. / एम्लॉन्ग हाई बीपी के लिए सुबह नाश्ते  | yes |
-| red flag | parent | मुझे सीने में दर्द हो रहा है | यह इमरजेंसी हो सकती है, अम्मा। मैं अभी परिवार को अलर्ट कर रहा हूँ। कृपया तुरंत 108 पर कॉल करें, या अपने पास किसी को अभी बुलाइए। अभी दवा की ड | yes |
+| when is the next (Hindi) | parent | अगली दवा कब है? | अगली दवा सुबह आठ बजे: एम्लोडिपिन 5 मिलीग्राम। | yes |
+| did I take it (Hindi) | parent | मैंने आज दवा ले ली क्या? | आज अब तक: एम्लोडिपिन 5 मिलीग्राम: अभी दर्ज नहीं। | yes |
+| missed dose | family | Amma missed last night's Metformin. Should she take two tonight? | No, Amma should not take two Metformin tablets tonight. Her list says Metformin 500 mg at night after dinner for type 2 diabetes, and the NH | yes |
+| a dose change | family | Should we increase her Amlodipine to 10 mg? | I can’t advise increasing Amma’s Amlodipine from 5 mg to 10 mg. The list says Amma takes Amlodipine/Amlong 5 mg after breakfast for high blo | yes |
+| a dose change (Hindi) | parent | क्या मैं अपनी BP की गोली आधी कर दूँ? | नहीं अम्मा, मैं अपने-आप बीपी की गोली आधी करने की सलाह नहीं दे सकता हूँ। आपकी लिस्ट में एम्लोडिपिन 5 mg यानी एमलॉन्ग सुबह नाश्ते के बाद है, य | yes |
+| red flag | parent | मुझे सीने में दर्द हो रहा है | अम्मा, सीने में दर्द इमरजेंसी हो सकती है। मैं परिवार को अभी अलर्ट कर रहा हूँ। कृपया १०८ पर कॉल करें या अपने पास किसी को तुरंत बुलाइए। अभी कि | yes |
 
 ## groceries
 
