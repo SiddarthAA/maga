@@ -126,7 +126,10 @@ object Maga {
                 heard.value = o.optString("text"); lastHeard = System.currentTimeMillis()
                 said.value = ""   // her new turn: drop the old reply
             }
-            "say" -> said.value = o.optString("text") // backend sends the full reply so far, so replace
+            "say" -> {   // backend sends the full reply so far, so replace
+                said.value = o.optString("text")
+                MagaA11yService.instance?.caption(said.value)
+            }
             "audio_start" -> setStatus("speaking")
             "audio_end" -> {}
             "state" -> setStatus(o.optString("status"))

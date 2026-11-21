@@ -238,6 +238,7 @@ class MagaA11yService : AccessibilityService() {
         val r = Rect().also(n::getBoundsInScreen)
         val o = orb?.let { v -> IntArray(2).also(v::getLocationOnScreen).let { (ox, oy) -> ox + v.width / 2f to oy + v.height / 2f } }
         settle("replaced")
+        hideBubble.run()
         pointer.pointAt(RectF(r), hint, o)
         pointed = n; pointedId = i; pointedRect = r; pointedAt = SystemClock.uptimeMillis(); pendingCall = call
         return true
@@ -256,7 +257,7 @@ class MagaA11yService : AccessibilityService() {
     fun onStatus(s: String) { orb?.status = s; orb?.invalidate() }
 
     fun syncOrb() {
-        if (Maga.foreground) { orb?.let(wm::removeView); orb = null; return }
+        if (Maga.foreground) { orb?.let(wm::removeView); orb = null; hideBubble.run(); return }
         if (orb != null) return
         orb = OrbView(this).also {
             it.status = Maga.status.value
@@ -278,6 +279,8 @@ class MagaA11yService : AccessibilityService() {
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     fun showAsk(a: Ask) {
         hideAsk()
+        hideBubble.run()
+        orb?.visibility = View.GONE
         val d = resources.displayMetrics.density
         fun btn(label: String, color: Int, yes: Boolean) = Button(this).apply {
             text = label; textSize = 30f; setTextColor(Color.WHITE); setBackgroundColor(color)
@@ -286,7 +289,9 @@ class MagaA11yService : AccessibilityService() {
         }
         askView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xF2FFF8EE.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFFFFF8EE.toInt()); cornerRadii = FloatArray(8) { i -> if (i < 4) d * 28 else 0f }
+            }
             setPadding((d * 20).toInt(), (d * 24).toInt(), (d * 20).toInt(), (d * 24).toInt())
             addView(TextView(context).apply { text = a.question; textSize = 28f; setTextColor(0xFF1B1B1B.toInt()); setPadding(0, 0, 0, (d * 20).toInt()) })
             addView(LinearLayout(context).apply {
@@ -298,7 +303,33 @@ class MagaA11yService : AccessibilityService() {
             .apply { gravity = Gravity.BOTTOM })
     }
 
-    fun hideAsk() { askView?.let(wm::removeView); askView = null }
+    fun hideAsk() { askView?.let(wm::removeView); askView = null; orb?.visibility = View.VISIBLE }
+
+    // ---- captions over other apps: what Maga is saying, in a bubble above the orb ----
+
+    private var bubble: TextView? = null
+    private val hideBubble = Runnable { bubble?.let(wm::removeView); bubble = null }
+
+    fun caption(text: String) {
+        bubble?.removeCallbacks(hideBubble)
+        // the pointer's own hint bubble carries the step while a ring is up
+        if (Maga.foreground || text.isBlank() || pointed != null) return hideBubble.run()
+        val d = resources.displayMetrics.density
+        val b = bubble ?: TextView(this).apply {
+            textSize = 22f; setTextColor(0xFF1B1B1B.toInt()); maxLines = 4
+            setPadding((d * 18).toInt(), (d * 14).toInt(), (d * 18).toInt(), (d * 14).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFAFFF8EE.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFFE8590C.toInt())
+            }
+            wm.addView(this, LP((resources.displayMetrics.widthPixels * 0.86f).toInt(), LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
+                LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = (d * 84 * 2 + d * 96).toInt()
+            })
+            bubble = this
+        }
+        b.text = text
+        b.postDelayed(hideBubble, 9000)
+    }
 }
 
 /** Status colours shared by the in-app button and the floating orb. */
