@@ -58,7 +58,7 @@ The brain calls these by name. **Device tools** go to the app as `tool`; **serve
 | `open_camera_and_capture` | device | `purpose` | Replies with `image` |
 | `read_screen` | device | n/a | Replies with `screen` (accessibility node tree) |
 | `ui_action` | device | `action: "tap"\|"type"\|"scroll"\|"back"\|"home"`, `node_id?`, `text?` | Auto mode. Never on a node the brain flagged as a payment or confirmation |
-| `highlight` | device | `node_id` **or** `x`,`y` (screen px), `hint` | Instruct mode, Clicky-style: an arrow flies to the target and a ring stays until she taps it. Prefer `node_id`; `x`,`y` from a screenshot are snapped to the nearest clickable node on the device |
+| `highlight` | device | `node_id` **or** `x`,`y` (screen px), `hint` | Instruct mode, Clicky-style: an arrow flies to the target and a ring stays until she taps it. Prefer `node_id`; `x`,`y` from a screenshot are snapped to the nearest clickable node on the device. **The app replies `tool_result` only when she taps the ringed node** (`{ok:true, data:{tapped:true}}`); backend times out after 30 s with `ok:false, error:timeout`, which the brain treats as 'repeat the hint more simply' |
 | `confirm` | device | `question` | The critical-point gate (also sent as a `confirm` frame) |
 | `alert_family` | server | `severity`, `summary` | |
 | `remember` | server | `fact` | Writes to the context engine |
