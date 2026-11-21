@@ -882,3 +882,50 @@ def test_english_sentence_on_hindi_turn_stays_english(monkeypatch):
     scripted(monkeypatch, fn)
     pack = ContextPack([ContextItem("Siddarth is her son, aliases सिद्धार्थ", "person", "p1", 1.0)])
     assert _go(brain(), "hello", "hello", "auto", pack, lambda c: ToolResult(c.id, True)) == ["Calling Siddharth now, Amma, he should pick up soon."]
+
+
+def test_speaker_son_and_daughter(monkeypatch):
+    import re, sys
+    masc = re.compile(r"ता हूँ|रहा हूँ|ूँगा(?![ऀ-ॣ])|सकता(?![ऀ-ॣ])|लगाता।|वाला हूँ")
+    son, dau = B.fixed_lines(speaker="son"), B.fixed_lines(speaker="daughter")
+    assert son["calling"] == "{name} को फ़ोन लगा रहा हूँ, माँ।" and dau["calling"] == "{name} को फ़ोन लगा रही हूँ, माँ।"
+    assert not [k for k, v in dau.items() if masc.search(v)], [(k, v) for k, v in dau.items() if masc.search(v)]
+    assert B.fixed_lines(lang="en-IN", speaker="daughter") == B.fixed_lines(lang="en-IN", speaker="son")  # English has no gender here
+    # her own forms stay feminine, a third person stays as is
+    assert B.as_daughter("आप ले सकती हैं। रवि आ सकता है।") == "आप ले सकती हैं। रवि आ सकता है।"
+
+    seen = {}
+
+    async def stream(model, system, messages, tools, force=None, max_tokens=500):
+        seen["system"] = system
+        yield "मैं अभी देख रहा हूँ, और आपको याद दिला दूँगा। मैं दवा की खुराक नहीं बता सकता।"
+    monkeypatch.setattr(B.llm, "stream", stream)
+    monkeypatch.setattr(B, "mark", lambda *a, **k: None)
+    b = brain()
+
+    async def go(spk, text="How are you?", native="आप कैसे हो?"):
+        t = Turn("maga", "amma", "s1", text, "hi-IN", 0, native, speaker=spk)
+        out = []
+        async for x in b.respond(t, ContextPack(), "auto", Verdict("safe")):
+            out.append(x.strip() if isinstance(x, str) else x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", ToolResult(x.id, True))
+        return out
+    assert " ".join(asyncio.run(go("daughter"))) == "मैं अभी देख रही हूँ, और आपको याद दिला दूँगी। मैं दवा की खुराक नहीं बता सकती।"
+    assert "YOU SPEAK AS their daughter" in seen["system"]
+    assert " ".join(asyncio.run(go("son"))) == "मैं अभी देख रहा हूँ, और आपको याद दिला दूँगा। मैं दवा की खुराक नहीं बता सकता।"
+    assert "YOU SPEAK AS their son" in seen["system"]
+    out = asyncio.run(go("daughter", "Call Ravi", "रवि को फ़ोन लगाओ"))  # rule-route line follows the speaker too
+    assert out[0] == "रवि को फ़ोन लगा रही हूँ, माँ।"
+
+    class Ex:  # experts.ask gets speaker=
+        def __init__(self):
+            self.kw = {}
+
+        async def ask(self, name, question, tenant=None, user=None, speaker=None):
+            self.kw = {"speaker": speaker}
+            return {"answer": "x", "spoken": "मैं बताती हूँ, यह शुगर की दवाई है।", "risk": "safe"}
+    ex = Ex()
+    monkeypatch.setitem(sys.modules, "experts", ex)
+    asyncio.run(go("daughter", "What is Metformin for?", "मेटफॉर्मिन किस लिए है?"))
+    assert ex.kw == {"speaker": "daughter"}

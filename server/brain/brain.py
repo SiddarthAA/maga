@@ -568,12 +568,53 @@ def who(p: dict, turn: Turn) -> dict:
             "male": u.get("gender") == "male", "name": turn.user}
 
 
+def speaker(turn: Turn) -> str:
+    """'son' | 'daughter': who Maga speaks as for this parent (Turn.speaker from settings.maga_voice, DECISIONS 54)."""
+    return "daughter" if str(getattr(turn, "speaker", "son") or "son").lower().startswith("d") else "son"
+
+
+# Maga's own first-person Hindi, masculine -> feminine. Anchored on the first person (हूँ, ूँगा, मैं …) so a third
+# person ('रवि आ सकता है') or how Maga addresses her ('आप ले सकती हैं') is never touched.
+_FEM = [
+    (re.compile(r"(\S+)ता हूँ"), r"\1ती हूँ"),                 # बताता हूँ -> बताती हूँ, कर देता हूँ -> कर देती हूँ
+    (re.compile(r"रहा हूँ"), "रही हूँ"),                        # कर रहा हूँ -> कर रही हूँ
+    (re.compile(r"(\S+)ा हूँ"), r"\1ी हूँ"),                  # गया हूँ -> गयी हूँ (rare)
+    (re.compile(r"(ऊँ|ूँ|ऊं|ूं)गा(?![\u0900-\u0963\u0966-\u097f])"), r"\1गी"),  # लगाऊँगा -> लगाऊँगी, पूछूँगा -> पूछूँगी
+    (re.compile(r"(मैं(?:ने)?[^।?!,.]{0,40}?)सकता(?![\u0900-\u0963\u0966-\u097f])"), r"\1सकती"),  # मैं … नहीं कर सकता -> सकती
+    (re.compile(r"(मैं[^।?!,.]{0,30}?)(\S+)ता([।.!?]|$)"), r"\1\2ती\3"),  # मैं … नहीं लगाता। -> लगाती।
+    (re.compile(r"नहीं (लगाता|बताता|करता|खोलता|दिखाता)([।.!?]|$)"), r"नहीं \1\2"),
+]
+_FEM_FIXED_EXTRA = [(re.compile(r"नहीं (\S+)ता([।.!?])"), r"नहीं \1ती\2")]  # fixed lines drop the subject ('अभी फ़ोन नहीं लगाता।')
+
+
+def as_daughter(text: str, fixed: bool = False) -> str:
+    for rx, rep in _FEM + (_FEM_FIXED_EXTRA if fixed else []):
+        text = rx.sub(rep, text)
+    return text.replace("नहीं लगाता", "नहीं लगाती") if fixed else text
+
+
+def voice_note(p: dict, turn: Turn) -> str:
+    return ((p.get("voices") or {}).get(speaker(turn)) or {}).get("note") or p.get("voice_note", "")
+
+
 def lines_for(p: dict, turn: Turn) -> dict:
-    """Fixed lines in the reply language, with {addr} and {guardian} filled ({name}, {app}, {target} stay for later)."""
+    """Fixed lines in the reply language, with {addr} and {guardian} filled ({name}, {app}, {target} stay for later),
+    and Maga's first-person Hindi in the speaker's gender."""
     key = lang_key(turn.lang)
     table = p["lines"].get(key) or p["lines"]["en-IN"]
     a, g = who(p, turn)["addr"], guardian(p, key == "hi-IN")
-    return {k: v.replace("{addr}", a).replace("{guardian}", g) for k, v in table.items()}
+    out = {k: v.replace("{addr}", a).replace("{guardian}", g) for k, v in table.items()}
+    if key == "hi-IN" and speaker(turn) == "daughter":
+        out = {k: as_daughter(v, fixed=True) for k, v in out.items()}
+    return out
+
+
+def fixed_lines(tenant: str = "maga", user: str = "amma", lang: str = "hi-IN", speaker: str = "son") -> dict:
+    """Every fixed line Maga can say for this parent, language and speaker, for #voice to pre-cache. Lines that still
+    hold a {name}/{app}/{target}/{place}/... placeholder are filled per turn and can't be cached as-is."""
+    turn = Turn(tenant, user, "cache", "", lang, 0)
+    turn.speaker = speaker
+    return lines_for(persona(tenant), turn)
 
 
 def talking_to(p: dict, turn: Turn) -> str:
@@ -729,6 +770,7 @@ class LLMBrain:
         Decided by the text's script, not turn.lang: a Hindi reply to an English turn still gets it, and the English
         address word ('Amma') becomes the Hindi one ('माँ')."""
         hi_t, en_t = (Turn(turn.tenant, turn.user, turn.session, "", lang, 0) for lang in ("hi-IN", "en-IN"))
+        daughter = speaker(turn) == "daughter"
         a_hi, a_en = who(p, hi_t)["addr"], who(p, en_t)["addr"]
 
         def fix(t: str) -> str:
@@ -737,7 +779,8 @@ class LLMBrain:
                 return t  # an English sentence stays English, even on a Hindi turn
             if a_en and a_hi:
                 t = re.sub(rf"\b{re.escape(a_en)}\b", a_hi, t, flags=re.I)
-            return deva(hindi_names(t, names or {}), p)
+            t = deva(hindi_names(t, names or {}), p)
+            return as_daughter(t) if daughter else t
         async for x in items:
             if isinstance(x, ToolCall):
                 for k in ("question", "hint"):
@@ -763,7 +806,8 @@ class LLMBrain:
         try:
             fn = experts.ask
             params = inspect.signature(fn).parameters
-            kw = {k: v for k, v in dict(tenant=turn.tenant, user=turn.user, session=turn.session, lang=turn.lang).items()
+            kw = {k: v for k, v in dict(tenant=turn.tenant, user=turn.user, session=turn.session, lang=turn.lang,
+                                        speaker=speaker(turn)).items()
                   if k in params or k in ("tenant", "user") or any(x.kind == x.VAR_KEYWORD for x in params.values())}
             call = fn(name, q, **kw) if inspect.iscoroutinefunction(fn) else asyncio.to_thread(fn, name, q, **kw)
             t0 = perf_counter()
@@ -836,7 +880,7 @@ class LLMBrain:
 
     async def _turn(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
         p = persona(turn.tenant)
-        system = (p["system"].strip() + f"\n{p.get('voice_note', '')}{talking_to(p, turn)}\n\n"
+        system = (p["system"].strip() + f"\n{voice_note(p, turn)}{talking_to(p, turn)}\n\n"
                   f"REPLY LANGUAGE (detected from this utterance; follow it even if earlier turns used another language): "
                   f"{p['lang'].get(lang_key(turn.lang), turn.lang)}." + MODE_NOTE.get(mode, ""))
         hist = self.history[turn.session]
@@ -1224,7 +1268,7 @@ class LLMBrain:
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why, confirmed?, screen}.
         confirm_line replaces the gate's question (rides: 'बुक कर दूँ? ₹80')."""
         lines = lines_for(p, turn)
-        system = AUTO_SYS.format(lang=p["lang"].get(lang_key(turn.lang), turn.lang), voice=p.get("voice_note", "") + talking_to(p, turn))
+        system = AUTO_SYS.format(lang=p["lang"].get(lang_key(turn.lang), turn.lang), voice=voice_note(p, turn) + talking_to(p, turn))
         done, prev, same, steps = [], None, 0, {}
         out.update(ok=False, why="step budget used up")
         async for x in self._start(turn, goal, app, p, steps):
@@ -1329,7 +1373,7 @@ class LLMBrain:
                 continue
             shot = s.get("jpeg_b64")
             size = jpeg_size(shot) if shot else None
-            system = INSTRUCT_SYS.format(w=s.get("w", "?"), h=s.get("h", "?"), lang=lang, voice=p.get("voice_note", "") + talking_to(p, turn),
+            system = INSTRUCT_SYS.format(w=s.get("w", "?"), h=s.get("h", "?"), lang=lang, voice=voice_note(p, turn) + talking_to(p, turn),
                                          shot=f", plus a screenshot of {size[0]}x{size[1]} pixels" if size else "")
             content = [{"text": f"GOAL: {goal}\nStep {step}. Steps so far: {'; '.join(done[-3:]) or 'none'}\nScreen:\n{scr.render(s)}"}]
             if size:
@@ -1442,7 +1486,7 @@ async def suggest_line(user: str, nudge: str, lang: str = "hi-IN", tenant: str =
     text = ""
     try:
         async for ev in llm.stream(model or llm.models()[0], SUGGEST_SYS.format(addr=w["addr"], lang=p["lang"].get(key, lang),
-                                   voice=p.get("voice_note", "") + talking_to(p, turn)),
+                                   voice=voice_note(p, turn) + talking_to(p, turn)),
                                    [{"role": "user", "content": [{"text": f"Nudge: {nudge}"}]}], max_tokens=80):
             if isinstance(ev, str):
                 text += ev
