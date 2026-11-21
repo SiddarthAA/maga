@@ -83,8 +83,9 @@ async def nudge(r: Reminder, second: bool):
     for s in list(session.CONNECTED.get((r.tenant, r.user), ())):
         s.sit.note(f"reminded her to take {r.label} ({r.slot})")
         try:
-            if await s.remind(again if second else first, question):
+            if await s.remind(again if second else first, question, kind="reminder", medication=r.label, user=r.user):
                 r.take("confirm")
+                await s.announce(s.fixed("dose_noted", "बहुत अच्छा, मैंने लिख लिया है।"))  # F10: say it's noted
         except Exception:
             log.exception("reminder speech failed")
         if r.done.is_set():
@@ -95,16 +96,22 @@ async def run(r: Reminder, retry_s: float = RETRY_S, escalate_s: float = ESCALAT
     key = (r.tenant, r.user)
     session.REMINDERS.setdefault(key, []).append(r)
     store.log_activity(r.tenant, r.user, "reminder", f"{r.label} ({r.slot})")
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()  # both clocks start when the reminder goes out; the card's own 60 s timeout never delays them
+
+    async def taken_by(deadline: float) -> bool:
+        try:
+            await asyncio.wait_for(r.done.wait(), max(0.0, deadline - loop.time()))
+            return True
+        except TimeoutError:
+            return False
+    nudges = [spawn(nudge(r, second=False))]
     try:
-        await nudge(r, second=False)
-        for wait, then in ((retry_s, "retry"), (max(0.0, escalate_s - retry_s), "escalate")):
-            try:
-                await asyncio.wait_for(r.done.wait(), wait)
-                return
-            except TimeoutError:
-                pass
-            if then == "retry":
-                await nudge(r, second=True)
+        if await taken_by(t0 + retry_s):
+            return
+        nudges.append(spawn(nudge(r, second=True)))  # replaces the first card if it's still up
+        if await taken_by(t0 + escalate_s):
+            return
         r.status = "missed"
         await r.dose_event("missed")
         w = store.who(r.tenant, r.user)
@@ -113,6 +120,9 @@ async def run(r: Reminder, retry_s: float = RETRY_S, escalate_s: float = ESCALAT
                         f"Maga reminded {w['him']} twice.")
     finally:
         session.REMINDERS.get(key, []).remove(r)
+        if not r.done.is_set():
+            for s in list(session.CONNECTED.get(key, ())):
+                s.drop_proactive()  # close a card nobody answered; its nudge then ends on its own
 
 
 def find_med(tenant: str, user: str, name: str = "") -> dict | None:

@@ -180,11 +180,24 @@ async def run(v, s, tid: str):
         await s.family_task(f(turn, task, lambda text: step(tid, text), ask_family))
         if tid in CANCELLED:
             return
-        if declined:
-            update(tid, state="declined", result=task.get("result"))
+        # brain leaves the outcome: task['result'] = {ok, state: done|failed|declined|cancelled, reason} (or a plain result)
+        res = task.get("result")
+        out = res if isinstance(res, dict) and "state" in res else {}
+        end, reason = task.get("state") or out.get("state"), task.get("reason") or out.get("reason")
+        if end == "cancelled":
+            update(tid, state="cancelled", result=reason)
             return
-        update(tid, state="done", result=task.get("result") or "Done.")
-        tell_son(get(tid), f"Done for {store.who(t['tenant'], t['user'])['name']}: {t['request']}. {_text(task.get('result'))}".strip())
+        if declined or end == "declined":
+            update(tid, state="declined", result=reason or (res if not out else None))
+            return
+        if end == "failed" or (end != "done" and not res):  # stuck, missing app, nothing found...
+            update(tid, state="failed", error=reason or "Maga stopped before it was finished.")
+            tell_son(get(tid), f"Maga couldn't finish this for {store.who(t['tenant'], t['user'])['name']}: "
+                               f"{reason or 'it stopped before it was finished.'}")
+            return
+        final = reason or (res if not out else None) or "Done."
+        update(tid, state="done", result=final)
+        tell_son(get(tid), f"Done for {store.who(t['tenant'], t['user'])['name']}: {t['request']}. {_text(final)}".strip())
     except asyncio.CancelledError:
         if tid not in CANCELLED:
             raise  # her session went away, not the son

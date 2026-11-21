@@ -184,3 +184,31 @@ def test_pushed_screens_reach_the_brain(client, monkeypatch):
         ws.send_json({"type": "listen"})
         frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
     assert got == [("s-", {"app": "com.ubercab", "w": 1080, "h": 2400, "windows": [{"type": "app", "nodes": []}]})]
+
+
+def test_stuck_task_is_failed_not_done(client, monkeypatch):
+    """Pixel F4: brain leaves the outcome on the task; a stuck ride shows the son 'failed' with the reason."""
+    async def run_task(self, turn, task, on_step, ask_family):
+        on_step("Opened Uber")
+        yield "माँ, गाड़ी वाला ऐप अटक गया।"
+        task["result"] = {"ok": False, "state": "failed", "reason": "Stuck on a notification in Uber, so I stopped. Nothing was booked or paid."}
+    monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        tid = client.post(f"{B}/users/amma/tasks", json={"expert": "ride", "request": "book an auto to the temple"}).json()["task"]
+        frames(ws, idle)
+    assert until(lambda: client.get(f"/v1/tasks/{tid}").json()["state"] == "failed")
+    assert client.get(f"/v1/tasks/{tid}").json()["error"] == "Stuck on a notification in Uber, so I stopped. Nothing was booked or paid."
+
+
+def test_task_that_ends_without_an_outcome_is_failed(client, monkeypatch):
+    async def run_task(self, turn, task, on_step, ask_family):
+        yield "..."
+    monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        tid = client.post(f"{B}/users/amma/tasks", json={"expert": "groceries", "request": "order milk"}).json()["task"]
+        frames(ws, idle)
+    assert until(lambda: client.get(f"/v1/tasks/{tid}").json()["state"] == "failed")

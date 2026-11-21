@@ -256,6 +256,8 @@ class Session:
         self.window: asyncio.Task | None = None
         self.media = False                    # this turn started media (YouTube, an app)
         self.last_screen: dict = {}           # the latest screen the app pushed (auto mode)
+        self.proactive = False                # turn_task is Maga's own ask (a reminder or nudge), not her turn
+        self.proactive_from: float | None = None
         self.sit = SITUATIONS.setdefault((tenant, user), Situation())
         self.said = ""                        # Maga's words this turn (for the situation)
         self.play_end = 0.0                   # when the app will finish playing the audio sent so far (perf_counter)
@@ -452,13 +454,14 @@ class Session:
                     if tr.lang in ("hi-IN", "en-IN"):  # DECISIONS #39: answer in the language she just used
                         self.speak_lang = tr.lang
                     took = TOOK.search(f"{tr.english or ''} {tr.text}".lower())
-                    for rem in REMINDERS.get((self.tenant, self.user), []) if took else []:
-                        rem.take("voice")  # 'मैंने दवाई ले ली' any time while a reminder is open
+                    card_up = any(n == "confirm" and not f.done() for n, f in self.pending.values())
+                    for rem in REMINDERS.get((self.tenant, self.user), []) if took and not card_up else []:
+                        rem.take("voice")  # 'मैंने दवाई ले ली' later on; with the card up, the card's answer takes it
                     if self.answer_confirm(tr):
                         continue
                     if self.turn_task and not self.turn_task.done():
                         self.turn_task.cancel()  # she spoke again: the new utterance wins
-                    self.turn_task = asyncio.create_task(self.turn(tr))
+                    self.turn_task, self.proactive = asyncio.create_task(self.turn(tr)), False
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -471,21 +474,37 @@ class Session:
         if self.lang != "auto":
             self.speak_lang = self.lang
 
-    async def remind(self, text: str, question: str) -> bool | None:
-        """Proactive: say it, then ask on the card and out loud (6 s voice window). True/False if she answered."""
+    async def remind(self, text: str, question: str, **card) -> bool | None:
+        """Proactive: say it, then ask on the card and out loud (6 s voice window). True/False if she answered.
+        card: extra confirm fields (kind='reminder', medication, user). A newer proactive ask replaces an older card."""
         if self.turn_task and not self.turn_task.done():
-            await asyncio.wait({self.turn_task})  # never talk over her
+            if self.proactive:
+                self.turn_task.cancel()  # its card closes (confirm_done); the retry mustn't wait out its 60 s
+            await asyncio.wait({self.turn_task})  # never talk over her own turn
 
         async def go():
+            self.proactive_start()
             if text:
                 await self.say(text)
-            r = await self.tool(ToolCall(f"rem-{uuid.uuid4().hex[:8]}", "confirm", {"question": question}))
+            r = await self.tool(ToolCall(f"rem-{uuid.uuid4().hex[:8]}", "confirm", {"question": question, **card}))
             return r.data.get("confirmed") if r.ok else None
         self.turn_task = asyncio.create_task(go())
-        await asyncio.wait({self.turn_task})
-        await self.go_idle()
+        self.proactive = True
         t = self.turn_task
+        await asyncio.wait({t})
+        if self.turn_task is t:
+            self.proactive = False
+            await self.go_idle()
         return t.result() if t.done() and not t.cancelled() and not t.exception() else None
+
+    def proactive_start(self):
+        """Speech Maga starts on her own: log its latency as 'proactive', never as a turn's ttfa."""
+        self.ttfa_from, self.proactive_from = None, perf_counter()
+
+    def drop_proactive(self):
+        """Close a proactive card that's still waiting (the reminder ended another way)."""
+        if self.proactive and self.turn_task and not self.turn_task.done():
+            self.turn_task.cancel()
 
     async def act(self, ack: str, call: ToolCall | None):
         """After she said yes to a proactive offer: say the short ack, then do it."""
@@ -523,6 +542,7 @@ class Session:
         """One line from Maga outside a turn (a cancelled family task, ...): never over her, then idle."""
         if self.turn_task and not self.turn_task.done():
             await asyncio.wait({self.turn_task})
+        self.proactive_start()
         self.turn_task = asyncio.create_task(self.say(text))
         await asyncio.wait({self.turn_task})
         await self.go_idle()
@@ -646,6 +666,7 @@ class Session:
             await self.say(self.line(SORRY))
         finally:
             self.replied = True  # turn over (or cancelled): a late ack would talk after her answer
+            self.ttfa_from = None  # a turn with no audio must not leave its clock for the next proactive line
             self.sit.turns.append((turn.text, self.said))
         self.touch()
         if self.expects_reply(verdict) and not self.media:
@@ -716,7 +737,10 @@ class Session:
                 if not started:
                     started, self.replied = True, True
                     now = perf_counter()
-                    if self.ttfa_from:  # voice logs tts_first_byte itself
+                    if self.proactive_from:  # Maga spoke first: not a reply to her
+                        mark(self.id, "proactive", (now - self.proactive_from) * 1000)
+                        self.proactive_from = None
+                    elif self.ttfa_from:  # voice logs tts_first_byte itself
                         mark(self.id, "ttfa", (now - self.ttfa_from) * 1000)
                         self.ttfa_from = None
                     await self.state("speaking")
@@ -762,7 +786,8 @@ class Session:
                         if name == "confirm" and cid != call.id and not old.done():  # a newer question replaces it
                             old.set_result(ToolResult(cid, False, {"confirmed": False, "error": "replaced"}))
                     await self.say(a.get("question", ""))
-                    await self.send(type="confirm", id=call.id, question=a.get("question", ""))
+                    await self.send(type="confirm", id=call.id, question=a.get("question", ""),
+                                    **{k: a[k] for k in ("kind", "medication", "user") if a.get(k)})
                     await self.open_mic(WINDOW_MS)
                 else:
                     self.media = self.media or call.name in MEDIA_TOOLS
@@ -828,6 +853,7 @@ class Session:
             await asyncio.wait({self.turn_task})  # don't talk over her current answer
         self.history.append(f"Maga warned {self.user} about a scam message: {text}")
         store.log_activity(self.tenant, self.user, "scam", f"warned her about a scam message via {n.get('app_label') or app}")
+        self.proactive_start()
         self.turn_task = asyncio.create_task(self.say(self.line(SCAM_WARNING)))
         await asyncio.wait({self.turn_task})
         self.touch()

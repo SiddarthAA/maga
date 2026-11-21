@@ -125,3 +125,44 @@ def test_experts_ask_passes_asker(client, monkeypatch):
     client.post("/v1/experts/health/ask", json={"question": "How is Amma's sugar?", "tenant": "maga", "user": "amma",
                                                  "asker": "siddarth"})
     assert got == {"tenant": "maga", "user": "amma", "asker": "siddarth"}
+
+
+def test_reminder_clocks_dont_wait_for_the_card_and_the_card_says_what(client):
+    """Pixel F8 + F9: retry at retry_s and the missed alert at escalate_s, counted from the first reminder; the confirm
+    carries kind/medication/user; the card nobody answered is closed."""
+    client.post(f"{B}/users/amma/profile/medications", json=MED)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        t0 = time.time()
+        client.post(f"{B}/users/amma/remind-now", params={"med": "metformin", "retry_s": 0.5, "escalate_s": 1.2})
+        first = frames(ws, lambda k, m: k == "confirm")[-1][1]
+        assert first == {"type": "confirm", "id": first["id"], "question": "दवाई ले ली?", "kind": "reminder",
+                         "medication": "Metformin 500 mg", "user": "amma"}
+        out = frames(ws, lambda k, m: k == "say" and "याद दिला रहा हूँ" in m["text"])  # she ignored it
+        assert time.time() - t0 < 5  # not after the card's own 60 s
+        assert {"type": "confirm_done", "id": first["id"], "confirmed": False} in [m for k, m in out]  # replaced
+        second = frames(ws, lambda k, m: k == "confirm")[-1][1]
+        assert until(lambda: client.get(f"{B}/alerts").json(), 5)
+        assert time.time() - t0 < 8
+        done_ = frames(ws, lambda k, m: k == "confirm_done" and m["id"] == second["id"])[-1][1]
+        assert done_["confirmed"] is False
+    assert client.get(f"{B}/users/amma/doses").json()[-1]["status"] == "missed"
+
+
+def test_yes_to_a_reminder_is_acknowledged(client, monkeypatch):
+    """Pixel F10: after her yes, Maga says the dose is noted (brain's dose_noted line); proactive speech isn't ttfa."""
+    import json
+    import os
+    client.post(f"{B}/users/amma/profile/medications", json=MED)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        client.post(f"{B}/users/amma/remind-now", params={"med": "metformin", "retry_s": 5, "escalate_s": 10})
+        c = frames(ws, lambda k, m: k == "confirm")[-1][1]
+        ws.send_json({"type": "tool_result", "id": c["id"], "ok": True, "data": {"confirmed": True}})
+        said = frames(ws, lambda k, m: k == "say" and "लिख लिया" in m["text"])
+        frames(ws, idle)
+    assert said
+    stages = [json.loads(line)["stage"] for line in open(os.environ["LATENCY_LOG"])]
+    assert "proactive" in stages
