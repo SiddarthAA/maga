@@ -66,7 +66,7 @@ The brain calls these by name. **Device tools** go to the app as `tool`; **serve
 
 ### Pointing (instruct mode, from `context/research/clicky.md`)
 
-The brain decides the target **first**, from the merged node list, and emits `highlight(node_id=n, hint)` **before** it starts the spoken explanation, so the arrow is moving while Maga talks (the tag closed at 0.71 s on Sonnet 5.5 in our test; 19/19 hits from the tree alone). Never ask the model for 0-1000 normalized coordinates (it ignored that in testing); if a screenshot is the only signal, ask for pixels in the image's stated size.
+The brain decides the target **first** from the merged node list (it parses a `[POINT:n:hint]` tag at the start of its own output, known at ~0.7 s), **streams the spoken line**, then emits `highlight(node_id=n, hint)`. Backend sends the highlight as soon as that line's TTS audio has been pushed (faster than real time), so the arrow lands while she's still hearing the line. The highlight then blocks until she taps (see the tool table). Pointing model: `gpt-5.4-mini`, 18/19 hits, tag closed at 0.71 s p50 (`context/research/brain.md`). Never ask the model for 0-1000 normalized coordinates; if a screenshot is the only signal, ask for pixels in the image's stated size.
 
 ## Python interfaces (`server/core/contracts.py`)
 
