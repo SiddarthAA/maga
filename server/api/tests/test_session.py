@@ -320,3 +320,34 @@ def test_situation_reaches_the_pack_and_media_frames_update_it(client, monkeypat
     assert len(sit) <= 800
     episode = client.app.state.v.engine.written[-1]
     assert episode[3] == "episode" and "Maga did: played 'Hanuman Chalisa' on YouTube" in episode[2]
+
+
+def test_guardian_policy_only_scam_speaks(client, monkeypatch):
+    """Sid's Pixel: real chats were flagged. Only 'scam' speaks + alerts; 'suspicious' is a silent info row;
+    non-messaging apps aren't checked; one spoken warning per app per 2 min; known people reach the guard."""
+    from api import session
+    session.SITUATIONS.clear()
+    seen = []
+
+    async def check(self, tenant, user, text, source, known=None, sender=None, app=None):
+        seen.append((text, sender, app, [p["name"] for p in known or []]))
+        return stubs.Verdict("scam", "otp ask") if "OTP" in text else stubs.Verdict("suspicious", "pushy") if "hurry" in text \
+            else stubs.Verdict("safe")
+    monkeypatch.setattr(stubs.StubGuard, "check", check)
+    n = lambda app, title, text: {"type": "notification", "app": app, "title": title, "text": text, "ts": 1}
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json(n("com.whatsapp", "Ravi", "hurry, call me when you can"))     # suspicious: silent
+        ws.send_json(n("com.google.android.youtube", "New video", "share OTP now"))  # not a scam channel: unchecked
+        ws.send_json(n("sms", "VM-ABCBNK", "share OTP 1234 to unblock"))              # scam: alert + warning
+        out = frames(ws, idle)
+        ws.send_json(n("sms", "VM-XYZBNK", "send OTP for KYC today"))                 # scam again, same app: alert, no speech
+        ws.send_json(n("com.whatsapp", "Unknown", "your OTP please"))                 # scam on another app: alert + speech
+        out2 = frames(ws, idle)
+    assert [k for k, _ in out].count("alert") == 1 and [k for k, _ in out].count("audio_start") == 1
+    assert [k for k, _ in out2].count("alert") == 2 and [k for k, _ in out2].count("audio_start") == 1
+    assert all(a != "com.google.android.youtube" for _, _, a, _ in seen)
+    assert seen[0][1:] == ("Ravi", "com.whatsapp", ["Ravi", "Priya", "Dr. Sharma", "Lakshmi"])
+    alerts = client.get("/v1/tenants/maga/alerts").json()
+    assert [a["severity"] for a in alerts] == ["info", "critical", "critical", "critical"]

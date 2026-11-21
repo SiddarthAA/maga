@@ -115,6 +115,16 @@ def peak(pcm: bytes) -> int:
 
 # --- situation: what Maga knows about right now (contracts.md 'Situation', DECISIONS #32) -------------
 
+# Guardian only reads notifications that can carry a scam: messaging, SMS, calls, mail. Everything else (media,
+# system, launcher, YouTube, our own app) is skipped before the guard runs.
+CHECKED_APPS = {
+    "sms", "com.google.android.apps.messaging", "com.android.mms", "com.android.messaging", "com.samsung.android.messaging",
+    "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.telegram.messenger.web", "org.thoughtcrime.securesms",
+    "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.android.server.telecom",
+    "com.truecaller", "com.google.android.gm", "com.microsoft.office.outlook", "com.facebook.orca",
+}
+WARN_GAP_S = 120  # at most one spoken scam warning per app per this many seconds
+
 QUIET_ACTIONS = {"read_screen", "highlight", "ui_action", "remember", "recall"}  # loop steps, not things she'd recall
 
 
@@ -146,6 +156,7 @@ class Situation:
         self.media: dict = {}
         self.turns: deque = deque(maxlen=6)    # (her words in English, Maga's reply)
         self.actions: deque = deque(maxlen=5)  # did() lines
+        self.warned: dict[str, float] = {}     # app -> when Maga last warned her out loud about it
 
     def items(self) -> list[ContextItem]:
         while len(text := "\n".join(out := self._lines())) > 800 and len(self.turns) > 1:
@@ -419,10 +430,14 @@ class Session:
 
     # --- one turn ----------------------------------------------------------
 
-    async def check(self, text: str, source: str) -> Verdict:
+    async def check(self, text: str, source: str, **extra) -> Verdict:
+        """extra: sender/app for notifications. Her known people always go along, if the guard takes them."""
+        known = [{k: p[k] for k in ("name", "relation", "phone", "aliases")}
+                 for p in store.rows("select * from people where tenant=? and user=?", self.tenant, self.user)]
         try:
             with timed(self.id, "guard", source=source):
-                return await self.v.guard.check(self.tenant, self.user, text, source)
+                return await self.v.guard.check(self.tenant, self.user, text, source,
+                                                **accepted(self.v.guard.check, known=known, **extra))
         except Exception:
             log.exception("guard failed; treating input as safe")
             return Verdict("safe", "guard error")
@@ -607,16 +622,25 @@ class Session:
 
     async def on_notification(self, n: dict):
         text = f"{n.get('title', '')}: {n.get('text', '')}".strip(": ")
+        app = str(n.get("app", ""))
         if own_echo(n):
-            log.info("ignored our own alert echoing back via %s", n.get("app"))
+            log.info("ignored our own alert echoing back via %s", app)
             return
-        v = await self.check(text, "notification")
-        if v.risk not in ("scam", "suspicious"):
+        if app not in CHECKED_APPS:  # media, system, launcher, YouTube...: not a scam channel
             return
-        sev = "critical" if v.risk == "scam" else "attention"
-        a = await self.alert(sev, f"Possible scam message to {self.user} via {n.get('app', 'unknown app')}: \"{text}\" {v.reason}".strip())
+        v = await self.check(text, "notification", sender=str(n.get("title", "")), app=app)
+        what = f"message to {self.user} via {n.get('app_label') or app}: \"{text}\" {v.reason}".strip()
+        if v.risk != "scam":
+            if v.risk == "suspicious":  # silent: no speech, no Telegram, one low-priority row in the family list
+                store.add_alert(self.tenant, self.user, "info", f"Unusual {what}", notify=False)
+            return
+        a = await self.alert("critical", f"Possible scam {what}")
         if a.get("deduped"):  # same message flagged moments ago: she has already been warned
             return
+        now = time.time()
+        if now - self.sit.warned.get(app, 0) < WARN_GAP_S:  # already warned her about this app just now
+            return
+        self.sit.warned[app] = now
         if self.turn_task and not self.turn_task.done():
             await asyncio.wait({self.turn_task})  # don't talk over her current answer
         self.history.append(f"Maga warned {self.user} about a scam message: {text}")

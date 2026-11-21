@@ -107,7 +107,7 @@ TG_MIN_GAP_S = 10          # at most one Telegram message per user per this many
 TG_LAST: dict[tuple[str, str], float] = {}
 
 
-def add_alert(tenant: str, user: str, severity: str, text: str) -> dict:
+def add_alert(tenant: str, user: str, severity: str, text: str, notify: bool = True) -> dict:
     """Every alert (REST or session) lands here: stored for the app's poll, and pushed to Telegram if configured.
     A repeat of the same alert within DEDUPE_S is not stored or sent again; the earlier row comes back with deduped=True."""
     now = time.time()
@@ -117,11 +117,12 @@ def add_alert(tenant: str, user: str, severity: str, text: str) -> dict:
         log.warning("alert deduped (same as #%s within %ss): %.80s", dup["id"], DEDUPE_S, text)
         return dup | {"deduped": True}
     i = insert("alerts", tenant=tenant, user=user, severity=severity, text=text, ts=now)
-    if now - TG_LAST.get((tenant, user), 0) < TG_MIN_GAP_S:
-        log.warning("telegram dropped (rate limit %ss per user): %.80s", TG_MIN_GAP_S, text)
-    else:
-        TG_LAST[(tenant, user)] = now
-        telegram(severity, text)
+    if notify:  # notify=False: a low-priority row for the family list only
+        if now - TG_LAST.get((tenant, user), 0) < TG_MIN_GAP_S:
+            log.warning("telegram dropped (rate limit %ss per user): %.80s", TG_MIN_GAP_S, text)
+        else:
+            TG_LAST[(tenant, user)] = now
+            telegram(severity, text)
     return one("select * from alerts where id=?", i)
 
 
