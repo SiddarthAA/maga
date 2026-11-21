@@ -450,6 +450,27 @@ _DOSE_LINE = re.compile(r"^Today \((?P<who>[^)]*)\): (?P<med>.+?) - (?P<st>taken
                         r"(?: at (?P<at>[\d:]+ ?[AP]M))?.*?(?:due (?P<due>[\d:, ]+))?\.?$")
 
 
+_HI_NUM = {1: "एक", 2: "दो", 3: "तीन", 4: "चार", 5: "पाँच", 6: "छह", 7: "सात", 8: "आठ", 9: "नौ", 10: "दस", 11: "ग्यारह",
+           12: "बारह", 15: "पंद्रह", 20: "बीस", 25: "पच्चीस", 30: "तीस", 35: "पैंतीस", 40: "चालीस", 45: "पैंतालीस",
+           50: "पचास", 55: "पचपन"}
+
+
+def hindi_time(at: str) -> str:
+    """'08:12 AM' -> 'सुबह आठ बजकर दस मिनट पर' (spoken, rounded to 5 minutes); '09:00 PM' -> 'रात नौ बजे'."""
+    m = re.match(r"\s*(\d{1,2}):(\d{2})\s*([AP]M)?", at or "", re.I)
+    if not m:
+        return at
+    h, mi = int(m.group(1)), int(m.group(2))
+    if m.group(3):
+        h = h % 12 + (12 if m.group(3).upper() == "PM" else 0)
+    mi = int(round(mi / 5.0) * 5)
+    if mi == 60:
+        h, mi = (h + 1) % 24, 0
+    part = "सुबह" if 4 <= h < 12 else "दोपहर" if 12 <= h < 16 else "शाम" if 16 <= h < 20 else "रात"
+    h12 = h % 12 or 12
+    return f"{part} {_HI_NUM[h12]} बजे" if mi == 0 else f"{part} {_HI_NUM[h12]} बजकर {_HI_NUM[mi]} मिनट पर"
+
+
 def dose_lines(context: ContextPack | None) -> list[dict]:
     """Today's dose log from the context engine's dose_status items: [{med, status, at, due}]."""
     out = []
@@ -1626,7 +1647,8 @@ class LLMBrain:
             return
         if taken:
             r = taken[-1]
-            yield lines["dose_was_taken"].format(med=r["med"], at=r["at"] or "")
+            at = hindi_time(r["at"]) if lang_key(turn.lang) == "hi-IN" else r["at"]
+            yield lines["dose_was_taken"].format(med=r["med"], at=at or "").replace("  ", " ")
             return
         med = pick[0]["med"] if len(pick) == 1 else ""
         q = ToolCall(_id(), "confirm", {"question": lines["dose_not_logged"].format(med=med).replace("  ", " ")})
