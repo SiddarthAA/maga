@@ -7,7 +7,7 @@ import type { Sample } from "@/lib/voicelab";
 export default function Voices() {
   const [samples, setSamples] = useState<Sample[] | null>(null);
   const [err, setErr] = useState("");
-  const [provider, setProvider] = useState("all");
+  const [provider, setProvider] = useState("picks");
   const [sentence, setSentence] = useState("s2");
 
   useEffect(() => {
@@ -18,10 +18,11 @@ export default function Voices() {
   const voices = useMemo(() => {
     const m = new Map<string, Sample[]>();
     for (const s of samples ?? []) {
-      if (provider !== "all" && s.provider !== provider) continue;
+      const pick = (s as Sample & { pick?: string }).pick;
+      if (provider === "picks" ? !pick : provider !== "all" && s.provider !== provider) continue;
       if (sentence !== "all" && !s.sentence_id.startsWith(sentence)) continue;
       const persona = (s as Sample & { persona?: string }).persona;
-      const k = `${s.provider} · ${s.voice}${s.model ? ` · ${s.model}` : ""}${persona ? ` · ${persona}` : ""}`;
+      const k = `${pick ? `★ ${pick} · ` : ""}${s.provider} · ${s.voice}${s.model ? ` · ${s.model}` : ""}${persona ? ` · ${persona}` : ""}`;
       m.set(k, [...(m.get(k) ?? []), s]);
     }
     for (const list of m.values()) list.sort((a, b) => a.sentence_id.localeCompare(b.sentence_id));
@@ -38,6 +39,7 @@ export default function Voices() {
       </div>
       <div className="mb-4 flex gap-2 font-mono text-xs">
         <select value={provider} onChange={(e) => setProvider(e.target.value)} className="rounded-md border bg-background px-2 py-1">
+          <option value="picks">★ shortlist</option>
           <option value="all">all providers</option>
           {providers.map((p) => <option key={p} value={p}>{p}</option>)}
         </select>
