@@ -49,18 +49,18 @@ function DayArc({ day, s }: { day: Day; s: Slot[] }) {
       </svg>
       {[[START, "5 AM", "left"], [12 * 60, "Noon", "top"], [END, "11 PM", "right"]].map(([m, l, side]) => {
         const p = at(m as number);
-        return <span key={l as string} className="absolute text-[13px] text-muted-foreground" style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, transform: side === "top" ? "translate(-50%, -190%)" : "translate(-50%, 70%)" }}>{l}</span>;
+        return <span key={l as string} className="absolute whitespace-nowrap text-[13px] text-muted-foreground" style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, transform: side === "top" ? "translate(-50%, -190%)" : "translate(-50%, 70%)" }}>{l}</span>;
       })}
       <ul aria-label="Today on the day arc">
         {ms.sort((a, b) => a.min - b.min).map((m, i, all) => {
           // markers close in time step outward from the arc instead of piling up
           let lvl = 0;
           for (let j = i - 1; j >= 0 && m.min - all[j].min < 30; j--) lvl++;
-          const a = at(m.min), dx = a.x - CX, dy = (a.y - BASE) * (RX / RY), len = Math.hypot(dx, dy) || 1;
-          const p = { x: a.x + (dx / len) * lvl * 38, y: a.y + (dy / len) * lvl * 38 };
+          const p = at(m.min), dx = p.x - CX, dy = (p.y - BASE) * (RX / RY), len = Math.hypot(dx, dy) || 1;
+          const off = { x: (dx / len) * lvl * 34, y: (dy / len) * lvl * 34 }; // px, so it holds on phones too
           const Icon = MARK_ICON[m.kind];
           return (
-            <li key={i} title={m.label} className={cn("arc-marker absolute grid size-8 place-items-center rounded-full", MARK_STYLE[m.kind])} style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, ["--i" as string]: i }}>
+            <li key={i} title={m.label} className={cn("arc-marker absolute grid size-7 place-items-center rounded-full sm:size-8", MARK_STYLE[m.kind])} style={{ left: `calc(${(p.x / W) * 100}% + ${off.x}px)`, top: `calc(${(p.y / H) * 100}% + ${off.y}px)`, ["--i" as string]: i }}>
               <Icon className="size-4" strokeWidth={2} aria-hidden /><span className="sr-only">{m.label}</span>
             </li>
           );

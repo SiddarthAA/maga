@@ -82,13 +82,13 @@ export default function Memory() {
 
   return (
     <>
-      <PageTitle title="What Maga knows" lede={`Everything Maga uses when ${parent?.name ?? "they"} talks to it. Fix anything that's wrong, or make Maga forget it.`}><ParentTabs /></PageTitle>
-      <div className="grid gap-6 lg:grid-cols-2">
+      <PageTitle title="What Maga knows" lede={`What Maga uses when ${parent?.name ?? "they"} talks to it. Fix anything wrong, or make Maga forget it.`}><ParentTabs /></PageTitle>
+      <div className="gap-6 lg:columns-2">
         {GROUPS.map(([title, keys]) => {
           const rows = keys.flatMap((k) => (items[k] ?? []).map((it) => ({ sec: SECTIONS[k], it })));
           const loading = keys.some((k) => items[k] === undefined);
           return (
-            <section key={title} className="panel p-5 sm:p-6" aria-labelledby={`g-${title}`}>
+            <section key={title} className="panel mb-6 break-inside-avoid p-5 sm:p-6" aria-labelledby={`g-${title}`}>
               <h2 id={`g-${title}`} className="font-display text-[20px] font-semibold">{title}</h2>
               {loading ? <p className="mt-3 text-muted-foreground">Reading…</p> : rows.length === 0 ? <p className="mt-3 text-muted-foreground">Nothing here yet.</p> : (
                 <ul className="rows mt-2">{rows.map(({ sec, it }) => <Row key={`${sec.key}-${it.id}`} sec={sec} base={base} it={it} onChange={load} />)}</ul>

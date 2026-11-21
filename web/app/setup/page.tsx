@@ -37,7 +37,7 @@ function PairPanel({ id, name }: { id: string; name: string }) {
       <div>
         <h2 className="font-display text-[31px] font-medium leading-tight sm:text-[39px]">Open Maga on {name}&apos;s phone and scan this.</h2>
         <ol className="mt-5 space-y-2 text-[16px]">
-          {[`Open Maga on ${name}'s phone.`, "Tap “I have a family code” and point the camera at this screen.", "Allow the permissions Maga asks for, one at a time."].map((t, i) => (
+          {[`Unlock ${name}'s phone and open Maga.`, "Tap “I have a family code” and point the camera at this screen.", "Allow the permissions Maga asks for, one at a time."].map((t, i) => (
             <li key={i} className="flex gap-3"><span className="tnum grid size-6 shrink-0 place-items-center rounded-full bg-secondary text-[13px] font-medium">{i + 1}</span>{t}</li>
           ))}
         </ol>
