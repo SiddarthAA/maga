@@ -42,7 +42,7 @@ export function useParents() {
 }
 
 /** Her name in Devanagari, if the family gave one (for the stamp). */
-export const hindiName = (p: Parent) => p.aliases.find((a) => /[ऀ-ॿ]/.test(a) && a.length > 2) ?? p.aliases.find((a) => /[ऀ-ॿ]/.test(a)) ?? p.name;
+export const hindiName = (p: Parent) => p.aliases.filter((a) => /[\u0900-\u097F]/.test(a)).sort((a, b) => b.length - a.length)[0] ?? p.name;
 export const pronoun = (p: Parent, s?: Settings) => (s?.pronoun === "his" || p.id === "appa" ? { her: "his", she: "he", She: "He", him: "him", Her: "His" } : { her: "her", she: "she", She: "She", him: "her", Her: "Her" });
 
 // Home is in India: every time on these pages is shown in IST.

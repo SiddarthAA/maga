@@ -52,7 +52,7 @@ function Letter({ p, day }: { p: Parent; day: Day }) {
             <p><span className="miss">{She} missed {her} {missed.map((x) => `${x.med.name} at ${timeWords(x.time)}`).join(" and ")}.</span> I reminded {him} twice and let you know on Telegram.</p>
           )}
           {open.length > 0 && (
-            <p>{She} hasn&apos;t told me about {her} {open.map((x, i) => <span key={x.med.name + x.time}>{i > 0 && " or "}{x.time} {x.med.name}</span>)} yet. I&apos;ll ask {him} gently, and tell you if it&apos;s missed.</p>
+            <p>{She} hasn&apos;t told me about {her} {open.map((x, i) => <span key={x.med.name + x.time}>{i > 0 && " or "}{x.med.name} from {timeWords(x.time).replace(" tonight", " at night")}</span>)} yet. I&apos;ll ask {him} gently, and tell you if it&apos;s missed.</p>
           )}
           {due.length > 0 && (
             <p>{due.map((x, i) => <span key={x.med.name + x.time}>{i > 0 && " "}{i === 0 ? <>{Her} </> : <>Then {her} </>}{label(x.med)} is due at {timeWords(x.time)}{x.med.food ? `, ${x.med.food}` : ""}.</span>)}{" "}
