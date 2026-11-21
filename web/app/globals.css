@@ -169,7 +169,12 @@ textarea.input:focus { border-color: var(--marigold); }
   .sheet { grid-template-columns: 1fr; }
   .margin { border-left: 0; border-top: 2px solid rgba(194, 31, 50, 0.35); padding: 1.5rem 0 0; }
   .postmark { right: 5.5rem; top: 0.8rem; width: 6.5rem; }
-  .env { width: 11.5rem; }
+  .envelopes { gap: 0.75rem; padding-left: 0.25rem; flex-wrap: nowrap; }
+  .env { width: calc(50% - 0.4rem); aspect-ratio: 1.45; }
+  .env .stamp { display: none; }
+  .env .to b { font-size: 1.35rem; }
+  .env .to span { font-size: 0.78rem; }
+  .letter .sheet { padding-top: 6.5rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .letter.arrive { animation: arrive 520ms cubic-bezier(.2,.8,.2,1) both; }
