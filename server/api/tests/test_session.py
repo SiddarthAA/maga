@@ -319,7 +319,7 @@ def test_situation_reaches_the_pack_and_media_frames_update_it(client, monkeypat
     assert "played 'Hanuman Chalisa' on YouTube" in sit and "she: Hello Maga / Maga: bhajan laga rahi hoon" in sit
     assert len(sit) <= 800
     episode = client.app.state.v.engine.written[-1]
-    assert episode[3] == "episode" and "Maga did: played 'Hanuman Chalisa' on YouTube" in episode[2]
+    assert episode[3] == "episode" and "Action: played 'Hanuman Chalisa' on YouTube (ok)" in episode[2]
 
 
 def test_guardian_policy_only_scam_speaks(client, monkeypatch):

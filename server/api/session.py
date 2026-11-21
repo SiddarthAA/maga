@@ -574,7 +574,7 @@ class Session:
         if call.name not in QUIET_ACTIONS:
             line_ = did(call, r)
             self.sit.actions.append(line_)
-            self.history.append(f"Maga did: {line_}")  # actions go into the episode too
+            self.history.append(f"Action: {line_}" + (" (ok)" if r.ok else ""))  # into the episode, context's format
         return r
 
     async def _tool(self, call: ToolCall) -> ToolResult:
