@@ -238,8 +238,10 @@ fun ElderScreen() {
                 val she = Maga.name.lowercase() in setOf("amma", "maa", "dadi", "nani", "mummy", "aai")
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(if (en) "You can say:" else "आप कह ${if (she) "सकती" else "सकते"} हैं:", fontSize = 24.sp, color = MutedInk)
-                    (if (en) listOf("Call Ravi", "Play bhajans", "When is my medicine?")
-                     else listOf("रवि को फ़ोन लगाओ", "भजन लगा दो", "मेरी दवाई कब है?")).forEach {
+                    val g = Maga.guardian.collectAsState().value
+                    val call = if (en) "Call ${g?.first ?: "my son"}" else "${g?.second?.ifBlank { null } ?: g?.first ?: "बेटे"} को फ़ोन लगाओ"
+                    (if (en) listOf(call, "Play bhajans", "When is my medicine?")
+                     else listOf(call, "भजन लगा दो", "मेरी दवाई कब है?")).forEach {
                         Text("“$it”", fontSize = 28.sp, fontWeight = FontWeight.Medium, color = Indigo)
                     }
                 }
@@ -345,8 +347,10 @@ fun UrgentScreen(u: Urgent) {
         Text(u.say.ifBlank {
             if (scam) (if (en) "Don't share any OTP, PIN or money, and don't call that number. I've told the family."
                        else "किसी को OTP, PIN या पैसे मत दीजिए। उस नंबर पर फ़ोन मत कीजिए। मैंने घरवालों को बता दिया है।")
-            else (if (en) "I've told the family. Sit down comfortably and breathe slowly."
-                  else "मैंने घरवालों को खबर कर दी है। आराम से बैठिए और धीरे-धीरे साँस लीजिए।")
+            else Maga.guardian.value.let { g ->
+                if (en) "I've told ${g?.first ?: "the family"}. Sit down comfortably and breathe slowly."
+                else "मैंने ${g?.second?.ifBlank { null } ?: g?.first ?: "घरवालों"} को खबर कर दी है। आराम से बैठिए और धीरे-धीरे साँस लीजिए।"
+            }
         }, fontSize = 28.sp, color = Indigo, lineHeight = 40.sp)
         Spacer(Modifier.weight(1f))
         BigButton(if (en) "OK" else "ठीक है", Marigold, Modifier.fillMaxWidth().height(96.dp)) { Maga.urgent.value = null }

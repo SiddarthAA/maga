@@ -82,6 +82,7 @@ object Maga {
             e.putString("user", claim?.optString("user")?.ifBlank { null } ?: uri.getQueryParameter("user") ?: "amma")
             claim?.optString("name")?.ifBlank { null }?.let { e.putString("name", it) }
             claim?.optString("mode")?.ifBlank { null }?.let { e.putString("mode", it) }
+            claim?.optJSONObject("guardian")?.let { g -> e.putString("guardian", g.optString("name")).putString("guardian_hi", g.optString("name_hi")) }
             e.putBoolean("paired", true).commit()
             Log.i(TAG, "paired: claim=${claim != null} user=$USER host=${this.host}")
             main.post { modeFlow.value = mode; reconnect(); done(name) }
@@ -111,6 +112,8 @@ object Maga {
     val lang = MutableStateFlow("hi-IN")        // language of the latest transcript/say: labels follow it
     val ask = MutableStateFlow<Ask?>(null)
     val urgent = MutableStateFlow<Urgent?>(null)
+    /** The family member Maga talks about: (name, Hindi name), e.g. ("Siddarth", "सिद्धार्थ"); null until known. */
+    val guardian = MutableStateFlow<Pair<String, String>?>(null)
     val screen = MutableStateFlow<Screen>(Screen.Home)
     val alerts = MutableStateFlow<List<JSONObject>>(emptyList())
     @Volatile var foreground = false            // MainActivity resumed
@@ -128,6 +131,7 @@ object Maga {
     fun init(ctx: Context) {
         if (::app.isInitialized) return
         app = ctx.applicationContext
+        prefs.getString("guardian", null)?.let { guardian.value = it to prefs.getString("guardian_hi", "").orEmpty() }
         modeFlow.value = mode
         connect()
     }
@@ -141,6 +145,7 @@ object Maga {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 connected.value = true
                 main.post { clearAsk() }   // a new session: any old question is dead
+                loadGuardian()
                 webSocket.send(JSONObject().put("type", "start").put("mode", mode).put("lang", "auto").toString())   // DECISIONS #39: the server detects her language per turn
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -158,6 +163,29 @@ object Maga {
             }
         })
     }
+
+    /**
+     * Who to name in "Call ___": settings.guardian {name, name_hi} if the backend sends it, else the first son or
+     * daughter in her people list, with a Devanagari alias that isn't just a relation word (बेटा, बेटी).
+     */
+    private fun loadGuardian() = Thread {
+        runCatching {
+            fun get(path: String) = http.newCall(Request.Builder().url("http://$host/v1/tenants/$TENANT/users/$USER$path").build())
+                .execute().use { if (it.isSuccessful) it.body!!.string() else null }
+            val g = get("/settings")?.let { JSONObject(it).optJSONObject("guardian") }?.let { it.optString("name") to it.optString("name_hi") }
+                ?: get("/people")?.let { org.json.JSONArray(it) }?.let { a ->
+                    (0 until a.length()).map(a::getJSONObject).firstOrNull { it.optString("relation") in setOf("son", "daughter") }?.let { p ->
+                        val aliases = p.optJSONArray("aliases")?.let { x -> List(x.length()) { x.getString(it) } }.orEmpty()
+                        p.optString("name") to (p.optString("name_hi").ifBlank { null }
+                            ?: aliases.firstOrNull { al -> al.any { it in '\u0900'..'\u097F' } && al !in setOf("बेटा", "बेटी", "बिटिया", "बेटे") }.orEmpty())
+                    }
+                }
+            if (g != null && g.first.isNotBlank()) {
+                prefs.edit().putString("guardian", g.first).putString("guardian_hi", g.second).apply()
+                guardian.value = g
+            }
+        }.onFailure { Log.w(TAG, "guardian lookup failed: ${it.message}") }
+    }.start()
 
     private fun dropped(w: WebSocket) {
         if (ws !== w) return
