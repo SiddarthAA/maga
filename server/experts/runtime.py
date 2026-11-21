@@ -299,6 +299,26 @@ def wrong_self_gender(text: str, speaker: str = "son") -> bool:
     return False
 
 
+_F2M = {"सकती": "सकता", "रही": "रहा", "करती": "करता", "बताती": "बताता", "देती": "देता", "चाहती": "चाहता",
+        "पाती": "पाता", "लेती": "लेता", "समझती": "समझता", "देखती": "देखता", "ूँगी": "ूँगा", "ूंगी": "ूंगा"}
+_SWAP = {"son": _F2M, "daughter": {v: k for k, v in _F2M.items()}}
+
+
+def fix_self_gender(text: str, speaker: str = "son") -> str:
+    """Cheap post-check: Maga's own first-person forms in the wrong gender are swapped (son: 'मैं सलाह नहीं दे सकती'
+    -> 'सकता'); forms addressed to her ('आप ले सकती हैं') and about others stay."""
+    spk = "daughter" if speaker == "daughter" else "son"
+    part, fut = _SELF[spk]
+    swap = _SWAP[spk]
+    out = []
+    for piece in re.split(r"([।.!?\n])", text):
+        def first(m, piece=piece):
+            mine = m.group(2) or ("मैं" in piece and not re.match(r"\s*(है|हैं)", piece[m.end():]))
+            return swap[m.group(1)] if mine else m.group(0)
+        out.append(fut.sub(lambda m: swap[m.group(1)], part.sub(first, piece)))
+    return "".join(out)
+
+
 _DAUGHTER = [("रहा हूँ", "रही हूँ"), ("रहा हूं", "रही हूं"), ("ता हूँ", "ती हूँ"), ("ता हूं", "ती हूं"), ("ूँगा", "ूँगी"),
              ("ूंगा", "ूंगी"), ("सकता", "सकती")]
 
@@ -446,6 +466,8 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
         third = (user or "").capitalize() if user and asker and asker.lower() != user.lower() else None
         raw, guarded = safe_missed_line(hindi, third, doctor, speaker), True
         risk = risk if risk == "emergency" else "caution"
+    if re.search(r"[\u0900-\u097F]", raw):  # Maga's own Hindi verbs follow the speaker, whatever the model wrote
+        raw = fix_self_gender(raw, speaker)
     n_src = len(kb.items)  # a ref past the last source ('[7]' of 6) is dropped
     answer = _REF.sub(lambda m: m.group(0) if all(1 <= int(x) <= n_src for x in m.group(1).split(",")) else "",
                       clean(raw)).strip()

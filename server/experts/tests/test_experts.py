@@ -325,3 +325,12 @@ def test_missed_dose_never_skip(monkeypatch):
     r = asyncio.run(runtime.ask("health", "कल रात की गोली भूल गई, क्या करूँ?", user="amma"))
     assert r["guarded"] and r["risk"] == "caution" and "छोड़कर" not in r["answer"]
     assert r["answer"].startswith("दो गोलियाँ एक साथ मत लीजिए। मैं सिद्धार्थ को बता देता हूँ") and "डॉ. शर्मा" in r["answer"]
+
+
+def test_fix_self_gender():
+    f = runtime.fix_self_gender
+    assert f("मैं खुराक बदलने की सलाह नहीं दे सकती। आप ले सकती हैं।", "son") == "मैं खुराक बदलने की सलाह नहीं दे सकता। आप ले सकती हैं।"
+    assert f("मैं देख रही हूँ और सिद्धार्थ को बताती हूँ, फिर पूछूँगी।", "son") == "मैं देख रहा हूँ और सिद्धार्थ को बताता हूँ, फिर पूछूँगा।"
+    assert f("मैं देख रहा हूँ, पूछूँगा।", "daughter") == "मैं देख रही हूँ, पूछूँगी।"
+    assert f("वह आ रहा है। अम्मा रात में ले सकती हैं।", "son") == "वह आ रहा है। अम्मा रात में ले सकती हैं।"
+    assert not runtime.wrong_self_gender(f("नहीं अम्मा, मैं सलाह नहीं दे सकती।", "son"), "son")
