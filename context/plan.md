@@ -13,7 +13,7 @@
 | context | `builders-26-sidd-context` | Building: v0 engine (~30 min), then the v1 hybrid read path | Benchmark plus charts in `bench/context/results/` |
 | frontend | `builders-26-sidd-frontend` | Building: Kotlin app on emulator-5554 (elder screen, voice I/O, tools, overlay, guardian, family side) | Install on the emulator and connect to the backend |
 
-**Decided:** English + Hindi; a Sarvam chain with an English pivot; a standard voice; our own SQLite context engine; Kotlin + Compose; Clicky-on-Android UX (DECISIONS 9-24). **Feature order after the core:** Clicky pointing → scam SMS guardian → 'Hey Maga' wake word → auto-mode cab booking (DECISIONS 25-28: alerts via Telegram plus the app, demo on the Pixel, real family data in gitignored `server/data/`). **Waiting on Sid:** Telegram bot token, real family details and photos, Pixel adb connection.
+**Decided:** English + Hindi; a Sarvam chain with an English pivot; a standard voice; our own SQLite context engine; Kotlin + Compose; Clicky-on-Android UX (DECISIONS 9-24). **Feature order after the core:** Clicky pointing → scam SMS guardian → 'Hey Maga' wake word → auto-mode cab booking (DECISIONS 25-29: alerts via Telegram plus the app, demo on the Pixel, placeholder family data until the demo, OpenAI as the default LLM). **Waiting on Sid:** Telegram bot token, Pixel adb connection.
 
 ## How to resume (if a session or credits run out)
 
