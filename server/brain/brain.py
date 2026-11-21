@@ -503,6 +503,35 @@ RIDE_GO = re.compile(r"जाना है|जाना हैं|चलना �
 PLATE = re.compile(r"\b[A-Z]{2}\s?\d{1,2}\s?[A-Z]{0,3}\s?\d{3,4}\b")
 
 
+DEVICE_CMD = [  # 'take me to the home screen' is a phone command, never a call or a ride
+    (re.compile(r"\bhome ?screen\b|\bmain screen\b|होम स्क्रीन|होम (पर|पे) (जाओ|चलो|जाइए)|मेन स्क्रीन|\bgo home screen\b", re.I), "home"),
+    (re.compile(r"\bgo back\b|\bback button\b|\bprevious screen\b|^\W*back\W*$|पीछे (जाओ|जाइए|चलो|करो)|पिछली स्क्रीन|"
+                r"\bpeeche (jao|chalo)\b", re.I), "back"),
+    (re.compile(r"\brecent apps\b|हाल के ऐप", re.I), "recents"),
+]
+
+
+def device_command(turn: Turn) -> str | None:
+    texts = [t for t in (turn.text, turn.native) if t]
+    return next((name for rx, name in DEVICE_CMD if any(rx.search(t) for t in texts)), None)
+
+
+THERE = re.compile(r"\b(there|that place|the same place|over there)\b|वहाँ|वहां|उधर|उस जगह|वहीं", re.I)
+
+
+def last_place(context: ContextPack | None, log: list) -> str | None:
+    """'there' = the last Maps destination (this brain's action log, then the situation's action refs), else a place in context."""
+    for c, data in reversed(log):
+        if c.name == "open_maps" and (q := data.get("place") or c.args.get("query")):
+            return str(q)
+    for i in reversed(context.items if context else []):
+        if i.kind in ("situation", "reference") and (m := re.search(r"open_maps.{0,120}?['\"]?(?:place|query)['\"]?\s*[:=]\s*['\"]([^'\"]{2,80})", i.text)):
+            return m.group(1)
+        if i.kind in ("situation", "reference") and (m := re.search(r"(?:opened Maps|maps) (?:for|to) ['\"]?([^'\".;]{2,60})", i.text, re.I)):
+            return m.group(1).strip()
+    return None
+
+
 def wants_ride(turn: Turn) -> bool:
     """'मंदिर के लिए ऑटो बुला दो', 'book a cab to the doctor', 'प्रिया के घर जाना है', 'take me home' (when rides are on)."""
     text = f"{turn.text}\n{turn.native}"
@@ -741,6 +770,8 @@ class LLMBrain:
         self._expect: dict[str, bool] = {}  # ponytail: one bool per session, never evicted
         self.expert_log: dict[str, list] = defaultdict(list)
         self._enabled: dict[str, set] = {}
+        self.pending: dict[str, dict] = {}  # session -> a slot Maga just asked for ('कहाँ जाना है?'): the next utterance fills it
+        self._cancel: set = set()
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
         self.last_task: dict[tuple, tuple] = {}  # (tenant, user) -> (goal, app) of the last guide, for 'तुम ही कर दो'
@@ -1007,6 +1038,14 @@ class LLMBrain:
         base = TOOLS + [UI_TASK if mode == "auto" else GUIDE]
         said, did, spec, called, offered = "", [], None, False, False
         try:
+            if verdict.risk == "safe" and (cmd := device_command(turn)):  # home screen / back: a phone command, nothing else
+                yield (line := lines["device_ok"])
+                said += line
+                call = ToolCall(_id(), "ui_action", {"action": "global", "name": cmd})
+                yield call
+                did.append(f"global {cmd}")
+                await self._wait(call)
+                return
             if verdict.risk == "safe" and (target := call_target(turn, context, p)):  # 'call X': dial, by rule, in any language
                 hindi = lang_key(turn.lang) == "hi-IN"
                 shown = (guardian(p, True) if target["name"] == guardian(p) else deva(target["name"], p)) if hindi else target["name"]
@@ -1083,8 +1122,36 @@ class LLMBrain:
                 did.append(call.name)
                 await self._wait(call)
                 return
-            if safe and "ride" in enabled and wants_ride(turn) and (ex := await self._expert_ready()):
-                r = await self._ask_expert(ex, "ride", turn)
+            slot = self.pending.pop(turn.session, None)
+            if slot and time.time() - slot["ts"] > 180:
+                slot = None  # an old question: her new words are a new request
+            if safe and "ride" in enabled and (slot or wants_ride(turn)) and (ex := await self._expert_ready()):
+                rq, dest = turn, None
+                if THERE.search(f"{turn.text}\n{turn.native}") and (dest := last_place(context, self.actions[key])):
+                    rq = Turn(turn.tenant, turn.user, turn.session, f"{THERE.sub(dest, turn.text)} (destination: {dest})",
+                              turn.lang, turn.ts, turn.native, speaker=speaker(turn))
+                elif slot and NO.search(f"{turn.text}\n{turn.native}"):  # 'रहने दो' / 'no, leave it'
+                    yield lines["cancelled"]
+                    return
+                elif slot:  # she is answering 'कहाँ जाना है?': this utterance is the destination
+                    dest = re.sub(r"^(to|till|until|for|i want to go to|take me to|मुझे)\s+", "", (turn.text or turn.native).strip(" .?!।"), flags=re.I)
+                    rq = Turn(turn.tenant, turn.user, turn.session, f"{slot['request']} Destination: {dest}", turn.lang, turn.ts,
+                              f"{slot.get('native', '')} {turn.native}".strip(), speaker=speaker(turn))
+                r = await self._ask_expert(ex, "ride", rq, ctx={"destination": dest} if dest else None)
+                if r and not (r.get("plan") or {}).get("drop"):
+                    if slot or dest:  # never ask 'where' twice: say back the best guess and confirm it
+                        guess = dest or (turn.native or turn.text)
+                        q = ToolCall(_id(), "confirm", {"question": lines["ride_guess"].format(place=guess)})
+                        yield q
+                        if not ((a := await self._wait(q)).ok and a.data.get("confirmed")):
+                            yield lines["cancelled"]
+                            return
+                        r = {**r, "risk": "safe", "spoken": "", "plan": {**(r.get("plan") or {}), "app": "uber", "drop": guess,
+                             "place": guess, "vehicle_label": "Uber Go", "est_fare": "", "steps": [
+                                 "open Uber", f"type '{guess}' as the destination and pick the first match", "pick Uber Go",
+                                 "Stop before Book: ask her and wait for her yes"]}}
+                    else:
+                        self.pending[turn.session] = {"ts": time.time(), "request": turn.text, "native": turn.native}
                 if r and r["risk"] == "emergency":  # 'unsafe / wrong route / बचाओ': the emergency flow below
                     verdict = Verdict("emergency", f"ride: {r['answer'][:120]}")
                     emergency = strong = True

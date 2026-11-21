@@ -1056,3 +1056,56 @@ def test_family_alerts_are_plain_english(monkeypatch):
     assert a == ["Maga couldn't finish \"Book a ride\" on Amma's phone: the screen stopped responding. Nothing was paid or booked."], a
     for text in booked + n + a:
         assert not tech.search(text), text
+
+
+class RideAsks:
+    """A ride expert that only knows saved places: anything else comes back with drop None."""
+    def __init__(self):
+        self.calls = []
+
+    async def ask(self, name, question, tenant=None, user=None, ctx=None):
+        self.calls.append((question, ctx))
+        known = "temple" in question.lower()
+        return {"answer": "x", "spoken": "माँ, कहाँ जाना है?" if not known else "", "risk": "safe",
+                "plan": {**TEMPLE} if known else {"drop": None, "steps": ["ask her where"]}}
+
+
+def test_never_asks_where_twice(monkeypatch):
+    import sys
+    ex = RideAsks()
+    monkeypatch.setitem(sys.modules, "experts", ex)
+    scripted(monkeypatch, lambda *a: iter(()))
+    b = brain()
+    dev = lambda c: ToolResult(c.id, True, {"confirmed": True} if c.name == "confirm" else
+                               CHOOSE if c.name == "read_screen" else {})
+    out = _go(b, "Book me a cab", "गाड़ी बुला दो", "auto", RIDE_ON, dev)
+    assert out == ["माँ, कहाँ जाना है?"] and "s1" in b.pending
+    # her answer is the destination; the expert still can't place it -> say back the guess and confirm, never 'where' again
+    monkeypatch.setattr(B.LLMBrain, "_auto", lambda self, *a, **k: _empty())
+    out = _go(b, "The express train Mandi", "एक्सप्रेस ट्रेन मंडी", "auto", RIDE_ON, dev)
+    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    assert "माँ, कहाँ जाना है?" not in seq and seq[0] == "confirm" and "The express train Mandi" in out[0].args["question"], seq
+    assert "open_app" in seq and ex.calls[-1][1] == {"destination": "The express train Mandi"}
+    assert "Destination: The express train Mandi" in ex.calls[-1][0]
+
+
+async def _empty():
+    return
+    yield
+
+
+def test_there_is_the_last_maps_place_and_home_screen_is_a_command(monkeypatch):
+    import sys
+    ex = RideAsks()
+    monkeypatch.setitem(sys.modules, "experts", ex)
+    scripted(monkeypatch, lambda *a: iter(()))
+    monkeypatch.setattr(B.LLMBrain, "_auto", lambda self, *a, **k: _empty())
+    b = brain()
+    ok = lambda c: ToolResult(c.id, True, {"place": "ISKCON Temple"} if c.name == "open_maps" else {})
+    _go(b, "Where is the nearest temple?", "सबसे पास मंदिर कहाँ है?", "auto", ContextPack(), ok)  # Maps opened a destination
+    _go(b, "Book me a cab till there", "वहाँ तक गाड़ी बुला दो", "auto", RIDE_ON, ok)
+    assert "ISKCON Temple" in ex.calls[-1][0] and ex.calls[-1][1] == {"destination": "ISKCON Temple"}
+    out = _go(b, "Take me to the home screen", "होम स्क्रीन पर ले चलो", "auto", RIDE_ON, ok)
+    assert [x.name for x in out if isinstance(x, ToolCall)] == ["ui_action"] and out[-1].args == {"action": "global", "name": "home"}
+    out = _go(b, "Go back", "पीछे जाओ", "auto", RIDE_ON, ok)
+    assert out[-1].args == {"action": "global", "name": "back"}
