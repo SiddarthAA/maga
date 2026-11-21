@@ -40,16 +40,36 @@ def test_stream_parses_risk_tag_and_citations(monkeypatch):
         return kb
 
     async def fake_llm(model, system, messages, tools=None, force=None, max_tokens=500):
-        for d in ["[RI", "SK:caution] Please ", "don't double it [1][2], ask Dr. Sharma [list]."]:
+        for d in ["[RI", "SK:caution] Please ", "don't double it [1][2], ask Dr. Sharma [li", "st]."]:
             yield d
 
     from brain import llm
     monkeypatch.setattr(runtime, "_kb", fake_kb)
     monkeypatch.setattr(llm, "stream", fake_llm)
-    res = asyncio.run(runtime.ask("health", "Can I take two tablets?", user="amma"))
+    deltas = []
+
+    async def collect():
+        async for ev in runtime.stream("health", "Can I take two tablets?", user="amma"):
+            if isinstance(ev, str):
+                deltas.append(ev)
+            else:
+                return ev
+    res = asyncio.run(collect())
     assert res["risk"] == "caution"
-    assert res["answer"].startswith("Please don't double it")
+    assert res["answer"] == "Please don't double it [1][2], ask Dr. Sharma."  # '[list]' gone, [n] kept
+    assert "list]" not in "".join(deltas) and "[1][2]" in "".join(deltas)  # also gone from the stream ('[li' + 'st]')
     assert res["citations"] == [{"n": 1, "title": "NHS Metformin", "url": "https://nhs/m"}]  # 2 chunks, 1 page
-    assert "[" not in res["spoken"]
+    assert res["spoken"] == "Please don't double it, ask Dr. Sharma."
     # a red flag forces emergency whatever the model tags
     assert asyncio.run(runtime.ask("health", "Appa has chest pain", user="appa"))["risk"] == "emergency"
+
+
+def test_markers_and_asker():
+    assert runtime.clean("as prescribed [list]. Lowers BP [2][1, 3] [Rx]") == "as prescribed. Lowers BP [2][1, 3]"
+    assert runtime.spoken("as prescribed [list]. Lowers BP [2][1, 3].") == "as prescribed. Lowers BP."
+    card, kb = runtime.load_card("health"), ContextPack()
+    _, son = runtime.prompt(card, "What is Telma for?", kb, ["name: Telmisartan"], "appa", [], asker="siddarth")
+    assert "third person" in son and "Appa takes it" in son and "address them as 'you'" not in son
+    _, own = runtime.prompt(card, "What is Telma for?", kb, ["name: Telmisartan"], "appa", [])
+    assert "Appa is asking about their own" in own and "third person" not in own
+    assert "[list]" not in son + own

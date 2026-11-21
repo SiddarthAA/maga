@@ -24,6 +24,18 @@ CARDS = Path(__file__).resolve().parent / "cards"
 KB_USER = "kb"
 RISKS = ("safe", "caution", "emergency")
 _REF = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+_TAG = re.compile(r"\s*\[(?!\d+(?:\s*,\s*\d+)*\])[^\[\]\n]{1,30}\]")  # any non-numeric [marker] ('[list]', '[Rx]')
+_ANY = re.compile(r"\s*\[[^\[\]\n]{1,30}\]")
+
+
+def clean(text: str) -> str:
+    """Only [n] citations survive in the answer."""
+    return _TAG.sub("", text)
+
+
+def spoken(text: str) -> str:
+    """No bracket refs at all (for TTS)."""
+    return _ANY.sub("", text).strip()
 
 
 @lru_cache(maxsize=None)
@@ -105,7 +117,8 @@ def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, fla
     system = (f"{card['persona'].strip()}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
               f"Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: "
               f"{g.get('caution_when', 'not in the sources')}) or [RISK:emergency] ({g.get('emergency_when', 'a red flag')}), "
-              "then the answer. Cite the numbered sources you used like [2]; cite the personal list as [list].")
+              "then the answer. Cite the numbered sources you used like [2]. Never put a marker on the personal list; "
+              "say 'as prescribed' or 'the list says' instead.")
     if flags:
         system += (f"\n\nEMERGENCY: the question mentions a red-flag symptom ({', '.join(flags)}). "
                    f"Start with [RISK:emergency]. {g.get('emergency_reply', '')}")
@@ -116,9 +129,13 @@ def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, fla
     lang = ("Reply in Hindi, fully in Devanagari." if re.search(r"[\u0900-\u097F]", question) else
             "Reply in English (the question is in English), unless it is Hinglish (Hindi in Latin letters): then Hindi in Devanagari.")
     asker = (asker or user or "").capitalize()
-    to = (f"{asker} is asking about {who}'s {ud.get('label', 'data')}." if asker and asker != who else
-          f"{who} herself is asking: speak to her as 'you'." if who else "")
-    body = f"Sources:\n{src}\n\n{label} own {ud.get('label', 'data')} [list]:\n{data}\n\n{to}\nQuestion: {question}\n\n{lang}"
+    if who and asker != who:  # the son's view: talk about her, not to her
+        to = (f"{asker} (family) is asking about {who}. Refer to {who} in the third person by name, never as 'you' "
+              f"(e.g. '{who} takes it for…', '{who}'s night medicine…'; in Hindi write the name in Devanagari).")
+    else:
+        to = f"{who} is asking about their own {ud.get('label', 'data')}: address them as 'you'." if who else ""
+    body = (f"Sources:\n{src}\n\n{label} own {ud.get('label', 'data')}:\n{data}\n\nQuestion: {question}\n\n"
+            f"{lang} {to}".rstrip())
     return system, body
 
 
@@ -149,7 +166,7 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     kb = await _kb(card, expand(card, question + " " + " ".join(mine)[:300]))
     t_ret = time.perf_counter()
     system, body = prompt(card, question, kb, mine, user, flags, asker)
-    buf, answer, risk, first, open_ = "", "", None, None, True
+    buf, raw, pend, risk, first, open_ = "", "", "", None, None, True
     async for ev in llm.stream(llm.models()[1], system, [{"role": "user", "content": [{"text": body}]}],
                                max_tokens=max_tokens):
         if not isinstance(ev, str):
@@ -165,14 +182,21 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
                 ev, open_ = buf, False
             if not ev:
                 continue
-        if first is None:
-            first = time.perf_counter()
-            mark(session or f"expert-{name}", "expert_first_token", (first - t0) * 1000, expert=name)
-        answer += ev
-        yield ev
+        raw += ev
+        # hold back an unclosed '[' so a split marker ('[li' + 'st]') can be dropped whole
+        pend += ev
+        cut = pend.rfind("[")
+        out, pend = (pend[:cut], pend[cut:]) if cut != -1 and "]" not in pend[cut:] and len(pend) - cut < 32 else (pend, "")
+        if out := clean(out):
+            if first is None:
+                first = time.perf_counter()
+                mark(session or f"expert-{name}", "expert_first_token", (first - t0) * 1000, expert=name)
+            yield out
+    if pend := clean(pend):
+        yield pend
     risk = "emergency" if flags else (risk if risk in RISKS else "safe")
-    answer = answer.strip()
-    yield {"answer": answer, "spoken": re.sub(r"\s*" + _REF.pattern + r"|\s*\[list\]", "", answer).strip(),
+    answer = clean(raw).strip()
+    yield {"answer": answer, "spoken": spoken(answer),
            "citations": citations(answer, kb), "risk": risk, "red_flags": flags,
            "ms": {"retrieve": round((t_ret - t0) * 1000), "first_token": round(((first or time.perf_counter()) - t0) * 1000),
                   "total": round((time.perf_counter() - t0) * 1000)},
