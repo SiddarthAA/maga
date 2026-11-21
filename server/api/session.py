@@ -45,6 +45,10 @@ SCAM_WARNING = {
 SORRY = {"hi-IN": "माफ़ कीजिए अम्मा, एक बार फिर से बोलिए।", "en-IN": "Sorry Amma, could you say that again?"}
 
 
+# ponytail: the assistant's name in Devanagari, per tenant name; move into the persona pack's aliases if tenants multiply
+NAME_SCRIPT = {"Maga": ["मगा", "मागा", "हे मगा", "नमस्ते मगा"]}
+
+
 def line(table: dict, lang: str) -> str:
     return table.get(lang, table["en-IN"])
 
@@ -266,8 +270,9 @@ class Session:
                 await asyncio.sleep(2)
 
     def keyterms(self) -> list[str]:
-        """Names, aliases and medicines to bias STT ("Ravi", "Metformin")."""
-        terms = []
+        """The assistant's own name first, then people's names, aliases and medicines to bias STT ("Maga", "Ravi")."""
+        name = (store.one("select name from tenants where id=?", self.tenant) or {}).get("name") or self.tenant
+        terms = [name, f"Hey {name}", f"Hi {name}", *NAME_SCRIPT.get(name, [])]
         for p in store.rows("select name, aliases from people where tenant=? and user=?", self.tenant, self.user):
             terms += [p["name"], *p["aliases"]]
         terms += [r["title"] for r in store.rows("select title from routines where tenant=? and user=?", self.tenant, self.user)]

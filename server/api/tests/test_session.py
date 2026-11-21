@@ -206,3 +206,9 @@ def test_alert_dedupe_and_telegram_rate_limit(client, monkeypatch):
     assert store.add_alert("maga", "amma", "attention", "x")["deduped"]      # same alert within 120 s
     assert not store.add_alert("maga", "amma", "critical", "y").get("deduped")  # stored...
     assert sent == ["x"] and a["id"]                                          # ...but Telegram capped at 1 per 10 s
+
+
+def test_keyterms_lead_with_the_assistant_name(client):
+    from api.session import Session
+    terms = Session(None, client.app.state.v, "maga", "amma").keyterms()
+    assert terms[:4] == ["Maga", "Hey Maga", "Hi Maga", "मगा"] and "Ravi" in terms and len(terms) <= 50
