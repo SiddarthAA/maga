@@ -51,7 +51,7 @@
 | privacy between people | separate files, member files only when named | 0 leaks: household set, 1,000 households, 2 tenants |
 
 <!-- h2h -->
-**Head-to-head** (`bench/context/HEAD2HEAD.md`; same gpt-5.4-mini reader and gpt-5.5 judge for all). On LoCoMo (100 stratified questions) answer accuracy is Maga 38% with 591 tokens and 29 ms retrieval, Mem0 57% with 874 tokens and 361 ms (plus LLM calls on every write), vector top-10 44%, and full context 52% with 24,041 tokens. On the Maga household set: Maga 92% (204 tokens, 0 leaks), Mem0 73% (0 leaks), vector 81%, full context 81% (305 tokens). Graphiti/Zep was not run (it needs a graph database plus several LLM calls per episode; it didn't fit the time box on a shared 16 GB machine).
+**Head-to-head** (`bench/context/HEAD2HEAD.md`; same gpt-5.4-mini reader and gpt-5.5 judge for all). On LoCoMo (100 stratified questions), **Mem0 wins on answer accuracy**: 57% with 874 tokens, 361 ms retrieval and 625 LLM calls at write time. Full context gets 52% with 24,041 tokens; our engine with the same write-time call budget and plain hybrid ranking gets 50% with 483 tokens and 11 ms; Maga's intent-routed pack, tuned for an elder's assistant, gets 38% on raw turns and vector top-10 44%. On the Maga household set: Maga 92% (204 tokens, 0 leaks), Mem0 73% (0 leaks), vector 81%, full context 81% (305 tokens). Graphiti/Zep was not run (it needs a graph database plus several LLM calls per episode; it didn't fit the time box on a shared 16 GB machine).
 <!-- /h2h -->
 
 ## Headline numbers

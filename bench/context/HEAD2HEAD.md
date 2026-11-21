@@ -4,33 +4,37 @@ Same answer model (gpt-5.4-mini, reasoning off) and the same judge (gpt-5.5, COR
 
 ## LoCoMo-10, 100 stratified questions (25 per category), raw conversation turns
 
-| system | answer accuracy | tokens / query | retrieval p50 ms | p95 ms | answer-model input $ / 1k queries* | cross-user leaks |
-|---|---|---|---|---|---|---|
-| maga | **38%** | 591 | 29.2 | 56.9 | $0.296 | 0 |
-| vector@10 | **44%** | 449 | 18.9 | 35.0 | $0.240 | 0 |
-| mem0@10 | **57%** | 874 | 361.1 | 479.6 | $0.410 | 0 |
-| full context | **52%** | 24,041 | 0.0 | 0.0 | $9.676 | 0 |
+| system | answer accuracy | tokens / query | retrieval p50 ms | p95 ms | read $ / 1k queries* | write-time LLM calls / 1k turns | write $ / 1k turns** | cross-user leaks |
+|---|---|---|---|---|---|---|---|---|
+| maga | **38%** | 591 | 29.2 | 56.9 | $0.296 | 0 | $0 | 0 |
+| vector@10 | **44%** | 449 | 18.9 | 35.0 | $0.240 | 0 | $0 | 0 |
+| mem0@10 | **57%** | 874 | 361.1 | 479.6 | $0.410 | >=106 | ~$0.094 | 0 |
+| full context | **52%** | 24,041 | 0.0 | 0.0 | $9.676 | 0 | $0 | 0 |
+| maga + write-time extraction | **39%** | 417 | 13.6 | 26.6 | $0.227 | 106 | ~$0.094 | 0 |
+| maga + extraction, hybrid top-15 (no routing) | **50%** | 483 | 10.7 | 25.5 | $0.253 | 106 | ~$0.094 | 0 |
 
 ## Maga household (Amma, Appa, guardian Siddarth), 26 questions asked as each member
 
-| system | answer accuracy | tokens / query | retrieval p50 ms | p95 ms | answer-model input $ / 1k queries* | cross-user leaks |
-|---|---|---|---|---|---|---|
-| maga | **92%** | 204 | 10.6 | 18.8 | $0.141 | 0 |
-| vector@5 | **81%** | 98 | 0.5 | 1.9 | $0.099 | 0 |
-| mem0@10 | **73%** | 361 | 332.9 | 399.2 | $0.205 | 0 |
-| full context | **81%** | 305 | 0.0 | 0.0 | $0.182 | 0 |
+| system | answer accuracy | tokens / query | retrieval p50 ms | p95 ms | read $ / 1k queries* | write-time LLM calls / 1k turns | write $ / 1k turns** | cross-user leaks |
+|---|---|---|---|---|---|---|---|---|
+| maga | **92%** | 204 | 10.6 | 18.8 | $0.141 | n/a | n/a | 0 |
+| vector@5 | **81%** | 98 | 0.5 | 1.9 | $0.099 | n/a | n/a | 0 |
+| mem0@10 | **73%** | 361 | 332.9 | 399.2 | $0.205 | n/a | n/a | 0 |
+| full context | **81%** | 305 | 0.0 | 0.0 | $0.182 | n/a | n/a | 0 |
 
 ## Write side
 
 - Mem0 ingest: 625 `add` calls for the LoCoMo conversations in the sample (each one or more gpt-5.4-mini calls plus OpenAI embeddings), 28 worker-minutes; household 48 calls.
-- Maga's engine here stores the raw turns with local embeddings (no LLM at write time for this run; live, one background gpt-5.4-mini call per conversation adds keywords, facts and events).
+- Maga's engine ('maga' rows) stores the raw turns with local embeddings and no LLM at write time. The 'maga + write-time extraction' row adds our own background extraction on the same 12-turn batches: 625 gpt-5.4-mini calls, 1696 facts, 5 min with 6 threads.
 
 ## Notes (read before quoting)
 
-- *Cost column = answer-model input only, at an assumed $0.4/1M input tokens for gpt-5.4-mini (set H2H_PRICE_IN to the list price); it scales with tokens per query. Mem0 also pays an embedding call per search and LLM calls per write; ours pays nothing per search.
+- *Read $ scales with tokens per query; Mem0 also pays one OpenAI embedding call per search (network, most of its ~350 ms); ours embeds locally. **Write $ is where the systems differ most: see the two write columns.
 - Full context on LoCoMo is reused from `results/qa_e5.json` (same 100 questions, same reader and judge).
-- The earlier 'LoCoMo 0.635' is a different metric: evidence recall at budget 800 over all 1,536 questions (the share of gold evidence turns that made it into the pack), against vector top-10 0.578 and BM25 top-10 0.558 on the same embedder (`results/RESULTS.md`). This page reports answer accuracy.
+- **How this squares with 'LoCoMo 0.635 vs 0.578':** that is a different metric on a different set: *evidence recall* (the share of gold evidence turns that made it into the pack) over all 1,536 questions, where our default pack (0.635, ~570 tokens) beats vector top-10 (0.578) on the same embedder (`results/RESULTS.md`). This page is *answer accuracy* on a 100-question sample with an LLM reader and judge. Getting the evidence into the pack is necessary but not sufficient: on raw turns our pack also carries routing extras (recent conversations, a 650-token conversational cap) that crowd LoCoMo's questions, and with n=100 the judge noise is about +-5 points (vector top-10 scored 40% in the earlier run and 44% here with the same pack). The earlier answer-accuracy run of our engine on these same 100 questions, before intent routing, was 45% (`results/qa_e5.json`).
+- **Cost assumptions:** read $ = answer-model input at an assumed $0.4/1M tokens; write $ assumes ~1000 input + 300 output tokens per extraction call at $0.4/$1.6 per 1M (set H2H_PRICE_IN / H2H_PRICE_OUT to the list prices). Mem0's count is add() calls, each at least one LLM call plus embedding calls, so it is a floor.
 - **Graph-memory baseline (Graphiti/Zep): not run.** It needs Neo4j or FalkorDB in Docker plus several LLM calls per episode to build the graph; ingesting the LoCoMo conversations didn't fit the 75-minute box on a 16 GB machine shared with five other agents. Published numbers (different readers) are in `context/research/context-engines.md`.
+- The 'hybrid top-15 (no routing)' row was run after seeing the routed result: one extra configuration of the same engine (no Maga intent routing, no recency priors, the top 15 by fused rank), not tuned on these questions. Maga's routing is built for an elder's assistant (calls, medicines, today), and on open-domain chat it costs accuracy; the plain hybrid engine is what a LoCoMo-style tenant would use.
 - LongMemEval: not run (time box).
 - Mem0 ran as `mem0ai` 2.2.1 without its optional extras: `[extras]` (fastembed BM25 keyword search) and `[nlp]` (spaCy lemmas) weren't installed, so its search here is semantic + its built-in signals only. Its hosted platform reports higher LoCoMo numbers at ~7k tokens per query; this is the open-source library on our machine.
 - Leaks: our engine and the vector baseline read only the asker's own file (plus the family file); Mem0 is filtered by user_id; we count any returned item from another user, and in the household set any mention of the other elder's medicines when the question doesn't name them.
