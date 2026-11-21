@@ -23,6 +23,8 @@ import openai
 from core.contracts import Lang, Transcript
 from core.latency import mark
 
+from .common import detect_lang
+
 log = logging.getLogger("voice.openai")
 FRAME = 3200      # 100 ms at 16 kHz s16le
 MIN_VOICED = 3    # frames (300 ms) of voice before a turn counts; shorter blips are dropped
@@ -98,14 +100,16 @@ class OpenAISTT:
                 mark(session, "stt_final", (time.perf_counter() - last) * 1000, provider="openai",
                      finalize_ms=round((time.perf_counter() - t_end) * 1000, 1), model=self.model)
             if native or english:
-                yield Transcript(text=native or english, final=True, lang=lang, english=english or native)
+                yield Transcript(text=native or english, final=True, lang=detect_lang(native or english, lang),
+                                 english=english or native)
 
     async def _recognize(self, wav: bytes, lang: Lang, kw: list[str]) -> tuple[str, str]:
         iso = lang.split("-")[0]
+        langs = {"languages": ["hi", "en"]} if lang == "auto" else {"language": iso}  # auto: Hindi or English
         r = await self.client.audio.transcriptions.create(
-            model=self.model, file=("turn.wav", wav, "audio/wav"), language=iso, **({"keywords": kw} if kw else {}))
+            model=self.model, file=("turn.wav", wav, "audio/wav"), **langs, **({"keywords": kw} if kw else {}))
         native = r.text.strip()
-        if iso == "en" or not native:
+        if iso == "en" or not native or detect_lang(native, lang) == "en-IN":
             return native, native
         try:
             c = await self.client.chat.completions.create(

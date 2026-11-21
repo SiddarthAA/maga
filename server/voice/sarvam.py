@@ -27,7 +27,7 @@ from sarvamai.types.realtime_ping import RealtimePing
 from core.contracts import Lang, Transcript
 from core.latency import mark
 
-from .common import LOUD, ClauseTTS, ends_with_filler, peak
+from .common import LOUD, ClauseTTS, detect_lang, ends_with_filler, peak, stt_lang
 
 log = logging.getLogger("voice.sarvam")
 CHUNK = 3200       # 100 ms at 16 kHz s16le: Sarvam's recommended frame
@@ -42,8 +42,8 @@ def _client() -> AsyncSarvamAI:
 
 
 class SarvamSTT:
-    """Two realtime sockets get the same audio: mode=translate gives the English pivot, mode=transcribe gives her own
-    words (partials for live captions, a clean final for the caption). Translate-mode partials are always native
+    """Two realtime sockets get the same audio: mode=translate gives the English pivot, mode=codemix gives her own
+    words (Hindi in Devanagari, English in Latin, so the turn's language can be read off it; DECISIONS #35) (partials for live captions, a clean final for the caption). Translate-mode partials are always native
     script, but its last partial is rough ("फोन लगाओ फोन लगाओ"), hence the second socket (STT is ₹0.49/min each).
     Partials are a sliding-window re-decode: once VAD hears the end of speech they drop the first words and repeat the
     last ("को फ़ोन लगाओ लगाओ"), so those late partials are not forwarded and never become the final text."""
@@ -109,14 +109,14 @@ class SarvamSTT:
         t = {"voice": None, "last_voice": None, "end": None, "partial": False, "sent": time.monotonic(), "turn": turn,
              "eos": False}
         q: asyncio.Queue = asyncio.Queue()
-        kw = dict(language_code=lang, model="saaras:v4", stream_type=self.stream_type, encoding="linear16",
+        kw = dict(language_code=stt_lang(lang), model="saaras:v4", stream_type=self.stream_type, encoding="linear16",
                   sample_rate="16000", silence_duration_ms=str(self.silence_ms),
                   keyterms=json.dumps(keyterms[:50], ensure_ascii=False) if keyterms else None)
         connect = self.client.speech_to_text_realtime_streaming.connect
         async with AsyncExitStack() as stack:  # open both sockets in parallel (~300 ms handshake each)
             async with asyncio.timeout(CONNECT_TIMEOUT):
                 en, hi = both = await asyncio.gather(*(stack.enter_async_context(connect(mode=m, **kw))
-                                                       for m in ("translate", "transcribe")))
+                                                       for m in ("translate", "codemix")))
 
             async def push(pcm: bytes):
                 now = time.perf_counter()
@@ -187,7 +187,7 @@ class SarvamSTT:
                         if not t["partial"] and t["voice"]:
                             mark(session, "stt_first_partial", (time.perf_counter() - t["voice"]) * 1000, provider="sarvam")
                         t["partial"], partial, merging = True, m.text, held is not None
-                        yield Transcript(text=_join(held and held[0], partial), final=False, lang=lang)
+                        yield Transcript(text=_join(held and held[0], partial), final=False, lang=stt_lang(lang))
                     elif ev == "vad.speech_end" and tag == "hi":
                         settled.add(m.utterance_idx)
                     elif ev == "vad.speech_end" and tag == "en":
@@ -236,7 +236,7 @@ class SarvamSTT:
                  finalize_ms=round((now - t["end"]) * 1000, 1) if t["end"] else None, held=held)
         t.update(voice=None, last_voice=None, end=None, partial=False)
         t["turn"].clear()  # ponytail: also drops the next turn's first ~1 s if she resumed before this final
-        return Transcript(text=native, final=True, lang=lang, english=english)
+        return Transcript(text=native, final=True, lang=detect_lang(native, lang), english=english)
 
 
 def _join(a: str | None, b: str) -> str:

@@ -4,7 +4,7 @@ import asyncio
 from array import array
 import math
 
-from voice.common import cut, ends_with_filler, hindi_number, normalize_for_tts, peak, split_clauses
+from voice.common import cut, detect_lang, ends_with_filler, hindi_number, normalize_for_tts, peak, split_clauses
 from voice.openai_stt import turns
 from types import SimpleNamespace as NS
 from contextlib import asynccontextmanager
@@ -74,14 +74,14 @@ def test_caption():
           _ev("transcript.partial", 0, "रवि"), _ev("vad.speech_end"),
           _ev("transcript.partial", 0, "को फ़ोन लगाओ लगाओ"), _ev("transcript.final", 0, "रवि को फ़ोन लगाओ।")]
     en = [_ev("vad.speech_end"), _ev("transcript.final", 0, "Call Ravi.")]
-    out = asyncio.run(_run_fake({"transcribe": hi, "translate": en}))
+    out = asyncio.run(_run_fake({"codemix": hi, "translate": en}))
     # the post-speech-end re-decode (first word dropped, last doubled) is never shown; the final is the clean one
     assert out == [(False, "रवि", None), (False, "रवि को फ़ोन लगाओ", None), (True, "रवि को फ़ोन लगाओ।", "Call Ravi.")], out
     # caption socket never finalizes: the English stands in, never a partial
-    out = asyncio.run(_run_fake({"transcribe": hi[:5], "translate": en}))
+    out = asyncio.run(_run_fake({"codemix": hi[:5], "translate": en}))
     assert out[-1] == (True, "Call Ravi.", "Call Ravi.") and sum(f for f, *_ in out) == 1, out
     # a final that shows up again for an emitted utterance doesn't make a second turn
-    out = asyncio.run(_run_fake({"transcribe": hi + [_ev("transcript.final", 0, "रवि को फ़ोन लगाओ")], "translate": en}))
+    out = asyncio.run(_run_fake({"codemix": hi + [_ev("transcript.final", 0, "रवि को फ़ोन लगाओ")], "translate": en}))
     assert sum(f for f, *_ in out) == 1, out
 
 
@@ -97,6 +97,11 @@ def test():
     assert ends_with_filler("प्रिया से कहना कि और।") and ends_with_filler("प्रिया से कहना कि और") and ends_with_filler("ravi ko bolo toh...")
     assert not ends_with_filler("दूध ले आए।") and not ends_with_filler("")
     assert peak(b"\x00\x80" + b"\xff\x7f") == 32768 and peak(b"") == 0
+    # per-turn language from the codemix caption (DECISIONS #35)
+    assert detect_lang("Please call Ravi and tell him I have taken my medicine.", "auto") == "en-IN"
+    assert detect_lang("D. R. Sharma के साथ मेरी appointment कब है?", "auto") == "hi-IN"
+    assert detect_lang("रवि को phone लगाओ।", "hi-IN") == "hi-IN" and detect_lang("Please रवि को call करो", "auto") == "hi-IN"
+    assert detect_lang("What time is my appointment with Dr. Sharma tomorrow?", "hi-IN") == "en-IN"
     # loanwords and digits -> Devanagari (Hindi only)
     assert normalize_for_tts("आपके phone पर OTP आया, WhatsApp पर YouTube video भेजो") == \
         "आपके फ़ोन पर ओटीपी आया, व्हाट्सऐप पर यूट्यूब वीडियो भेजो"

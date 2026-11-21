@@ -210,3 +210,18 @@ def normalize_for_tts(text: str, lang: str = "hi-IN") -> str:
         return text
     text = _LOAN_RE.sub(lambda m: LOANWORDS[m.group(1).lower()], text)
     return re.sub(r"\d[\d,]*(?:\.\d+)?", _digits, text)
+
+
+def stt_lang(lang: str) -> str:
+    """The language the STT sockets are opened with. 'auto' means Hindi or English (DECISIONS #35): a hi-IN codemix
+    socket captions English in Latin and Hindi in Devanagari. Measured: Sarvam's own language_code=auto
+    took the short Hindi 'रवि को फ़ोन लगाओ' for English ('Ravi ko phone lagao.'), so we don't use it."""
+    return "hi-IN" if not lang or lang == "auto" else lang
+
+
+def detect_lang(text: str, default: str = "hi-IN") -> str:
+    """Per-turn language from a codemix transcript: English if (almost) no word is in Devanagari, else `default`.
+    Hinglish ('D. R. Sharma के साथ मेरी appointment कब है?') stays Hindi."""
+    words = re.findall(r"[A-Za-z\u0900-\u0963\u0966-\u097F]+", text)
+    deva = sum(bool(re.search(r"[\u0900-\u097F]", w)) for w in words)
+    return "en-IN" if words and deva / len(words) < 0.2 else stt_lang(default)
