@@ -70,14 +70,15 @@ def _ev(event, idx=0, text=None):
 def test_caption():
     import voice.sarvam as sv
     sv.PAIR_WAIT = 0.2
-    hi = [_ev("transcript.partial", 0, "रवि"), _ev("transcript.partial", 0, "रवि को फ़ोन लगाओ"), _ev("vad.speech_end"),
+    hi = [_ev("transcript.partial", 0, "रवि"), _ev("transcript.partial", 0, "रवि को फ़ोन लगाओ"),
+          _ev("transcript.partial", 0, "रवि"), _ev("vad.speech_end"),
           _ev("transcript.partial", 0, "को फ़ोन लगाओ लगाओ"), _ev("transcript.final", 0, "रवि को फ़ोन लगाओ।")]
     en = [_ev("vad.speech_end"), _ev("transcript.final", 0, "Call Ravi.")]
     out = asyncio.run(_run_fake({"transcribe": hi, "translate": en}))
     # the post-speech-end re-decode (first word dropped, last doubled) is never shown; the final is the clean one
     assert out == [(False, "रवि", None), (False, "रवि को फ़ोन लगाओ", None), (True, "रवि को फ़ोन लगाओ।", "Call Ravi.")], out
     # caption socket never finalizes: the English stands in, never a partial
-    out = asyncio.run(_run_fake({"transcribe": hi[:4], "translate": en}))
+    out = asyncio.run(_run_fake({"transcribe": hi[:5], "translate": en}))
     assert out[-1] == (True, "Call Ravi.", "Call Ravi.") and sum(f for f, *_ in out) == 1, out
     # a final that shows up again for an emitted utterance doesn't make a second turn
     out = asyncio.run(_run_fake({"transcribe": hi + [_ev("transcript.final", 0, "रवि को फ़ोन लगाओ")], "translate": en}))

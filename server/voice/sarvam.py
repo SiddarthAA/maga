@@ -182,7 +182,8 @@ class SarvamSTT:
                     if tag and m is None:
                         live -= 1
                     elif ev == "transcript.partial" and tag == "hi" and m.text and not t["eos"] \
-                            and m.utterance_idx not in settled and m.utterance_idx not in done:
+                            and m.utterance_idx not in settled and m.utterance_idx not in done \
+                            and len(m.text) >= len(partial):   # a shorter re-decode would make the caption flicker back
                         if not t["partial"] and t["voice"]:
                             mark(session, "stt_first_partial", (time.perf_counter() - t["voice"]) * 1000, provider="sarvam")
                         t["partial"], partial, merging = True, m.text, held is not None
