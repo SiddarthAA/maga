@@ -78,6 +78,7 @@ def card_from_spec(spec: dict) -> dict:
     base = health["guardrails"]  # every elder-facing expert keeps the emergency baseline
     return {
         "name": name, "title": title, "kind": "knowledge", "user_made": True, "goal": goal, "users": users,
+        "may_do": may, "never": never,
         "persona": (f"You are Maga's {title} expert, talking to an Indian elder (or her family). Goal: {goal}\n"
                     "Warm, calm and clear; plain words; 2-5 short sentences. Use her profile (medicines, conditions) "
                     "when the question is about her. Give the specific numbers, portions and foods the sources state. "

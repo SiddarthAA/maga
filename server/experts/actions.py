@@ -14,7 +14,7 @@ import statistics
 import time
 from functools import lru_cache
 
-from .runtime import REPO, _mine
+from .runtime import REPO, _mine, household
 
 DEVA = re.compile(r"[ऀ-ॿ]")
 WORD = re.compile(r"[\wऀ-ॿ]+")
@@ -150,8 +150,7 @@ async def groceries(card: dict, request: str, tenant=None, user=None, lang=None)
     pkg = apps.get(app, "")
     notes = []
     if tenant and user:  # her household preferences that mention one of these items ('prefers Amul milk')
-        from context import make_engine
-        pack = await (await asyncio.to_thread(make_engine)).retrieve(tenant, user, request, 300)
+        pack = await household(tenant, user, request, 300)
         alias = {a for i in items for a in i.get("aliases", [])}
         notes = [x.text for x in pack.items if x.kind == "preference" and any(a in x.text.lower() for a in alias)]
     plan = [{"tool": "open_app", "args": {"package": pkg}}]
@@ -182,8 +181,7 @@ def _has(text: str, words) -> bool:
 async def places(card: dict, request: str, tenant=None, user=None) -> list[dict]:
     """Her saved places: profile kind 'place' from the household context, else the card's file."""
     if tenant and user:
-        from context import make_engine
-        pack = await (await asyncio.to_thread(make_engine)).retrieve(tenant, user, request, 400)
+        pack = await household(tenant, user, request, 400)
         rows = []
         for it in pack.items:
             if it.kind != "place":

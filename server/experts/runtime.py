@@ -10,6 +10,7 @@ risk=caution: the expert declined and escalated (dose change, diagnosis, not in 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import csv
 import itertools
 import json
@@ -25,6 +26,8 @@ CARDS = Path(__file__).resolve().parent / "cards"
 USER_CARDS = Path(__file__).resolve().parents[1] / "data/experts/cards"  # made from the web app (gitignored)
 KB_USER = "kb"
 RISKS = ("safe", "caution", "emergency")
+# False while an eval runs: its reads of her profile stay out of her Context X-ray (engine retrieve log=False)
+TRACE = contextvars.ContextVar("experts_trace", default=True)
 _REF = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _TAG = re.compile(r"\s*\[(?!\d+(?:\s*,\s*\d+)*\])[^\[\]\n]{1,30}\]")  # any non-numeric [marker] ('[list]', '[Rx]')
 _ANY = re.compile(r"\s*\[[^\[\]\n]{1,30}\]")
@@ -74,8 +77,36 @@ def list_experts() -> list[dict]:
                     "kind": c.get("kind", "knowledge"),
                     "built": rt in RUNTIMES if rt else (ce.DATA / f"expert-{c['name']}" / f"{KB_USER}.db").exists(),
                     "sources": src, "tools": [t if isinstance(t, str) else next(iter(t)) for t in c.get("tools") or []],
-                    "user_made": bool(c.get("user_made")), "users": c.get("users") or []})
+                    "user_made": bool(c.get("user_made")), "users": c.get("users") or [],
+                    "made_by": "family" if c.get("user_made") else "maga", **_made(c)})
     return out
+
+
+def _made(c: dict) -> dict:
+    """may_do / never / the stored eval, so the gallery can redraw a made expert's bars later."""
+    rules = (c.get("guardrails") or {}).get("rules") or []
+    may = c.get("may_do") or [r.removeprefix("You may: ").rstrip(".") for r in rules if str(r).startswith("You may: ")]
+    never = c.get("never") or (c.get("eval") or {}).get("never") or []
+    out = {"may_do": may, "never": never} if c.get("user_made") else {}
+    d = out_dir(c)
+    try:
+        if (d / "eval.json").exists():
+            out["eval"] = json.loads((d / "eval.json").read_text())
+        elif (d / "results.jsonl").exists():  # made before eval.json existed, or a built-in card's LLM eval
+            rows = [json.loads(x) for x in (d / "results.jsonl").read_text().splitlines()]
+            if rows and "base" in rows[0]:
+                from . import evaluate, quick_eval
+                out["eval"] = quick_eval.summarize(rows) if "group" in rows[0] else evaluate.summary(rows)
+    except (ValueError, KeyError, OSError):
+        pass
+    return out
+
+
+async def household(tenant: str, user: str, query: str, budget: int = 400):
+    """Her household context (profile, places...). Not traced in her X-ray while an eval runs."""
+    from context import make_engine
+    eng = await asyncio.to_thread(make_engine)
+    return await asyncio.to_thread(eng.retrieve_sync, tenant, user, query, budget, log=TRACE.get())
 
 
 def expand(card: dict, question: str) -> str:
@@ -135,10 +166,8 @@ async def _mine(card: dict, question: str, tenant: str | None, user: str | None)
     if not user:
         return []
     if tenant:
-        from context import make_engine
-        eng = await asyncio.to_thread(make_engine)
         kinds = set(card.get("household_kinds") or [])
-        pack = await eng.retrieve(tenant, user, question, 400)
+        pack = await household(tenant, user, question, 400)
         rows = [i.text for i in pack.items if i.kind in kinds]
         if rows:
             return rows

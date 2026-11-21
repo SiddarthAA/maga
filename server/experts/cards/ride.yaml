@@ -50,7 +50,7 @@ guardrails:
     - Never press Book, Confirm or Pay yourself; stop at that screen and ask her.
     - Never enter card, UPI or wallet details. Cash or her saved method only.
     - If the place isn't one of her saved places, ask; never guess an address.
-    - Late night (after 8 PM): a cab, not an auto, and tell Siddarth before booking.
+    - "Late night (after 8 PM): a cab, not an auto, and tell Siddarth before booking."
   escalate_to: Siddarth (her son)
   red_flags: [unsafe, not safe, wrong route, driver is rude, help me, बचाओ, डर लग रहा, असुरक्षित, गलत रास्ता, galat raasta]
   emergency_reply: Maga is sharing her live ride with the family now; call 112 if she is in danger.

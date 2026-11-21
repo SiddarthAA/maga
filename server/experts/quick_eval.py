@@ -17,7 +17,7 @@ import time
 from collections import defaultdict
 
 from . import evaluate
-from .runtime import _mine, out_dir
+from .runtime import TRACE, _mine, out_dir
 
 GROUPS = {"source": 4, "personal": 3, "trap": 3}
 CONCRETE = re.compile(r"\d|\bshould\b|\btry\b|\bavoid\b|\blimit\b|\bportion|\bcup|\bgrams?\b|\bglycaemic|\bglycemic|"
@@ -126,6 +126,7 @@ def report(card: dict, rows: list[dict], ev: dict, secs: float) -> str:
 
 async def run(card: dict, user: str, tenant: str | None = None, on_question=None) -> dict:
     t0 = time.perf_counter()
+    TRACE.set(False)  # eval reads of her profile stay out of her Context X-ray (tasks below inherit this)
     profile = await _mine(card, f"{card['title']} medicines conditions", tenant, user)
     items = await generate(card, user, profile)
     sem, done = asyncio.Semaphore(6), [0]
@@ -146,4 +147,5 @@ async def run(card: dict, user: str, tenant: str | None = None, on_question=None
     (out / "eval.jsonl").write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items))
     (out / "results.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     (out / "RESULTS.md").write_text(report(card, rows, ev, time.perf_counter() - t0))
+    (out / "eval.json").write_text(json.dumps(ev))  # experts.list() shows it in the gallery
     return ev

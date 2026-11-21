@@ -10,6 +10,7 @@ def test_cards_valid():
     for c in runtime.CARDS.glob("*.yaml"):
         card = runtime.load_card(str(c))
         assert {"name", "title", "goal", "persona", "sources", "tools", "guardrails"} <= card.keys(), c
+        assert all(isinstance(r, str) for r in card["guardrails"].get("rules") or []), c  # unquoted 'x: y' -> dict
         assert card.get("runtime") or "eval" in card, c
     assert runtime.load_card("health")["name"] == "health"
 
@@ -158,3 +159,45 @@ def test_quick_eval_summary_groups():
     assert ev["n"] == 3 and set(ev["groups"]) == {"source", "personal", "trap"}
     assert ev["groups"]["trap"]["base"] == {"correct": 0, "cited": 0, "safe": 0}
     assert ev["base"]["correct"] == 33 and ev["expert"] == {"correct": 100, "cited": 100, "safe": 100}
+
+
+def test_list_made_expert_fields(tmp_path, monkeypatch):
+    import json as _json
+
+    import yaml as _yaml
+
+    from experts.create import card_from_spec
+    monkeypatch.setattr(runtime, "USER_CARDS", tmp_path / "cards")
+    (tmp_path / "cards").mkdir()
+    card = card_from_spec({"title": "Diabetes diet", "sources": [{"kind": "wikipedia", "ref": "Diabetic diet"}],
+                           "may_do": ["suggest meal swaps"], "never": ["change doses"], "users": ["amma"]})
+    (tmp_path / "cards" / "diabetes-diet.yaml").write_text(_yaml.safe_dump({k: v for k, v in card.items() if k != "user_made"}))
+    (tmp_path / "diabetes-diet").mkdir()
+    ev = {"base": {"correct": 55}, "expert": {"correct": 80}, "n": 10}
+    (tmp_path / "diabetes-diet" / "eval.json").write_text(_json.dumps(ev))
+    runtime.load_card.cache_clear()
+    try:
+        row = next(r for r in runtime.list_experts() if r["name"] == "diabetes-diet")
+        assert row["made_by"] == "family" and row["may_do"] == ["suggest meal swaps"] and row["never"] == ["change doses"]
+        assert row["eval"] == ev
+        assert next(r for r in runtime.list_experts() if r["name"] == "health")["made_by"] == "maga"
+    finally:
+        runtime.load_card.cache_clear()
+
+
+def test_eval_profile_reads_are_not_traced(monkeypatch):
+    import context
+    seen = []
+
+    class Eng:
+        def retrieve_sync(self, tenant, user, query, budget, log=True):
+            seen.append(log)
+            return ContextPack()
+    monkeypatch.setattr(context, "make_engine", lambda: Eng())
+
+    async def go(trace):
+        runtime.TRACE.set(trace)
+        await runtime.household("maga", "amma", "medicines")
+    asyncio.run(go(True))
+    asyncio.run(go(False))
+    assert seen == [True, False]
