@@ -247,14 +247,19 @@ async def xray(since: float) -> dict | None:
     if not tr:
         return None
     t = max(tr, key=lambda t: t["ts"])
-    return {"query": t.get("query", "")[:80], "intent": t.get("intent"), "items": len(t.get("items") or []),
+    its = t.get("items") or []
+    return {"query": t.get("query", "")[:80], "intent": t.get("intent"), "items": len(its), "budget": t.get("budget"),
+            "kinds": sorted({i.get("kind") for i in its}), "texts": [f"{i.get('kind')}: {i.get('text', '')[:90]}" for i in its][:12],
             "used_tokens": t.get("used_tokens"), "known_tokens": t.get("known_tokens"), "ms": t.get("latency_ms")}
 
 
 async def voice_turn(clip: str, timeout: float = 30) -> tuple[int, dict]:
     t0 = time.time()
     mark = await speak(clip)
-    ok = await wait(lambda: eos_time(mark) and turn_over(mark, eos_time(mark)), timeout)
+    # the turn can end before the app's end_of_speech (server VAD finalizes inside a long clip tail): start from
+    # whichever came first, the final transcript or end_of_speech
+    start = lambda: min([t for t in (eos_time(mark), next((e[0] for e in frames(mark, "down", "transcript") if e[2].get("final")), None)) if t] or [0])
+    ok = await wait(lambda: start() and turn_over(mark, start()), timeout)
     final = [e[2]["text"] for e in frames(mark, "down", "transcript") if e[2].get("final")]
     trace = await xray(t0)
     return mark, {"trace": trace, "heard": final[-1] if final else None, "said": said(mark), "timed_out": not ok,
