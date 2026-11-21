@@ -201,6 +201,44 @@ def asked_to_call(turn: Turn) -> bool:
     return bool(ASKED_CALL.search(f"{turn.text}\n{turn.native}"))
 
 
+# 'Please call Siddarth', 'call my son', 'रवि को फ़ोन लगाओ', 'Ravi ko phone lagao': dial by rule, never only talk about it
+CALL_EN = re.compile(r"^\W*(?:(?:please|maga|can you|could you|will you|kindly)[\s,]+)*(?:call|phone|ring|dial)\s+(?:up\s+)?"
+                     r"(.{2,40}?)(?:[\s,]+(?:please|now|for me|right now|quickly))*\W*$", re.I)
+CALL_HI = re.compile(r"(\S+(?:\s\S+)?)\s+को\s+(?:फ़ोन|फोन|कॉल)\s*(?:लगाओ|लगा दो|लगाइए|लगा दीजिए|करो|कर दो|कीजिए|मिलाओ|मिला दो)|"
+                     r"\b(\w+(?:\s\w+)?)\s+ko\s+(?:phone|call|fon)\s+(?:lagao|laga do|karo|kar do|milao)\b", re.I)
+CALLING = re.compile(r"कॉल कर रहा|कॉल लगा रहा|फ़ोन लगा रहा|फोन लगा रहा|फ़ोन कर रहा|फोन कर रहा|फ़ोन मिला रहा|"
+                     r"\b(i'?m|i am) (calling|ringing|dialling|dialing)\b|\bcalling (him|her|them|[A-Z]\w+)|\bplacing (a|the) call\b", re.I)
+SON_WORDS = re.compile(r"^(my )?(son|beta|boy)$|^(बेटे|बेटा|बेटे जी)$", re.I)
+
+
+def call_target(turn: Turn, context: ContextPack | None, p: dict) -> dict | None:
+    """{name, number?} when her words are an explicit 'call X' (English or Hindi), resolved against her people notes."""
+    cand = None
+    if m := CALL_EN.search(turn.text or ""):
+        cand = m.group(1)
+    elif m := CALL_HI.search(f"{turn.native}\n{turn.text}"):
+        cand = m.group(1) or m.group(2)
+    if not cand or HOWTO.search(f"{turn.text}\n{turn.native}"):
+        return None
+    cand = re.sub(r"^(to|the|my)\s+", "", cand.strip(" .,!?।"), flags=re.I)
+    if not cand or len(cand.split()) > 3 or RIDE_WORDS.search(cand) or re.match(r"(a|an|some|any)\s", cand, re.I):
+        return None  # 'call a cab' is a ride, not a person
+    if re.search(r"ambulance|एम्बुलेंस|एंबुलेंस", cand, re.I):
+        return {"name": "Ambulance", "number": "112"}
+    if SON_WORDS.search(cand):
+        cand = guardian(p)
+    elif re.search("[\u0900-\u097f]", cand):
+        cand = _latin_name(cand, p) or (guardian(p) if cand == guardian(p, True) else cand)
+    items = [i.text for i in (context.items if context else []) if i.kind in ("person", "profile", "relation", "fact")]
+    for t in items:  # her people notes give the stored spelling and the number
+        if m := re.search(rf"(?<!\w){re.escape(cand)}(?!\w)", t, re.I):
+            num = re.search(r"\+?\d[\d \-]{8,}\d", t)
+            lead = re.match(r"\s*([A-Z][\w.]*(?:\s[A-Z][\w.]*)?)", t)
+            name = lead.group(1) if cand.islower() and lead else m.group(0)  # 'the doctor' -> 'Dr. Sharma'
+            return {"name": name, **({"number": num.group(0)} if num else {})}
+    return {"name": cand[:1].upper() + cand[1:] if cand.isascii() else cand}
+
+
 # A how-to about using the phone goes straight to the screen loop (guide / ui_task), no LLM routing: the fast model
 # answered "how do I turn off WiFi" in words 7/8 times on e2e instead of calling guide.
 HOWTO = re.compile(r"\bhow (do|can|should|would) (i|we)\b|\bhow to\b|\bshow me (how|where)\b|\bteach me\b|"
@@ -655,16 +693,27 @@ class LLMBrain:
     # --- one turn ------------------------------------------------------------------
 
     @staticmethod
-    async def _mark_hindi(items, p: dict):
-        """Devanagari safety net on every spoken line and every on-screen string (confirm question, highlight hint)."""
+    async def _mark_hindi(items, p: dict, turn: Turn):
+        """Devanagari safety net on every Hindi spoken line and on-screen string (confirm question, highlight hint).
+        Decided by the text's script, not turn.lang: a Hindi reply to an English turn still gets it, and the English
+        address word ('Amma') becomes the Hindi one ('माँ')."""
+        hi_t, en_t = (Turn(turn.tenant, turn.user, turn.session, "", lang, 0) for lang in ("hi-IN", "en-IN"))
+        a_hi, a_en = who(p, hi_t)["addr"], who(p, en_t)["addr"]
+
+        def fix(t: str) -> str:
+            if not (turn.lang.lower().startswith("hi") or re.search("[\u0900-\u097f]", t)):
+                return t
+            if a_en and a_hi:
+                t = re.sub(rf"\b{re.escape(a_en)}\b", a_hi, t, flags=re.I)
+            return deva(t, p)
         async for x in items:
             if isinstance(x, ToolCall):
                 for k in ("question", "hint"):
                     if isinstance(x.args.get(k), str):
-                        x.args[k] = deva(x.args[k], p)
+                        x.args[k] = fix(x.args[k])
                 yield x
             else:
-                yield deva(x, p)
+                yield fix(x)
 
     async def _expert_ready(self):
         """The experts package if it's importable and has ask() (feature-detected: experts ships separately)."""
@@ -717,7 +766,7 @@ class LLMBrain:
         p = persona(turn.tenant)
         hi = turn.lang.startswith("hi")
         try:
-            async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p) if hi else self._turn(turn, context, mode, verdict):
+            async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p, turn):
                 if isinstance(x, ToolCall):
                     em = em or (x.name == "alert_family" and x.args.get("severity") == "critical")  # incl. an expert red flag
                     if x.name in ACTION_TOOLS:
@@ -756,7 +805,8 @@ class LLMBrain:
     async def _turn(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
         p = persona(turn.tenant)
         system = (p["system"].strip() + f"\n{p.get('voice_note', '')}{talking_to(p, turn)}\n\n"
-                  f"REPLY LANGUAGE (detected from this utterance): {p['lang'].get(lang_key(turn.lang), turn.lang)}." + MODE_NOTE.get(mode, ""))
+                  f"REPLY LANGUAGE (detected from this utterance; follow it even if earlier turns used another language): "
+                  f"{p['lang'].get(lang_key(turn.lang), turn.lang)}." + MODE_NOTE.get(mode, ""))
         hist = self.history[turn.session]
         msgs = hist[-12:] + [{"role": "user", "content": [{"text": self._user_text(turn, context, verdict, p)}]}]
         lines = lines_for(p, turn)
@@ -764,6 +814,16 @@ class LLMBrain:
         base = TOOLS + [UI_TASK if mode == "auto" else GUIDE]
         said, did, spec, called, offered = "", [], None, False, False
         try:
+            if verdict.risk == "safe" and (target := call_target(turn, context, p)):  # 'call X': dial, by rule, in any language
+                hindi = lang_key(turn.lang) == "hi-IN"
+                shown = (guardian(p, True) if target["name"] == guardian(p) else deva(target["name"], p)) if hindi else target["name"]
+                yield (line := lines["calling"].format(name=shown))
+                said += line
+                call = ToolCall(_id(), "call_contact", target)
+                yield call
+                did.append(call.name)
+                await self._wait(call)
+                return
             if verdict.risk == "safe" and took_dose(turn, context):  # 'ले ली': note it for the reminder loop and the son
                 yield (line := lines["dose_noted"])
                 said += line
@@ -994,6 +1054,20 @@ class LLMBrain:
                 names = {c.name for c in calls}
                 if names <= NO_FOLLOWUP or (text.strip() and names <= NO_FOLLOWUP | QUIET):
                     break
+            if not called and not offered and CALLING.search(said) and (target := call_target(turn, context, p) or (
+                    {"name": guardian(p)} if re.search(re.escape(guardian(p, True)) + "|" + re.escape(guardian(p)), said, re.I) else None)):
+                # it SAID it is calling but emitted no call: never leave that hanging. Asked -> dial; else ask first.
+                ok = asked_to_call(turn)
+                if not ok:
+                    q = ToolCall(_id(), "confirm", {"question": lines["call_confirm"].format(name=target["name"])})
+                    yield q
+                    ok = bool((r := await self._wait(q)).ok and r.data.get("confirmed"))
+                if ok:
+                    call = ToolCall(_id(), "call_contact", target)
+                    yield call
+                    await self._wait(call)
+                    did.append("call_contact")
+                    called = offered = True
             if emergency and not offered and (son := guardian(p)):  # offer the call, never place it unasked
                 q = ToolCall(_id(), "confirm", {"question": lines["call_confirm"].format(name=guardian(p, lang_key(turn.lang) == "hi-IN"))})
                 yield q

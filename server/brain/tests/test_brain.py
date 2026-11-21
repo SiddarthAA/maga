@@ -55,7 +55,7 @@ def test_chunks_and_asked_call(monkeypatch):
         yield ToolCall("c1", "call_contact", {"name": "Ravi"})
     scripted(monkeypatch, fn)
     b = brain()
-    out = run(b, "auto", says_yes(True), text="Call Ravi")  # she asked: no confirm
+    out = run(b, "auto", says_yes(True), text="Ravi wanted to talk, please call him")  # she asked: no confirm
     assert out == ["अम्मा, अभी रवि को कॉल कर रहा हूँ।", "ठीक है", ToolCall("c1", "call_contact", {"name": "Ravi"})]
     assert len(b.history["s1"]) == 2
 
@@ -365,10 +365,15 @@ def test_hindi_is_devanagari_and_tone(monkeypatch):
     assert run(brain(), "auto", says_yes(True), text="any news?") == ["रवि का वीडियो व्हाट्सऐप पर आया है।"]
     b = brain()
 
-    async def en():  # English replies are left alone
+    async def en(reply):  # by script: a Hindi reply to an English turn still gets the net; an English reply is left alone
+        monkeypatch.setattr(B.llm, "stream", lambda *a, **k: _one(reply))
         t = Turn("maga", "amma", "s1", "any news?", "en-IN", 0)
         return [x async for x in b.respond(t, ContextPack(), "auto", Verdict("safe"))]
-    assert asyncio.run(en()) == ["Ravi का video WhatsApp पर आया है।"]
+
+    async def _one(x):
+        yield x
+    assert asyncio.run(en("Ravi का video WhatsApp पर आया है, Amma।")) == ["रवि का वीडियो व्हाट्सऐप पर आया है, माँ।"]
+    assert asyncio.run(en("Ravi sent a video on WhatsApp, Amma.")) == ["Ravi sent a video on WhatsApp, Amma."]
 
 
 SITUATION = ContextPack([ContextItem("media: YouTube 'Hanuman Chalisa' paused", "situation", "situation", 1.0),
@@ -828,3 +833,31 @@ def test_ride_only_when_enabled(monkeypatch):
     assert B.wants_ride(Turn("maga", "amma", "s", "Take me home", "hi-IN", 0)) and \
         B.wants_ride(Turn("maga", "amma", "s", "x", "hi-IN", 0, "डॉक्टर साहब के पास जाना है, गाड़ी बुला दो"))
     assert not B.wants_ride(Turn("maga", "amma", "s", "Where is the nearest temple?", "hi-IN", 0))
+
+
+def test_explicit_call_dials_by_rule_and_never_just_says_so(monkeypatch):
+    people = ContextPack([ContextItem("Siddarth is her son, phone +91 99999 00001, aliases सिद्धार्थ", "person", "p1", 1.0),
+                          ContextItem("Dr. Sharma is her doctor, phone +91 80 2345 6789", "person", "p2", 1.0)])
+
+    def fn(model, tools, force, msgs):
+        raise AssertionError("an explicit call needs no model")
+        yield
+    scripted(monkeypatch, fn)
+    for text, native, want in (("Please call Siddarth.", "", {"name": "Siddarth", "number": "+91 99999 00001"}),
+                               ("Please call Siddharth now", "", {"name": "Siddharth"}),
+                               ("Call the doctor", "", {"name": "Dr. Sharma", "number": "+91 80 2345 6789"}),
+                               ("Call Siddarth", "सिद्धार्थ को फ़ोन लगाओ", {"name": "Siddarth", "number": "+91 99999 00001"})):
+        out = _go(brain(), text, native, "auto", people, lambda c: ToolResult(c.id, True))
+        assert names(out) == ["say", "call_contact"] and out[1].args == want, (text, out)
+    assert B.call_target(Turn("maga", "amma", "s", "Call a cab to the temple", "hi-IN", 0), people, B.persona("maga")) is None
+    # the model SAYS it is calling but emits no call_contact: the brain dials (she asked) instead of leaving it hanging
+    monkeypatch.setattr(B, "call_target", lambda turn, context, p: None)  # pretend the rule route missed it
+    monkeypatch.setenv("MAGA_GUARDIAN", "Siddarth")
+    monkeypatch.setenv("MAGA_GUARDIAN_HI", "सिद्धार्थ")
+
+    def says_only(model, tools, force, msgs):
+        if model == "fast" and len(msgs) == 1:
+            yield "मैं सिद्धार्थ को कॉल कर रहा हूँ, Amma."
+    scripted(monkeypatch, says_only)
+    out = _go(brain(), "Could you ring my boy Siddarth for me", "", "auto", people, lambda c: ToolResult(c.id, True))
+    assert names(out)[-1] == "call_contact" and out[-1].args == {"name": "Siddarth"} and out[0] == "मैं सिद्धार्थ को कॉल कर रहा हूँ, माँ.", out
