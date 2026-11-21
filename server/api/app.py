@@ -7,7 +7,10 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
+import secrets
 import time
+import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -557,7 +560,96 @@ async def summary_now(tenant: str, send: bool = True):
     return {"guardians": await proactive.summary(app.state.v, tenant, send)}
 
 
+# --- pairing: the son's web app shows a QR, the parent's phone scans it once (DECISIONS 44) -----------
+
+PAIR_TTL_S = 600
+
+
+class ClaimIn(BaseModel):
+    code: str
+
+
+@app.post("/v1/tenants/{tenant}/users/{user}/pair")
+def pair(tenant: str, user: str):
+    get_user(tenant, user)
+    now = time.time()
+    with store.db() as c:
+        c.execute("delete from pair_codes where expires_at<?", (now,))
+    while store.one("select code from pair_codes where code=?", code := f"{secrets.randbelow(10 ** 6):06d}"):
+        pass
+    store.insert("pair_codes", code=code, tenant=tenant, user=user, expires_at=now + PAIR_TTL_S)
+    host = os.environ.get("PUBLIC_HOST", "127.0.0.1:8700")
+    q = urllib.parse.urlencode({"host": host, "tenant": tenant, "user": user, "code": code})
+    return {"code": code, "expires_at": now + PAIR_TTL_S, "qr_payload": f"maga://pair?{q}"}
+
+
+@app.post("/v1/pair/claim")
+def pair_claim(c: ClaimIn):
+    """One-time: a code works once, for 10 minutes."""
+    # ponytail: no attempt limit on the 6-digit code; add one if the backend is ever exposed beyond adb reverse / LAN
+    row = store.one("select * from pair_codes where code=? and claimed_at is null and expires_at>?", c.code.strip(), time.time())
+    if not row:
+        raise HTTPException(404, "code not found or expired")
+    store.update("pair_codes", {"code": row["code"]}, claimed_at=time.time())
+    u = get_user(row["tenant"], row["user"])
+    return {"tenant": row["tenant"], "user": u["id"], "name": u["name"], "lang": u["lang"], "mode": u["mode"]}
+
+
+# --- memory view: the son sees and edits what Maga remembers (context's list/forget API) ------------
+
+@app.get("/v1/tenants/{tenant}/users/{user}/memory")
+async def memory(tenant: str, user: str, kind: str | None = None, q: str | None = None, limit: int = 100):
+    get_user(tenant, user)
+    f = getattr(app.state.v.engine, "list_facts", None)
+    if not callable(f):
+        raise HTTPException(503, "the context engine can't list memory yet")
+    r = f(tenant, user, kind=kind, q=q, limit=limit)
+    return await r if inspect.isawaitable(r) else r
+
+
+@app.delete("/v1/tenants/{tenant}/users/{user}/memory/{fid}")
+async def forget_memory(tenant: str, user: str, fid: str):
+    get_user(tenant, user)
+    f = getattr(app.state.v.engine, "forget_fact", None)
+    if not callable(f):
+        raise HTTPException(503, "the context engine can't forget single facts yet")
+    r = f(tenant, user, int(fid) if fid.isdigit() else fid)
+    if not (await r if inspect.isawaitable(r) else r):
+        raise HTTPException(404, "fact not found")
+    return {"ok": True}
+
+
+# --- letters: every daily summary that was sent ---------------------------------------------
+
+@app.get("/v1/tenants/{tenant}/summaries")
+def summaries(tenant: str, since: float = 0, guardian: str | None = None):
+    if guardian:
+        return store.rows("select * from summaries where tenant=? and ts>? and guardian=? order by ts", tenant, since, guardian)
+    return store.rows("select * from summaries where tenant=? and ts>? order by ts", tenant, since)
+
+
 # --- experts (DECISIONS 40-42; the experts session owns server/experts) --------------------
+
+@app.get("/v1/experts")
+async def list_experts():
+    """[{name, title, goal, built, sources, tools}] from the expert cards."""
+    try:
+        import experts
+        cards = await asyncio.to_thread(experts.list)
+    except (ImportError, AttributeError):
+        return []
+    out = []
+    for c in cards:
+        extra = {}
+        if not ("sources" in c and "tools" in c) and callable(getattr(experts, "load_card", None)):
+            try:
+                card = experts.load_card(c["name"])
+                extra = {"sources": [s.get("type", s) if isinstance(s, dict) else s for s in card.get("sources") or []],
+                         "tools": card.get("tools") or []}
+            except Exception:
+                extra = {}
+        out.append({"sources": [], "tools": [], **c, **extra})
+    return out
 
 class AskIn(BaseModel):
     question: str

@@ -25,6 +25,10 @@ create table if not exists users(
   role text not null check(role in ('elder','guardian')), lang text not null default 'hi-IN',
   mode text not null default 'instruct' check(mode in ('instruct','auto')), household text not null default 'home',
   aliases text not null default '[]', primary key(tenant, id));
+create table if not exists pair_codes(
+  code text primary key, tenant text not null, user text not null, expires_at real not null, claimed_at real);
+create table if not exists summaries(
+  id integer primary key, tenant text not null, guardian text not null, text text not null, ts real not null);
 create table if not exists doses(
   id integer primary key, tenant text not null, user text not null, medication text not null,
   status text not null check(status in ('taken','missed')), slot text not null default '', ts real not null);
@@ -142,6 +146,7 @@ def add_alert(tenant: str, user: str, severity: str, text: str, notify: bool = T
 def settings(tenant: str, user: str) -> dict:
     out = {r["key"]: r["value"] for r in rows("select key, value from settings where tenant=? and user=?", tenant, user)}
     u = one("select mode from users where tenant=? and id=?", tenant, user)
+    out.setdefault("experts_enabled", ["health"])  # DECISIONS 47: the son toggles experts per parent; health on by default
     return {**out, "mode": u["mode"]} if u else out
 
 
