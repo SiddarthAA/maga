@@ -485,9 +485,13 @@ class LLMBrain:
 
     async def _screen(self, out: dict, settle: bool = False, want: str | None = None):
         """Yield read_screen; the screen dict (or None) lands in out['screen']. settle=True (after a tap or an app launch)
-        re-reads every 0.6 s while the screen is still in transition: app '' or under 3 nodes, or not yet the app we opened."""
+        re-reads every 0.6 s while the screen is still in transition: app '' or under 3 nodes, or not yet the app we opened.
+        Capped at ~3 s (an app launch) / ~1.8 s (after a tap) in total, since one read takes ~1.4 s on the Pixel."""
+        t0, cap = perf_counter(), 3.0 if want else 1.8
         for i in range(6 if want else 4 if settle else 1):
             if i:
+                if perf_counter() - t0 + 0.6 > cap:
+                    return
                 await asyncio.sleep(0.6)
             call = ToolCall(_id(), "read_screen", {})
             yield call
@@ -512,7 +516,12 @@ class LLMBrain:
             yield lines["opening"].format(app=t[1])
             call = ToolCall(_id(), "open_app", {"package": t[0]})
             yield call
-            await self._wait(call)
+            r = await self._wait(call)
+            if not r.ok:  # blocked by the family's allowlist, or it didn't launch: say so and stop; never poll for it
+                err = str(r.data.get("error", ""))
+                yield lines["app_blocked" if re.search(r"block|family|allow|permi", err, re.I) else "app_failed"].format(app=t[1])
+                steps.update(screen=None, stop=f"open_app {t[0]} failed: {err or 'no reason'}")
+                return
             async for x in self._screen(steps, settle=True, want=t[0]):
                 yield x
 
@@ -524,6 +533,9 @@ class LLMBrain:
         out.update(ok=False, why="step budget used up")
         async for x in self._start(turn, goal, app, p, steps):
             yield x
+        if steps.get("stop"):
+            out["why"] = steps["stop"]
+            return
         for step in range(1, BUDGET + 1):
             if step > 1:  # after an action the next screen may still be loading
                 async for x in self._screen(steps, settle=True):
@@ -596,6 +608,9 @@ class LLMBrain:
         out.update(ok=False, why="step budget used up")
         async for x in self._start(turn, goal, app, p, steps):
             yield x
+        if steps.get("stop"):
+            out["why"] = steps["stop"]
+            return
         for step in range(1, BUDGET + 1):
             s = steps["screen"]
             if s is None:

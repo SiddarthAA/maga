@@ -263,3 +263,30 @@ def test_silent_action_gets_one_line_first(monkeypatch):
     scripted(monkeypatch, fn)
     out = run(brain(), "auto", says_yes(True), text="Play bhajans")
     assert out == ["भजन लगा रहा हूँ, अम्मा।", ToolCall("y", "play_youtube", {"query": "morning bhajan"})], out
+
+
+def test_blocked_app_stops_the_guide(monkeypatch):
+    def fn(model, tools, force, msgs):
+        raise AssertionError("no model call after a blocked open_app")
+        yield
+    scripted(monkeypatch, fn)
+    t = Turn("maga", "amma", "s1", "How do I turn off WiFi in Settings?", "hi-IN", 0, "सेटिंग्स में वाईफाई कैसे बंद करूँ?")
+    for mode, err, line in (("instruct", "blocked by family settings", "इजाज़त"), ("auto", "launch failed", "नहीं खुल पाया")):
+        b = brain()
+
+        def dev(c):
+            if c.name == "open_app":
+                return ToolResult(c.id, False, {"error": err})
+            return ToolResult(c.id, True, MAGA_HOME if c.name == "read_screen" else {})
+
+        async def go():
+            out = []
+            async for x in b.respond(t, ContextPack(), mode, Verdict("safe")):
+                out.append(x)
+                if isinstance(x, ToolCall):
+                    b.tool_result("s1", dev(x))
+            return out
+        out = asyncio.run(go())
+        seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+        assert seq[:3] == ["read_screen", "चलिए Settings खोलते हैं, अम्मा।", "open_app"] and len(seq) == 4, seq
+        assert line in seq[3]  # one line, no read_screen polling after the failed launch
