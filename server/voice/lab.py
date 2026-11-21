@@ -57,7 +57,11 @@ EL_VOICES = {  # premade, name -> id
     "alice": "Xb7hH8MSUJpSbSDYk0k2", "matilda": "XrExE9yKIg1WjnnlVkGX", "bella": "hpp4J3VqNfWAUOO0d1Us",
 }
 EL_FEMALE = {"sarah", "alice", "matilda", "bella"}
-FEMALE = set(V3_FEMALE) | set(V4_FEMALE) | EL_FEMALE
+
+# --- Gemini 3.8 Flash TTS through treg.to (worst-case fallback; ~$0.0034 a line, no streaming through the CLI) ----
+GEM_SON, GEM_DAUGHTER = ["Achird", "Iapetus", "Umbriel", "Charon"], ["Sulafat", "Vindemiatrix"]
+GEM_STYLE = "gentle, warm, calm, unhurried and clear, like a caring {who} talking to an elderly mother; never breathy"
+FEMALE = set(V3_FEMALE) | set(V4_FEMALE) | EL_FEMALE | set(GEM_DAUGHTER)
 
 
 def persona(voice: str) -> str:
@@ -92,6 +96,8 @@ BATCHES = {
     # ElevenLabs: every premade voice x the Hindi-capable models on the greeting
     "el-screen": lambda: el_jobs(["eleven_v4", "eleven_multilingual_v2", "eleven_v3"], list(EL_VOICES), ["s1"]),
     "el-fast": lambda: el_jobs(["eleven_v4_turbo", "eleven_flash_v2_5"], list(EL_VOICES), ["s1"]),
+    "gemini": lambda: [job("gemini", "gemini-3.8-flash-tts", v, sid, style="son" if v in GEM_SON else "daughter")
+                       for v in GEM_SON + GEM_DAUGHTER for sid in ("s1", "s2", "s5")],
 }
 
 
@@ -112,9 +118,16 @@ def sweep_sarvam():
     return out
 
 
-def el_full():
-    return [job("elevenlabs", r["model"], r["voice_name"], sid, **r["settings"])
-            for p in ("son", "daughter") for r in top("elevenlabs", p, 2) for sid in ("s2", "s3", "s4", "s5", "s2mix")]
+def el_full():  # the leading ElevenLabs voices (one model each) on the remaining lines
+    out = []
+    for p, n in (("son", 3), ("daughter", 2)):
+        seen = set()
+        for r in top("elevenlabs", p, 12):
+            if r["voice_name"] in seen or len(seen) == n:
+                continue
+            seen.add(r["voice_name"])
+            out += [job("elevenlabs", r["model"], r["voice_name"], sid, **r["settings"]) for sid in ("s2", "s3", "s4", "s5", "s2mix")]
+    return out
 
 
 def sweep_el():
@@ -178,6 +191,26 @@ async def eleven(http, j, text):
     return bytes(out), first - t0, time.perf_counter() - t0, f"{len(text) * EL_MULT[j['model']]:.0f} EL credits"
 
 
+async def gemini(j, text):
+    who = j["settings"]["style"]
+    req = {"contents": [{"parts": [{"text": text, "speechMetadata": {"style": GEM_STYLE.format(who=who)}}]}],
+           "generationConfig": {"responseModalities": ["AUDIO"],
+                                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": j["voice"]}}}}}
+    t0 = time.perf_counter()
+    p = await asyncio.create_subprocess_exec(
+        "treg", "call", "google-ai.voice-gen.gemini-3-8-flash-tts", "--method", "POST", "--query", "model=gemini-3.8-flash-tts",
+        "--data", json.dumps(req, ensure_ascii=False), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    out, err = await p.communicate()
+    total = time.perf_counter() - t0
+    data = json.loads(out)["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+    import base64
+    import subprocess
+    mp3 = subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-b:a", "96k", "-f", "mp3", "-"], input=base64.b64decode(data),
+                         capture_output=True, check=True).stdout
+    cost = next((ln.split("charged ")[1].split()[0] for ln in err.decode().splitlines() if "charged" in ln), "?")
+    return mp3, total, total, f"{cost} via treg (no streaming through the CLI: ttfb = total)"
+
+
 async def run(jobs: list[dict]):
     entries = load()
     todo = []
@@ -189,7 +222,7 @@ async def run(jobs: list[dict]):
     from sarvamai import AsyncSarvamAI
     sv = AsyncSarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"])
     el = httpx.AsyncClient(timeout=60, headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "")})
-    gates = {"sarvam": asyncio.Semaphore(3), "elevenlabs": asyncio.Semaphore(2)}  # EL free tier: 2 concurrent
+    gates = {"sarvam": asyncio.Semaphore(3), "elevenlabs": asyncio.Semaphore(2), "gemini": asyncio.Semaphore(3)}  # EL free: 2
     pace = {"sarvam": 60 / 50}  # stay under Sarvam's 60 requests/min
     last = {"sarvam": 0.0}
     done, made = 0, {}
@@ -203,7 +236,8 @@ async def run(jobs: list[dict]):
                 last[j["provider"]] = time.monotonic() + max(0, wait)
                 await asyncio.sleep(max(0, wait))
             try:
-                audio, ttfb, total, cost = await (sarvam(sv, j, text) if j["provider"] == "sarvam" else eleven(el, j, text))
+                audio, ttfb, total, cost = await {"sarvam": lambda: sarvam(sv, j, text), "elevenlabs": lambda: eleven(el, j, text),
+                                                  "gemini": lambda: gemini(j, text)}[j["provider"]]()
             except Exception as e:
                 print(f"FAIL {j['id']}: {str(e)[:160]}", flush=True)
                 return

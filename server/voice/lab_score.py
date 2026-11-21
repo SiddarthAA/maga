@@ -129,7 +129,7 @@ def rank():
                "hnr_db": mean([m["hnr_db"] for m in ms if m.get("hnr_db") is not None]),
                "f0_hz": mean([m["f0_hz"] for m in ms if m.get("f0_hz") is not None]),
                "cps": mean([m["chars_per_s"] for m in ms if m.get("chars_per_s")]),
-               "ttfb_ms": round(statistics.median(e["ttfb_ms"] for e in es)), "notes": c.get("notes", [])[:4]}
+               "ttfb_ms": round(statistics.median(t)) if (t := [e["ttfb_ms"] for e in es if e.get("ttfb_ms")]) else None, "notes": c.get("notes", [])[:4]}
         # judged fit (0-1, relative to its group), minus breathiness, plus the final round, gated by intelligibility
         row["score"] = round(10 * (row["fit"] or 0) - 4 * (row["breathy"] or 0) + 5 * (row["final_fit"] or 0)
                              + 10 * ((row["stt_sim"] or 0.8) - 0.8), 2)
