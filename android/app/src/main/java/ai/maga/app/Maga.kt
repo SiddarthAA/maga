@@ -43,13 +43,14 @@ data class Ask(val id: String, val question: String, val reminder: Boolean = fal
     /** (header or null, yes, no) in her current language. */
     fun labels(lang: String): Triple<String?, String, String> {
         val en = lang.startsWith("en")
-        return if (reminder) Triple((if (en) "Medicine time" else "दवाई का समय") + if (item.isNotBlank()) ": $item" else "",
-            if (en) "Yes, taken" else "हाँ, ले ली", if (en) "Not yet" else "अभी नहीं")
+        return if (reminder) Triple(if (en) "Medicine time" else "दवाई का समय",   // the card shows the medicine itself, large
+            if (en) "Yes, taken" else "हाँ, ले ली", if (en) "Later" else "बाद में")
         else Triple(null, if (en) "Yes" else "हाँ", if (en) "No" else "नहीं")
     }
 }
 
-const val WARM = 0xFFFFF1D0.toInt()   // reminder card
+/** A scam warning or an emergency, shown full screen until she taps OK. */
+data class Urgent(val kind: String, val text: String, val say: String = "")
 
 /** Process-wide session: config, UI state, the WebSocket, mic and speaker. */
 @SuppressLint("StaticFieldLeak")
@@ -109,6 +110,7 @@ object Maga {
     val modeFlow = MutableStateFlow("instruct")
     val lang = MutableStateFlow("hi-IN")        // language of the latest transcript/say: labels follow it
     val ask = MutableStateFlow<Ask?>(null)
+    val urgent = MutableStateFlow<Urgent?>(null)
     val screen = MutableStateFlow<Screen>(Screen.Home)
     val alerts = MutableStateFlow<List<JSONObject>>(emptyList())
     @Volatile var foreground = false            // MainActivity resumed
@@ -181,6 +183,7 @@ object Maga {
             }
             "say" -> {   // backend sends the full reply so far, so replace
                 said.value = o.optString("text")
+                urgent.value?.let { u -> if (u.say.isBlank()) urgent.value = u.copy(say = said.value) }   // Maga's own calm words
                 o.optString("lang").takeIf { it.isNotBlank() }?.let { lang.value = it }
                 // unsolicited speech (she isn't in a conversation) is a guardian warning
                 MagaA11yService.instance?.caption(said.value, unsolicited = !talking)
@@ -190,7 +193,19 @@ object Maga {
             "state" -> onState(o)
             "tool" -> Tools.run(o.optString("id"), o.optString("name"), o.optJSONObject("args") ?: JSONObject())
             "confirm" -> showAsk(o.optString("id"), o.optString("question"), o.optString("kind"), o.optString("medication"))
-            "alert" -> alerts.value = listOf(o) + alerts.value
+            "alert" -> {
+                alerts.value = listOf(o) + alerts.value
+                val text = o.optString("text")
+                val kind = when {
+                    text.contains("emergency", true) -> "emergency"
+                    text.contains("scam", true) -> "scam"
+                    else -> null
+                }
+                if (o.optString("severity") == "critical" && kind != null) {
+                    urgent.value = Urgent(kind, text)
+                    if (!foreground) bringToFront()
+                }
+            }
             else -> Log.i(TAG, "unhandled ${o.optString("type")}")
         }
     }

@@ -13,6 +13,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,15 @@ import kotlinx.coroutines.delay
 fun hindiName(n: String): String = mapOf("amma" to "अम्मा", "appa" to "अप्पा", "maa" to "माँ", "papa" to "पापा",
     "dadi" to "दादी", "nani" to "नानी", "dada" to "दादा", "nana" to "नाना")[n.trim().lowercase()] ?: n
 
+/**
+ * Is our accessibility service on? Asked from AccessibilityManager's enabled list, because the service's own
+ * `instance` can be null in this process while the system has it bound (that showed 'चालू करें' when it was on).
+ */
+fun a11yOn(ctx: android.content.Context): Boolean = MagaA11yService.instance != null ||
+    ctx.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        .getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        .any { it.resolveInfo.serviceInfo.packageName == ctx.packageName }
+
 private fun pairUri(text: String?): Uri? = text?.takeIf { it.startsWith("maga://pair") }?.let(Uri::parse)
 
 fun startPairing(uri: Uri) {
@@ -76,11 +86,13 @@ fun PairScreen() {
     LaunchedEffect(Unit) { if (!camOk) ask.launch(Manifest.permission.CAMERA) }
 
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("मगा", fontSize = 40.sp, fontWeight = FontWeight.Black, color = Ink)
-        Text("सिद्धार्थ ने मगा भेजा है।\nQR स्कैन कीजिए।", fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = Ink, lineHeight = 42.sp)
-        Text("Siddarth sent you Maga. Scan the QR code on his screen.", fontSize = 18.sp, color = Muted)
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
-            if (busy) Text("जुड़ रहा है…", color = Color.White, fontSize = 28.sp)
+        Text("नमस्ते!", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Indigo)
+        Text("सिद्धार्थ ने आपके लिए मगा भेजा है।", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Indigo, lineHeight = 40.sp)
+        Text("उनके फ़ोन पर जो QR है, उसके सामने यह फ़ोन रखिए।", fontSize = 24.sp, color = Indigo, lineHeight = 32.sp)
+        Text("Hold this phone up to the QR code on Siddarth's screen.", fontSize = 20.sp, color = MutedInk)
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(28.dp)).background(Indigo).border(4.dp, Marigold, RoundedCornerShape(28.dp)),
+            contentAlignment = Alignment.Center) {
+            if (busy) Text("जुड़ रहा है…", color = Paper, fontSize = 30.sp)
             else if (camOk) AndroidView({ c ->
                 PreviewView(c).also { pv ->
                     val reader = MultiFormatReader().apply { setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE))) }
@@ -104,7 +116,7 @@ fun PairScreen() {
                     }, ContextCompat.getMainExecutor(c))
                 }
             }, Modifier.fillMaxSize())
-            else Text("कैमरा की अनुमति चाहिए", color = Color.White, fontSize = 24.sp)
+            else Text("कैमरा चालू करने की अनुमति दीजिए", color = Paper, fontSize = 24.sp)
         }
     }
 }
@@ -125,7 +137,7 @@ fun OnboardScreen() {
             { ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
             { mic.launch(Manifest.permission.RECORD_AUDIO) }),
         Step("स्क्रीन मदद", "Accessibility", "ताकि मगा स्क्रीन पर बता सके कहाँ दबाना है।", "So Maga can point at what to tap.",
-            { MagaA11yService.instance != null }, { go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }),
+            { a11yOn(ctx) }, { go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }),
         Step("सूचनाएँ", "Notification access", "ताकि मगा धोखे वाले मैसेज पहचान सके।", "So Maga can catch scam messages.",
             { Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")?.contains(ctx.packageName) == true },
             { go(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }),
@@ -133,25 +145,27 @@ fun OnboardScreen() {
             { Settings.canDrawOverlays(ctx) }, { go(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }),
     )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("नमस्ते ${hindiName(Maga.name)}!", fontSize = 36.sp, fontWeight = FontWeight.Black, color = Ink)
-        Text("बस चार चीज़ें चालू करनी हैं।", fontSize = 24.sp, color = Ink)
-        Text("Four quick settings. You can skip any of them.", fontSize = 16.sp, color = Muted)
+        Text("नमस्ते, ${hindiName(Maga.name)}", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Indigo)
+        Text("मगा के लिए बस चार चीज़ें चालू करनी हैं।", fontSize = 26.sp, color = Indigo, lineHeight = 34.sp)
+        Text("Four quick settings. Each one can wait.", fontSize = 20.sp, color = MutedInk)
         tick.let { _ ->
             steps.forEach { s ->
                 val ok = s.done()
-                Column(Modifier.fillMaxWidth().background(if (ok) Color(0xFFE5F2E5) else Color.White, RoundedCornerShape(20.dp)).padding(18.dp),
+                Column(Modifier.fillMaxWidth().background(if (ok) Tulsi.copy(alpha = 0.10f) else Paper, RoundedCornerShape(18.dp))
+                    .border(1.dp, if (ok) Tulsi.copy(alpha = 0.35f) else Stone, RoundedCornerShape(18.dp)).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (ok) "✓  ${s.hi}" else s.hi, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (ok) Color(0xFF2E7D32) else Ink)
-                    Text(s.why, fontSize = 20.sp, color = Ink)
-                    Text("${s.en}: ${s.whyEn}", fontSize = 15.sp, color = Muted)
+                    Text(if (ok) "✓  ${s.hi}" else s.hi, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = if (ok) Tulsi else Indigo)
+                    Text(s.why, fontSize = 24.sp, color = Indigo, lineHeight = 32.sp)
+                    Text("${s.en}: ${s.whyEn}", fontSize = 20.sp, color = MutedInk)
                     if (!ok) Row {
-                        BigButton("चालू करें", Color(0xFFE8590C), Modifier.weight(1f)) { s.open() }
+                        BigButton("चालू करें", Marigold, Modifier.weight(1f)) { s.open() }
                     }
                 }
             }
         }
         Spacer(Modifier.height(4.dp))
-        BigButton("शुरू करें", Color(0xFF2E7D32), Modifier.fillMaxWidth()) { Maga.screen.value = Screen.Home }
-        TextButton({ Maga.screen.value = Screen.Home }, Modifier.align(Alignment.CenterHorizontally)) { Text("बाद में  (Skip)", fontSize = 18.sp, color = Muted) }
+        val all = tick.let { steps.all { it.done() } }
+        if (all) BigButton("शुरू करें", Marigold, Modifier.fillMaxWidth().height(96.dp)) { Maga.screen.value = Screen.Home }
+        else QuietButton("बाद में करेंगे", Modifier.fillMaxWidth()) { Maga.screen.value = Screen.Home }
     }
 }

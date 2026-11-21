@@ -324,7 +324,7 @@ fun FamilyScreen() {
                 Field(host, "Server host:port", Modifier.weight(1f)) { host = it.trim() }
                 TextButton({ Maga.host = host; tick++ }) { Text("Save") }
             }
-            Text("Screen helper (accessibility): ${if (MagaA11yService.instance != null) "on" else "off"}", color = Ink)
+            Text("Screen helper (accessibility): ${if (a11yOn(ctx)) "on" else "off"}", color = Ink)
             TextButton({ ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("Open accessibility settings") }
             TextButton({ ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("Open notification access") }
         }

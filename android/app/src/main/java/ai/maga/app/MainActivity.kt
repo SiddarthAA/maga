@@ -31,6 +31,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -73,6 +74,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -92,13 +94,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-val Cream = Color(0xFFFFF8EE)
-val Ink = Color(0xFF1B1B1B)
-val Muted = Color(0xFF5D5348)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,7 +115,7 @@ class MainActivity : ComponentActivity() {
         // the mic service can only start from the foreground; once up, it also listens for "Hey Maga"
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
             startForegroundService(Intent(this, VoiceService::class.java))
-        setContent { MaterialTheme { App() } }
+        setContent { MagaTheme { App() } }
         val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(light, light)  // dark icons on the cream background
     }
@@ -131,11 +133,12 @@ class MainActivity : ComponentActivity() {
         i.data?.takeIf { it.scheme == "maga" && it.host == "pair" }?.let { startPairing(it); return }   // QR link opened directly
         i.getStringExtra("host")?.let { Maga.host = it }
         i.getStringExtra("user")?.let { Maga.USER = it }
+        when (i.getStringExtra("screen")) { "pair" -> Maga.screen.value = Screen.Pair; "onboard" -> Maga.screen.value = Screen.Onboard; "home" -> Maga.screen.value = Screen.Home }
         if (i.getBooleanExtra("fakemedia", false)) fakeMedia()
-        i.getStringExtra("wakepcm")?.let { f -> Maga.mic.inject = java.io.File(getExternalFilesDir(null), f).inputStream() }
+        i.getStringExtra("wakepcm")?.let { f -> Maga.mic.inject = runCatching { java.io.File(getExternalFilesDir(null), f).inputStream() }.getOrNull() }
         i.getStringExtra("pcm")?.let { f ->
             Maga.listen()
-            Maga.mic.inject = java.io.File(getExternalFilesDir(null), f).inputStream()
+            Maga.mic.inject = runCatching { java.io.File(getExternalFilesDir(null), f).inputStream() }.getOrNull()
         }
         i.getStringExtra("tool")?.let { t ->
             val o = JSONObject(t)
@@ -165,8 +168,9 @@ class MainActivity : ComponentActivity() {
 fun App() {
     val screen by Maga.screen.collectAsState()
     val ask by Maga.ask.collectAsState()
+    val urgent by Maga.urgent.collectAsState()
     BackHandler(screen != Screen.Home && screen != Screen.Pair) { Maga.screen.value = Screen.Home }
-    Box(Modifier.fillMaxSize().background(Cream).safeDrawingPadding()) {
+    Box(Modifier.fillMaxSize().background(Cotton).safeDrawingPadding()) {
         when (val s = screen) {
             Screen.Home -> ElderScreen()
             is Screen.Photos -> PhotosScreen(s.person)
@@ -175,18 +179,32 @@ fun App() {
             Screen.Pair -> PairScreen()
             Screen.Onboard -> OnboardScreen()
         }
+        urgent?.let { UrgentScreen(it) }
         ask?.let { AskCard(it) }
     }
 }
 
-// ---- elder screen ----------------------------------------------------------------------------
+// ---- elder screen: one greeting, one button, what was said -----------------------------------
 
-private fun label(s: String) = when (s) {
-    "listening" -> "सुन रहा हूँ…" to "Listening"
-    "thinking" -> "सोच रहा हूँ…" to "Thinking"
-    "speaking" -> "बोल रहा हूँ" to "Tap to stop"
-    "acting" -> "कर रहा हूँ…" to "Doing it"
-    else -> "बात करने के लिए दबाएँ" to "Tap to talk"
+/** (what the button is doing, what she can do now) in her language. */
+private fun label(s: String, en: Boolean): Pair<String, String> = when (s) {
+    "listening" -> if (en) "Listening…" to "Speak now" else "सुन रहा हूँ…" to "बोलिए"
+    "thinking" -> if (en) "Thinking…" to "" else "सोच रहा हूँ…" to ""
+    "speaking" -> if (en) "Maga is speaking" to "Tap to stop" else "मगा बोल रहा है" to "रोकने के लिए दबाइए"
+    "acting" -> if (en) "Doing it…" to "" else "कर रहा हूँ…" to ""
+    else -> if (en) "Tap to talk" to "or say “Hey Maga”" else "बोलने के लिए दबाइए" to "या कहिए “हे मगा”"
+}
+
+private fun greeting(en: Boolean): String {
+    val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    val name = if (en) Maga.name else hindiName(Maga.name)
+    val hello = when (h) {
+        in 4..11 -> if (en) "Good morning" else "सुप्रभात"
+        in 12..16 -> if (en) "Good afternoon" else "नमस्ते"
+        in 17..20 -> if (en) "Good evening" else "शुभ संध्या"
+        else -> if (en) "Hello" else "नमस्ते"
+    }
+    return "$hello, $name"
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -195,36 +213,47 @@ fun ElderScreen() {
     val status by Maga.status.collectAsState()
     val heard by Maga.heard.collectAsState()
     val said by Maga.said.collectAsState()
-    val mode by Maga.modeFlow.collectAsState()
     val online by Maga.connected.collectAsState()
+    val en = Maga.lang.collectAsState().value.startsWith("en")
     var pin by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            // long-press the name to open the family side
-            Text("मगा", fontSize = 40.sp, fontWeight = FontWeight.Black, color = Ink,
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth()) {
+            // long-press the greeting to open the family side
+            Text(greeting(en), fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Indigo, lineHeight = 48.sp,
                 modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { pin = true }))
-            Spacer(Modifier.weight(1f))
-            Box(Modifier.size(14.dp).clip(CircleShape).background(if (online) Color(0xFF2E7D32) else Color(0xFFC62828)))
-            Spacer(Modifier.width(10.dp))
-            val en = Maga.lang.collectAsState().value.startsWith("en")
-            Text(if (mode == "auto") (if (en) "I'll do it" else "मैं कर दूँगा") else (if (en) "I'll guide you" else "मैं बताऊँगा"), fontSize = 18.sp, color = Muted,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFF1E4D3)).padding(horizontal = 14.dp, vertical = 6.dp))
+            Text(SimpleDateFormat("EEEE, d MMMM", if (en) Locale.ENGLISH else Locale("hi", "IN")).format(Date()), fontSize = 22.sp, color = MutedInk)
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).clip(CircleShape).background(if (online) Tulsi else Sindoor))
+                Spacer(Modifier.width(10.dp))
+                Text(if (online) (if (en) "Maga is connected" else "मगा जुड़ा हुआ है")
+                     else (if (en) "No internet right now. I'll keep trying." else "अभी इंटरनेट नहीं मिल रहा। मैं कोशिश कर रहा हूँ।"),
+                    fontSize = 22.sp, color = if (online) MutedInk else Sindoor)
+            }
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            if (heard.isNotBlank()) Text("“$heard”", fontSize = 26.sp, color = Muted, lineHeight = 34.sp)
-            val greet = if (Maga.lang.collectAsState().value.startsWith("en")) "Hello ${Maga.name}! I'm Maga.\nTap the button and ask me anything."
-                else "नमस्ते ${hindiName(Maga.name)}!\nमैं मगा हूँ। नीचे का बटन दबाकर कुछ भी पूछिए।"
-            Text(if (said.isBlank() && heard.isBlank()) greet else said, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
-                color = Ink, lineHeight = 44.sp)
+        // what she said and what Maga said back, large; a gentle hint when nothing has been said yet
+        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
+            if (heard.isBlank() && said.isBlank()) {
+                // instead of repeating "press the button", show what she can say
+                val she = Maga.name.lowercase() in setOf("amma", "maa", "dadi", "nani", "mummy", "aai")
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (en) "You can say:" else "आप कह ${if (she) "सकती" else "सकते"} हैं:", fontSize = 24.sp, color = MutedInk)
+                    (if (en) listOf("Call Ravi", "Play bhajans", "When is my medicine?")
+                     else listOf("रवि को फ़ोन लगाओ", "भजन लगा दो", "मेरी दवाई कब है?")).forEach {
+                        Text("“$it”", fontSize = 28.sp, fontWeight = FontWeight.Medium, color = Indigo)
+                    }
+                }
+            } else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Paper)
+                .border(1.dp, Stone, RoundedCornerShape(18.dp)).verticalScroll(rememberScrollState()).padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (heard.isNotBlank()) Text("“$heard”", fontSize = 24.sp, color = MutedInk, lineHeight = 32.sp)
+                if (said.isNotBlank()) Text(said, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Indigo, lineHeight = 40.sp)
+            }
         }
         TalkButton(status)
-        val lang by Maga.lang.collectAsState()
-        val (hi, en) = label(status).let { if (lang.startsWith("en")) it.second to it.first else it }
-        Text(hi, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
-        Text(en, fontSize = 20.sp, color = Muted)
-        Spacer(Modifier.height(12.dp))
+        val (main, sub) = label(status, en)
+        Text(main, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Indigo, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
+        Text(sub.ifBlank { " " }, fontSize = 22.sp, color = MutedInk, textAlign = TextAlign.Center)
     }
     if (pin) PinDialog(onDismiss = { pin = false }) { pin = false; Maga.screen.value = Screen.Family }
 }
@@ -234,8 +263,7 @@ fun TalkButton(status: String) {
     val t by rememberInfiniteTransition(label = "t").animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "p")
     val lvl by Maga.level.collectAsState()
     val level by animateFloatAsState(lvl, label = "lvl")
-    val color = Color(statusColor(status))
-    Canvas(Modifier.size(300.dp).pointerInput(Unit) {
+    Canvas(Modifier.size(280.dp).pointerInput(Unit) {
         detectTapGestures(onPress = {
             val t0 = System.currentTimeMillis()
             val started = Maga.press()
@@ -244,48 +272,84 @@ fun TalkButton(status: String) {
         })
     }) {
         val c = center
-        val r = size.minDimension * 0.33f
-        val wave = (sin(t * 2 * PI) .toFloat() + 1) / 2
+        val r = size.minDimension * 0.34f
+        val wave = (sin(t * 2 * PI).toFloat() + 1) / 2
         when (status) {
-            "listening" -> for (i in 0..2) {   // ripples, bigger when she's louder
-                val p = (t + i / 3f) % 1f
-                drawCircle(color.copy(alpha = (1 - p) * 0.35f), r * (1f + p * (0.25f + level * 0.6f)), c)
+            "listening" -> {   // a live level ring: the louder she speaks, the wider it opens
+                drawCircle(Marigold.copy(alpha = 0.22f), r * (1.1f + level * 0.32f), c)
+                drawCircle(Marigold, r * (1.1f + level * 0.32f), c, style = Stroke(r * 0.05f))
             }
-            "speaking" -> for (i in 0..2) drawCircle(color.copy(alpha = 0.18f), r * (1.08f + 0.1f * i + 0.06f * sin((t * 2 * PI + i).toFloat())), c)
-            "thinking" -> drawArc(color, t * 360f, 100f, false, Offset(c.x - r * 1.18f, c.y - r * 1.18f),
-                androidx.compose.ui.geometry.Size(r * 2.36f, r * 2.36f), style = Stroke(r * 0.1f))
+            "speaking" -> for (i in 0..2) {
+                val p = (t + i / 3f) % 1f
+                drawCircle(Marigold.copy(alpha = (1 - p) * 0.6f), r * (1.04f + p * 0.32f), c, style = Stroke(r * 0.06f))
+            }
+            "thinking" -> drawArc(Indigo, t * 360f, 110f, false, Offset(c.x - r * 1.16f, c.y - r * 1.16f),
+                androidx.compose.ui.geometry.Size(r * 2.32f, r * 2.32f), style = Stroke(r * 0.06f))
             "acting" -> for (i in 0..2) {
                 val a = (t + i / 3f) * 2 * PI
-                drawCircle(color, r * 0.11f, Offset(c.x + cos(a).toFloat() * r * 1.22f, c.y + sin(a).toFloat() * r * 1.22f))
+                drawCircle(Indigo, r * 0.08f, Offset(c.x + cos(a).toFloat() * r * 1.2f, c.y + sin(a).toFloat() * r * 1.2f))
             }
-            else -> drawCircle(color.copy(alpha = 0.2f), r * (1.06f + 0.06f * wave), c)
+            else -> drawCircle(Marigold.copy(alpha = 0.16f), r * (1.06f + 0.05f * wave), c)
         }
-        drawCircle(color, r, c)
-        drawCircle(Color.White, r, c, style = Stroke(r * 0.06f))
-        drawIntoCanvas { drawMic(it.nativeCanvas, c.x, c.y, r * 0.9f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)) }
+        drawCircle(Marigold, r, c)
+        drawCircle(Paper, r, c, style = Stroke(r * 0.05f))
+        drawIntoCanvas { drawMic(it.nativeCanvas, c.x, c.y, r * 0.95f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG), Indigo.toArgb()) }
     }
 }
 
+/** The one primary action per screen is marigold with indigo text (AA); everything else is a quiet outline. */
 @Composable
 fun BigButton(text: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) =
     Button(onClick, modifier.height(84.dp), colors = ButtonDefaults.buttonColors(containerColor = color), shape = RoundedCornerShape(20.dp)) {
-        Text(text, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(text, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (color == Marigold) Indigo else Color.White)
+    }
+
+@Composable
+fun QuietButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    androidx.compose.material3.OutlinedButton(onClick, modifier.height(72.dp), shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(2.dp, Stone)) {
+        Text(text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Indigo)
     }
 
 @Composable
 fun AskCard(a: Ask) {
-    Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable(enabled = false) {}, contentAlignment = Alignment.BottomCenter) {
+    Box(Modifier.fillMaxSize().background(Indigo.copy(alpha = 0.55f)).clickable(enabled = false) {}, contentAlignment = Alignment.BottomCenter) {
         val lang by Maga.lang.collectAsState()
         val (head, yes, no) = a.labels(lang)
-        Column(Modifier.fillMaxWidth().background(if (a.reminder) Color(WARM) else Cream, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            head?.let { Text(it, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB24A00)) }
-            Text(a.question, fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = Ink, lineHeight = 42.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                BigButton(yes, Color(0xFF2E7D32), Modifier.weight(1f)) { Maga.answer(a, true) }
-                BigButton(no, if (a.reminder) Color(0xFF5D5348) else Color(0xFFC62828), Modifier.weight(1f)) { Maga.answer(a, false) }
-            }
+        Column(Modifier.fillMaxWidth().background(Paper, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            if (a.reminder) {
+                Text(head ?: "", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = MarigoldInk)
+                Text(a.item.ifBlank { a.question }, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Indigo, lineHeight = 48.sp)
+                if (a.item.isNotBlank()) Text(a.question, fontSize = 26.sp, color = Indigo, lineHeight = 36.sp)
+            } else Text(a.question, fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = Indigo, lineHeight = 42.sp)
+            Spacer(Modifier.height(4.dp))
+            BigButton(yes, Marigold, Modifier.fillMaxWidth().height(96.dp)) { Maga.answer(a, true) }
+            QuietButton(no, Modifier.fillMaxWidth()) { Maga.answer(a, false) }
         }
+    }
+}
+
+/** Scam warning or emergency: full screen, calm. Sindoor marks it, the words do the work, one way out. */
+@Composable
+fun UrgentScreen(u: Urgent) {
+    val en = Maga.lang.collectAsState().value.startsWith("en")
+    val scam = u.kind == "scam"
+    Column(Modifier.fillMaxSize().background(Color(0xFFF8ECE8)).clickable(enabled = false) {}.padding(28.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        Spacer(Modifier.height(24.dp))
+        Box(Modifier.width(64.dp).height(6.dp).clip(RoundedCornerShape(50)).background(Sindoor))
+        Text(if (scam) (if (en) "This message looks like a scam" else "यह मैसेज धोखा लगता है")
+             else (if (en) "I'm right here with you" else "मैं आपके साथ हूँ, ${hindiName(Maga.name)}"),
+            fontSize = 38.sp, fontWeight = FontWeight.Bold, color = Sindoor, lineHeight = 46.sp)
+        Text(u.say.ifBlank {
+            if (scam) (if (en) "Don't share any OTP, PIN or money, and don't call that number. I've told the family."
+                       else "किसी को OTP, PIN या पैसे मत दीजिए। उस नंबर पर फ़ोन मत कीजिए। मैंने घरवालों को बता दिया है।")
+            else (if (en) "I've told the family. Sit down comfortably and breathe slowly."
+                  else "मैंने घरवालों को खबर कर दी है। आराम से बैठिए और धीरे-धीरे साँस लीजिए।")
+        }, fontSize = 28.sp, color = Indigo, lineHeight = 40.sp)
+        Spacer(Modifier.weight(1f))
+        BigButton(if (en) "OK" else "ठीक है", Marigold, Modifier.fillMaxWidth().height(96.dp)) { Maga.urgent.value = null }
     }
 }
 

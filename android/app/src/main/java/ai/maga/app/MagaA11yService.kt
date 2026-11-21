@@ -352,24 +352,36 @@ class MagaA11yService : AccessibilityService() {
         hideBubble.run()
         orb?.visibility = View.GONE
         val d = resources.displayMetrics.density
-        fun btn(label: String, color: Int, yes: Boolean) = Button(this).apply {
-            text = label; textSize = 30f; setTextColor(Color.WHITE); setBackgroundColor(color)
+        val mukta = resources.getFont(R.font.mukta_semibold)
+        fun text(t: String, sp: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+            text = t; textSize = sp; setTextColor(color); typeface = if (bold) resources.getFont(R.font.mukta_bold) else mukta
+            setPadding(0, 0, 0, (d * 12).toInt())
+        }
+        fun btn(label: String, primary: Boolean, yes: Boolean) = TextView(this).apply {
+            text = label; textSize = if (primary) 28f else 24f; gravity = Gravity.CENTER; typeface = resources.getFont(R.font.mukta_bold)
+            setTextColor(0xFF1F2547.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = d * 20
+                if (primary) setColor(0xFFE39B2D.toInt()) else { setColor(0xFFFFFFFF.toInt()); setStroke((d * 2).toInt(), 0xFFE6DFD3.toInt()) }
+            }
             setOnClickListener { Maga.answer(a, yes) }
-            layoutParams = LinearLayout.LayoutParams(0, (d * 84).toInt(), 1f).apply { setMargins((d * 8).toInt(), 0, (d * 8).toInt(), 0) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (d * if (primary) 96 else 72).toInt())
+                .apply { topMargin = (d * 12).toInt() }
         }
         askView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val (head, yes, no) = a.labels(Maga.lang.value)
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(if (a.reminder) WARM else 0xFFFFF8EE.toInt()); cornerRadii = FloatArray(8) { i -> if (i < 4) d * 28 else 0f }
+                setColor(0xFFFFFFFF.toInt()); cornerRadii = FloatArray(8) { i -> if (i < 4) d * 28 else 0f }
             }
-            setPadding((d * 20).toInt(), (d * 24).toInt(), (d * 20).toInt(), (d * 24).toInt())
-            head?.let { h -> addView(TextView(context).apply { text = h; textSize = 24f; setTypeface(typeface, android.graphics.Typeface.BOLD); setTextColor(0xFFB24A00.toInt()); setPadding(0, 0, 0, (d * 8).toInt()) }) }
-            addView(TextView(context).apply { text = a.question; textSize = 28f; setTextColor(0xFF1B1B1B.toInt()); setPadding(0, 0, 0, (d * 20).toInt()) })
-            addView(LinearLayout(context).apply {
-                addView(btn(yes, 0xFF2E7D32.toInt(), true))
-                addView(btn(no, if (a.reminder) 0xFF5D5348.toInt() else 0xFFC62828.toInt(), false))
-            })
+            setPadding((d * 28).toInt(), (d * 28).toInt(), (d * 28).toInt(), (d * 28).toInt())
+            if (a.reminder) {
+                addView(text(head ?: "", 24f, 0xFF9E610D.toInt()))
+                addView(text(a.item.ifBlank { a.question }, 36f, 0xFF1F2547.toInt(), bold = true))
+                if (a.item.isNotBlank()) addView(text(a.question, 24f, 0xFF1F2547.toInt()))
+            } else addView(text(a.question, 30f, 0xFF1F2547.toInt()))
+            addView(btn(yes, true, true))
+            addView(btn(no, false, false))
         }
         wm.addView(askView, LP(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
             .apply { gravity = Gravity.BOTTOM })
@@ -389,10 +401,10 @@ class MagaA11yService : AccessibilityService() {
         if (Maga.foreground || text.isBlank() || pointed != null || overVideo) return hideBubble.run()
         val d = resources.displayMetrics.density
         val b = bubble ?: TextView(this).apply {
-            textSize = 22f; setTextColor(0xFF1B1B1B.toInt()); maxLines = 4
+            textSize = 24f; setTextColor(0xFF1F2547.toInt()); maxLines = 4; typeface = resources.getFont(R.font.mukta_medium)
             setPadding((d * 18).toInt(), (d * 14).toInt(), (d * 18).toInt(), (d * 14).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFAFFF8EE.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFFE8590C.toInt())
+                setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFFE39B2D.toInt())
             }
             wm.addView(this, LP((resources.displayMetrics.widthPixels * 0.86f).toInt(), LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
                 LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply {
@@ -415,11 +427,9 @@ val NOT_VIDEO = Regex("shorts|sponsored|\\bad\\b|विज्ञापन|प्
 
 /** Status colours shared by the in-app button and the floating orb. */
 fun statusColor(s: String): Int = when (s) {
-    "listening" -> 0xFF2E7D32.toInt()
-    "thinking" -> 0xFFF9A825.toInt()
-    "speaking" -> 0xFF1565C0.toInt()
-    "acting" -> 0xFF6A1B9A.toInt()
-    else -> 0xFFE8590C.toInt()
+    "thinking", "acting" -> 0xFF1F2547.toInt()   // indigo: working on it
+    "speaking" -> 0xFF4E7B5B.toInt()             // tulsi
+    else -> 0xFFE39B2D.toInt()                   // marigold: idle and listening
 }
 
 private class OrbView(ctx: Context) : View(ctx) {
@@ -434,14 +444,14 @@ private class OrbView(ctx: Context) : View(ctx) {
         p.alpha = 255; c.drawCircle(r, r, r * 0.72f, p)
         p.color = Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = r * 0.08f
         c.drawCircle(r, r, r * 0.72f, p)
-        drawMic(c, r, r, r * 0.5f, p)
+        drawMic(c, r, r, r * 0.5f, p, if (status == "thinking" || status == "acting" || status == "speaking") Color.WHITE else 0xFF1F2547.toInt())
         if (status != "idle") postInvalidateOnAnimation()
     }
 }
 
 /** A simple microphone glyph centred at (cx, cy), `s` tall. */
-fun drawMic(c: Canvas, cx: Float, cy: Float, s: Float, p: Paint) {
-    p.color = Color.WHITE
+fun drawMic(c: Canvas, cx: Float, cy: Float, s: Float, p: Paint, color: Int = Color.WHITE) {
+    p.color = color
     p.style = Paint.Style.FILL
     c.drawRoundRect(cx - s * 0.18f, cy - s * 0.5f, cx + s * 0.18f, cy + s * 0.12f, s * 0.18f, s * 0.18f, p)
     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.08f; p.strokeCap = Paint.Cap.ROUND
@@ -467,11 +477,11 @@ private class PointerView(ctx: Context) : View(ctx) {
     private var full: StaticLayout? = null               // full hint, sizes the bubble
     private var typed: StaticLayout? = null; private var typedN = -1
 
-    private val accent = 0xFFFFB300.toInt()   // amber: visible on light and dark apps
-    private val ink = 0xFF1B1B1B.toInt()
+    private val accent = 0xFFE39B2D.toInt()   // marigold, with an indigo outline so it reads on light and dark apps
+    private val ink = 0xFF1F2547.toInt()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
-    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 24 * d; color = ink; isFakeBoldText = true }
+    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26 * d; color = ink; typeface = ctx.resources.getFont(R.font.mukta_bold) }
     private val dim = Path()
     private val arrow = Path()
 
