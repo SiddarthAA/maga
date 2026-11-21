@@ -563,6 +563,7 @@ class AskIn(BaseModel):
     question: str
     tenant: str | None = None
     user: str | None = None
+    asker: str | None = None  # who is asking (the son's view asks about a parent)
 
 
 @app.post("/v1/experts/{name}/ask")
@@ -572,11 +573,14 @@ async def expert_ask(name: str, q: AskIn):
         ask = experts.ask
     except (ImportError, AttributeError):
         raise HTTPException(503, "experts are not available yet")
+    kw = dict(tenant=q.tenant, user=q.user)
+    if q.asker is not None and "asker" in inspect.signature(ask).parameters:
+        kw["asker"] = q.asker
     try:
         if inspect.iscoroutinefunction(ask):
-            r = await ask(name, q.question, tenant=q.tenant, user=q.user)
+            r = await ask(name, q.question, **kw)
         else:  # it calls models: keep it off the event loop
-            r = await asyncio.to_thread(ask, name, q.question, tenant=q.tenant, user=q.user)
+            r = await asyncio.to_thread(ask, name, q.question, **kw)
     except (KeyError, FileNotFoundError):
         raise HTTPException(404, f"no expert {name!r}")
     if isinstance(r, dict):

@@ -111,3 +111,15 @@ def test_experts_ask(client, monkeypatch):
     monkeypatch.setitem(sys.modules, "experts", fake)
     r = client.post("/v1/experts/health/ask", json={"question": "Is Metformin taken after food?", "user": "amma"}).json()
     assert r == {"answer": "health: Is Metformin taken after food?", "citations": ["wiki"]}
+
+
+def test_experts_ask_passes_asker(client, monkeypatch):
+    got = {}
+
+    def ask(name, q, tenant=None, user=None, asker=None):
+        got.update(tenant=tenant, user=user, asker=asker)
+        return {"answer": "ok", "citations": []}
+    monkeypatch.setitem(sys.modules, "experts", SimpleNamespace(ask=ask))
+    client.post("/v1/experts/health/ask", json={"question": "How is Amma's sugar?", "tenant": "maga", "user": "amma",
+                                                 "asker": "siddarth"})
+    assert got == {"tenant": "maga", "user": "amma", "asker": "siddarth"}
