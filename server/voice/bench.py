@@ -1,6 +1,6 @@
 """Live voice measurements (spends a little Sarvam credit; Polly makes the clips).
 
-    cd server && uv run --env-file ../.env python -m voice.bench stt [--keyterms]
+    cd server && [STT_PROVIDER=openai] uv run --env-file ../.env python -m voice.bench stt [--keyterms] [c01 c05 ...]
     cd server && uv run --env-file ../.env python -m voice.bench tts [--fresh]
 Clips are synthesized once with Polly (Kajal, hi-IN, 16 kHz) into server/data/voice_clips/ and reused.
 """
@@ -54,10 +54,12 @@ def norm(s: str) -> str:
     return " ".join(re.sub(r"[^\wऀ-ॿ]", " ", s.lower()).split())
 
 
-async def run_stt(keyterms: bool):
+async def run_stt(keyterms: bool, only: list[str]):
     from . import make_stt
     stt, rows = make_stt(), []
     for cid, ssml, keys, want in SET:
+        if only and cid not in only:
+            continue
         pcm = clip(cid, ssml)
         last = max(i for i in range(0, len(pcm), 320) if peak(pcm[i:i + 320]) >= LOUD)
         first = min(i for i in range(0, len(pcm), 320) if peak(pcm[i:i + 320]) >= LOUD)
@@ -87,7 +89,7 @@ async def run_stt(keyterms: bool):
               f"finals={r['n_finals']}/{want} sim={r['sim']:.2f} keys={hits}/{len(keys)}\n   hi: {nat}\n   en: {eng}")
     fps = [r["first_partial"] for r in rows if r["first_partial"]]
     fin = [r["final"] for r in rows if r["final"] and r["n_finals"] == 1 and r["id"] not in ("c10",)]
-    print(f"\nSTT keyterms={keyterms}: first partial p50 {statistics.median(fps):.0f} ms; "
+    print(f"\nSTT keyterms={keyterms}: first partial p50 {statistics.median(fps or [0]):.0f} ms; "
           f"final after end of speech p50 {statistics.median(fin):.0f} ms (max {max(fin):.0f}); "
           f"native similarity mean {statistics.mean(r['sim'] for r in rows):.2f}; "
           f"English keywords {sum(r['hits'] for r in rows)}/{sum(r['keys'] for r in rows)}; "
@@ -137,4 +139,5 @@ async def run_tts(fresh: bool):
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "stt"
-    asyncio.run(run_stt("--keyterms" in sys.argv) if what == "stt" else run_tts("--fresh" in sys.argv))
+    only = [a for a in sys.argv[2:] if not a.startswith("--")]   # e.g. c01 c05
+    asyncio.run(run_stt("--keyterms" in sys.argv, only) if what == "stt" else run_tts("--fresh" in sys.argv))

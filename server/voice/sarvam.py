@@ -50,13 +50,59 @@ class SarvamSTT:
         self.silence_ms = int(os.environ.get("STT_SILENCE_MS", "1000"))   # end-of-turn silence (server VAD)
         self.hold_ms = int(os.environ.get("STT_FILLER_HOLD_MS", "1500"))  # extra wait after a trailing filler
         self.stream_type = os.environ.get("STT_STREAM_TYPE", "fast")
+        self.fallback = None
+        if os.environ.get("STT_FALLBACK", "openai") == "openai" and os.environ.get("OPENAI_API_KEY"):
+            from .openai_stt import OpenAISTT
+            self.fallback = OpenAISTT()
 
     async def stream(self, audio: AsyncIterator[bytes], lang: Lang, session: str = "voice",
                      keyterms: list[str] | None = None) -> AsyncIterator[Transcript]:
         """16 kHz mono s16le in; partials (her words) and one final per turn (her words + English) out.
         Runs for as long as `audio` yields; ending the iterator finalizes the last turn. `keyterms`: names and
-        medicines to bias recognition (up to 50)."""
-        t = {"voice": None, "last_voice": None, "end": None, "partial": False, "sent": time.monotonic()}
+        medicines to bias recognition (up to 50). If Sarvam fails to connect or errors mid-turn, the current turn's
+        audio is replayed into the OpenAI fallback, which handles the rest of the stream."""
+        src: asyncio.Queue = asyncio.Queue()
+        turn = bytearray()               # audio since the last final, replayed on failover
+
+        async def reader():              # the only consumer of `audio`, so a failover never cancels it mid-read
+            try:
+                async for c in audio:
+                    await src.put(c)
+            finally:
+                await src.put(None)
+
+        eof = False
+
+        async def chunks(replay: bool):
+            nonlocal eof
+            if replay and turn:
+                yield bytes(turn)
+            while not eof:
+                if (c := await src.get()) is None:
+                    eof = True
+                    break
+                if not replay:           # the fallback doesn't need a replay buffer
+                    turn.extend(c)
+                yield c
+
+        task = asyncio.create_task(reader())
+        try:
+            try:
+                async with aclosing(self._stream(chunks(False), lang, session, keyterms, turn)) as out:
+                    async for tr in out:
+                        yield tr
+            except Exception as e:
+                if not self.fallback:
+                    raise
+                log.warning("sarvam stt failed (%s); OpenAI takes over", str(e)[-160:])
+                mark(session, "stt_failover", 0, provider="sarvam", to="openai", error=str(e)[-160:])
+                async for tr in self.fallback.stream(chunks(True), lang, session, keyterms):
+                    yield tr
+        finally:
+            task.cancel()
+
+    async def _stream(self, audio, lang, session, keyterms, turn) -> AsyncIterator[Transcript]:
+        t = {"voice": None, "last_voice": None, "end": None, "partial": False, "sent": time.monotonic(), "turn": turn}
         q: asyncio.Queue = asyncio.Queue()
         kw = dict(language_code=lang, model="saaras:v4", stream_type=self.stream_type, encoding="linear16",
                   sample_rate="16000", silence_duration_ms=str(self.silence_ms),
@@ -76,24 +122,31 @@ class SarvamSTT:
                 t["sent"] = time.monotonic()
 
             async def send():
-                buf = b""
-                async for chunk in audio:
-                    buf += chunk
-                    while len(buf) >= CHUNK:
-                        await push(buf[:CHUNK])
-                        buf = buf[CHUNK:]
-                if buf:
-                    await push(buf)
-                await asyncio.gather(*(ws.send_realtime_end(RealtimeEnd()) for ws in both))
+                try:
+                    buf = b""
+                    async for chunk in audio:
+                        buf += chunk
+                        while len(buf) >= CHUNK:
+                            await push(buf[:CHUNK])
+                            buf = buf[CHUNK:]
+                    if buf:
+                        await push(buf)
+                    await asyncio.gather(*(ws.send_realtime_end(RealtimeEnd()) for ws in both))
+                except Exception as e:     # socket died under us: fail the stream (-> failover)
+                    await q.put(("send", e))
 
             async def recv(tag, ws):
+                ended = False
                 try:
                     async for m in ws:
                         await q.put((tag, m))
                         if getattr(m, "event", None) == "session.end":  # the server doesn't close the socket itself
+                            ended = True
                             break
+                except Exception as e:
+                    await q.put((tag, e))
                 finally:
-                    await q.put((tag, None))
+                    await q.put((tag, None if ended else ConnectionError(f"sarvam {tag} socket closed early")))
 
             async def keepalive():  # the server closes after 60 s without audio (e.g. mic paused during TTS)
                 while True:
@@ -115,6 +168,8 @@ class SarvamSTT:
                     except TimeoutError:
                         tag = m = None
                     ev = getattr(m, "event", None)
+                    if isinstance(m, Exception):
+                        raise m
                     if tag and m is None:
                         live -= 1
                     elif ev == "transcript.partial" and tag == "hi" and m.text:
@@ -153,8 +208,6 @@ class SarvamSTT:
                         held = None
                     if not live and not seen and not held:
                         break
-                if tasks[0].done() and not tasks[0].cancelled() and tasks[0].exception():
-                    raise tasks[0].exception()     # a failed sender (bad audio iterator)
             finally:
                 for task in tasks:
                     task.cancel()
@@ -166,6 +219,7 @@ class SarvamSTT:
             mark(session, "stt_final", (now - t["last_voice"]) * 1000, provider="sarvam",
                  finalize_ms=round((now - t["end"]) * 1000, 1) if t["end"] else None, held=held)
         t.update(voice=None, last_voice=None, end=None, partial=False)
+        t["turn"].clear()  # ponytail: also drops the next turn's first ~1 s if she resumed before this final
         return Transcript(text=native, final=True, lang=lang, english=english)
 
 

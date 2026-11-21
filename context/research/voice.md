@@ -72,7 +72,18 @@ Errors seen: "Dr." is transcribed as `डी आर` in native text both ways (E
 
 **Credits used (approx.):** STT ~4 socket-minutes ≈ ₹2; TTS ~1,000 chars ≈ ₹2. **About ₹4 of 500.** Every TTS output is cached, so demo reruns of the same lines are free.
 
-**Failover:** if a Sarvam TTS clause fails before its first byte, Polly Kajal (neural, hi-IN, female: Polly has no male Hindi voice) speaks that clause (`TTS_FALLBACK=aws`, the default; `TTS_PROVIDER=aws` uses Polly outright). Measured: a forced failure (bad voice id) took 1.6 s from text to audio, including the failed request and a cold boto3 client. Our AWS creds are temporary STS keys, so the fallback only works while they last. **No STT fallback yet**: the cheapest would be OpenAI (`whisper-1` translations give English directly, plus `gpt-4o-mini-transcribe` for native text) on locally VAD-segmented turns, at roughly +1 s latency.
+**Failover:** if a Sarvam TTS clause fails before its first byte, Polly Kajal (neural, hi-IN, female: Polly has no male Hindi voice) speaks that clause (`TTS_FALLBACK=aws`, the default; `TTS_PROVIDER=aws` uses Polly outright). Measured: a forced failure (bad voice id) took 1.6 s from text to audio, including the failed request and a cold boto3 client. Our AWS creds are temporary STS keys, so the fallback only works while they last. **STT fallback (OpenAI):** `voice/openai_stt.py`. It kicks in automatically when a Sarvam socket fails to open or errors mid-turn: the current turn's audio is replayed into it and it handles the rest of the stream (`STT_FALLBACK=openai`, the default; `STT_PROVIDER=openai` forces it). It uses a local energy VAD (frame RMS ≥ `STT_VAD_RMS`=300, hangover `STT_SILENCE_MS` + 200 ms, because soft syllables read as silence), then `gpt-transcribe` (OpenAI's current model, with `keywords` for names) for her words, then gpt-5.4-mini (reasoning off) to translate them into English. It has no partials and no filler hold.
+- I tried `whisper-1` translations first, the only OpenAI file model that outputs English directly (deprecated, shuts down 2027-02-26). Run in parallel with transcription it came in about 500 ms faster, but it returned **romanized Hindi instead of English on 2 of 5 clips** ("Mujhe koi accha sa bhajan sunao."), even with an English prompt sentence plus a list of names. Not used.
+
+| OpenAI fallback (5 clips, keyterms) | value |
+|---|---|
+| Final after her last voiced frame, waiting for the local VAD | p50 **2,668 ms** (2,601-2,876): 1.2 s hangover + ~0.8 s transcribe + ~0.6 s translate |
+| Final with the app's `end_of_speech` (4 clips) | **1,501-1,752 ms** |
+| Native similarity / English keywords / turns whole | 0.96 / 7/8 / 5/5 ("गोली" was heard as "कोली" and became "bhakri") |
+| Forced failover, Sarvam key invalid at connect | turn recovered intact, final at 2,705 ms |
+| Forced failover, Sarvam socket drops 1.5 s into the sentence | turn replayed and recovered intact, final at 2,725 ms |
+
+Every failover logs a `stt_failover` stage with the error.
 
 ## 5. Later: speech-to-speech and cloning
 

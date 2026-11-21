@@ -16,7 +16,10 @@ def make_stt():
     if p == "sarvam":
         from .sarvam import SarvamSTT
         return SarvamSTT()
-    raise ValueError(f"unknown STT_PROVIDER {p!r}")  # ponytail: no STT fallback yet (see context/research/voice.md)
+    if p == "openai":
+        from .openai_stt import OpenAISTT
+        return OpenAISTT()
+    raise ValueError(f"unknown STT_PROVIDER {p!r}")
 
 
 def make_tts():
