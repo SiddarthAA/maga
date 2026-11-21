@@ -67,7 +67,7 @@ IMPORTANCE = {"action": 2, "medication": 5, "person": 4, "doctor": 4, "condition
 # shared in a household file (the family graph); everything else is personal
 SHARED_KINDS = {"person", "relation", "doctor"}
 TAU = {"episode": 30 * DAY, "event": 14 * DAY, "turn": 7 * DAY}  # recency decay; other kinds don't decay
-PROFILE_ORDER = {"medication": 0, "person": 1, "doctor": 2, "condition": 3, "routine": 4, "preference": 5}
+PROFILE_ORDER = {"medication": 0, "person": 1, "doctor": 2, "condition": 3, "routine": 4, "preference": 5, "place": 6}
 CHANNELS = ("dense", "bm25", "entity", "graph", "time")
 DATED = {"episode", "event", "turn", "dose_event", "action"}
 STATE_KINDS = {"medication", "routine", "preference", "person", "doctor", "condition", "relation"}
@@ -138,7 +138,7 @@ RELATION_ALIASES = {
 # doses: add today's dose status per medicine; recent: add the last conversations
 INTENTS = {
     "howto": dict(budget=0),  # "how do I turn on WiFi": the screen is the context, memory adds nothing
-    "call": dict(budget=250, kinds={"person", "doctor", "relation"}, profile=("person", "doctor")),
+    "call": dict(budget=250, kinds={"person", "doctor", "relation"}, profile=("person", "doctor"), top_k=2),
     "medicine": dict(budget=450, kinds={"medication", "dose_event", "condition", "doctor", "episode"},
                      profile=("medication",), doses=True),
     "health": dict(budget=550, kinds={"condition", "doctor", "medication", "dose_event", "episode", "event", "fact"},
@@ -154,6 +154,10 @@ INTENTS = {
                     extracted_boost=1.3, weights={"graph": 1.5, "entity": 1.5}),
     # "वो वाला वीडियो", "do that again", "the link Siddarth sent": the exact past action and its ref first
     "reference": dict(budget=350, kinds={"action", "episode", "preference"}, profile=(), actions=True),
+    # "play bhajans" / "open that video": the last things she played and what she likes, nothing else
+    "media": dict(budget=300, kinds={"action", "preference"}, profile=("preference",), actions=True, top_k=4),
+    # "take me to the temple" / "book an Uber": her saved places and recent rides
+    "travel": dict(budget=300, kinds={"place", "action", "event"}, profile=("place",), actions=True, top_k=4),
 }
 R_HOWTO_Q = _fset("how kaise kaisa tarika कैसे तरीका")
 R_DEVICE = _fset("""wifi vifi bluetooth settings setting volume brightness whatsapp camera torch flashlight screen font
@@ -164,6 +168,9 @@ R_MED = _fset("""medicine medicines medication tablet tablets pill pills dose da
 R_HEALTH = _fset("""doctor dr health pain dard sugar bp pressure diabetes cholesterol fever bukhar dizzy chakkar checkup
  hospital clinic appointment report test sick unwell bimar बीमार दर्द डॉक्टर शुगर बुखार चक्कर अस्पताल""")
 R_ROUTINE = _fset("routine schedule daily every usually habit roz rozana hamesha रोज़ रोज हमेशा")
+R_PLAY = _fset("play played playing video videos youtube song songs gaana bhajan bhajans music lagao chalao chala sunao वीडियो गाना भजन लगाओ चलाओ सुनाओ")
+R_TRAVEL = _fset("""go going goto uber ola cab taxi auto ride rapido directions route rasta map maps reach jana jaana chalna
+ जाना रास्ता कैब ऑटो पहुँचना""")
 R_AGAIN = _fset("again dobara dubara phirse wahi vahi same वही दोबारा दुबारा")
 R_THAT = _fset("vo voh wo woh that us उस वो वह")
 R_WALA = _fset("wala wali vala vali वाला वाली वाले")
@@ -197,6 +204,10 @@ def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
     episodic = bool(s & (EPISODIC | T_JUST | T_YESTERDAY | T_TODAY | set(WEEKDAYS))) and not s & T_HABIT
     if s & R_CALL and not episodic:
         return "call"
+    if s & R_TRAVEL and not s & R_MED:  # "I want to go to Ramji City", "uber book karo": her saved places + past rides
+        return "travel"
+    if s & R_PLAY and not s & R_MED:  # "play bhajans", "open that 3Blue1Brown video": what she played, what she likes
+        return "media"
     if s & R_HEALTH:
         return "health"
     if episodic:
@@ -707,11 +718,17 @@ class Engine:
 
         whys = []
 
+        seen_sets: list[set] = []
+
         def add(it: ContextItem, owner: str, f: int | None, cap: int, why: str = "profile") -> bool:
             nonlocal used
             n = _tokens(it.text)
             if used + n > cap:
                 return False
+            ts = set(fold(re.sub(r"^\[[^\]]*\]\s*", "", it.text)))  # same words (minus the date) = same item
+            if len(ts) > 3 and any(len(ts & o) / len(ts | o) >= 0.8 for o in seen_sets):
+                return True  # a duplicate costs nothing and adds nothing
+            seen_sets.append(ts)
             items.append(it)
             whys.append(why)
             ids.append((owner, None if f is None else int(f)))
@@ -761,6 +778,8 @@ class Engine:
         top = cands[0][0] if cands else 0
         nret = 0
         k_eff = k if k is not None else (spec.get("top_k") if route else None)
+        if route and k is None and intent == "call" and not ent_names:  # "call the lady who..." needs the hop
+            k_eff = None
         for sc, label, owner, ns, f in cands:
             if (owner, ns.ids[f]) in taken:
                 continue
@@ -949,6 +968,11 @@ class Engine:
         emb = embedder().docs([text + (" | " + kw if kw else "")])[0] if pre is None else np.asarray(pre, np.float32)
         ns = self.ns(tenant, self.target(tenant, user, kind, meta))
         speaker = user if ns.household else ""
+        if kind in ("action", "event") and not stable:  # the same action logged twice (episode line + direct write)
+            dup = ns.db.execute("select id from fact where kind=? and text=? and superseded_by is null and "
+                                "abs(observed - ?) < 900 limit 1", (kind, text, observed)).fetchone()
+            if dup:
+                return dup[0]
         keep = {k: v for k, v in meta.items() if k not in ("keywords", "relations")} | {"by": user}
         with ns.lock, _tx(ns.db) as db:
             fid = db.execute("insert into fact(text,keywords,kind,src,importance,observed,valid_from,valid_to,emb,meta)"

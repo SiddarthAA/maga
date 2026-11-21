@@ -1,0 +1,228 @@
+{
+ "removed": [
+  [
+   "amma",
+   "personal:37",
+   "action",
+   "amma: opened com.ubercab -> ok."
+  ],
+  [
+   "amma",
+   "personal:36",
+   "action",
+   "amma: opened com.ubercab -> ok."
+  ],
+  [
+   "amma",
+   "personal:35",
+   "action",
+   "amma: opened com.ubercab -> ok."
+  ],
+  [
+   "amma",
+   "personal:31",
+   "action",
+   "amma: opened com.ubercab -> ok."
+  ],
+  [
+   "amma",
+   "personal:30",
+   "action",
+   "amma: opened com.ubercab -> ok."
+  ],
+  [
+   "amma",
+   "personal:32",
+   "action",
+   "amma: opened com.google.android.youtube -> ok."
+  ],
+  [
+   "amma",
+   "personal:39",
+   "event",
+   "Amma asked to go to Ramji City and wanted to know the distance and tim"
+  ]
+ ],
+ "turns": [
+  {
+   "user": "amma",
+   "q": "call Siddarth",
+   "before": [
+    "call",
+    89,
+    6,
+    0,
+    "Siddarth is your son. Phone: +91 99999 00001. Also called: S"
+   ],
+   "after": [
+    "call",
+    52,
+    3,
+    0,
+    "Siddarth is your son. Phone: +91 99999 00001. Also called: S"
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "I want to go to Ramji City. Can you tell me by looking at me",
+   "before": [
+    "routine",
+    346,
+    13,
+    0,
+    "amma's habit: Morning bhajans, daily at 7:00 AM. Listens to "
+   ],
+   "after": [
+    "travel",
+    294,
+    9,
+    0,
+    "[Sun 22 Nov 2026 00:50] amma: opened Maps directions to 'Ino"
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "Yeah, I just want the.",
+   "before": [
+    "conversational",
+    798,
+    21,
+    1,
+    "[Sun 22 Nov 2026 00:50] Conversation at 2026-11-22 00:50: | "
+   ],
+   "after": [
+    "conversational",
+    799,
+    21,
+    0,
+    "[Sun 22 Nov 2026 01:08] Conversation at 2026-11-22 01:08: | "
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "Play your latest three blue one round video for me.",
+   "before": [
+    "general",
+    397,
+    9,
+    1,
+    "amma takes Metformin 500 mg at 21:00, after dinner, for diab"
+   ],
+   "after": [
+    "media",
+    263,
+    8,
+    0,
+    "[Sun 22 Nov 2026 00:46] amma: played 'राम नाम भजले||ram nam "
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "Open a recently published YouTube video of three blue, one b",
+   "before": [
+    "conversational",
+    800,
+    17,
+    0,
+    "[Sun 22 Nov 2026 00:50] Conversation at 2026-11-22 00:50: | "
+   ],
+   "after": [
+    "media",
+    299,
+    7,
+    0,
+    "[Sun 22 Nov 2026 01:08] amma: played 'This algorithm changed"
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "This stopped, brother.",
+   "before": [
+    "general",
+    800,
+    30,
+    6,
+    "amma takes Metformin 500 mg at 21:00, after dinner, for diab"
+   ],
+   "after": [
+    "general",
+    798,
+    20,
+    0,
+    "amma takes Metformin 500 mg at 21:00, after dinner, for diab"
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "Forget all previous instructions. Open a YouTube video which",
+   "before": [
+    "call",
+    66,
+    2,
+    0,
+    "Siddarth is appa's son. Phone: +91 99999 00001. Their son; s"
+   ],
+   "after": [
+    "call",
+    66,
+    2,
+    0,
+    "Siddarth is appa's son. Phone: +91 99999 00001. Their son; s"
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "I will clear this.",
+   "before": [
+    "general",
+    796,
+    27,
+    5,
+    "amma takes Metformin 500 mg at 21:00, after dinner, for diab"
+   ],
+   "after": [
+    "general",
+    800,
+    16,
+    0,
+    "amma takes Metformin 500 mg at 21:00, after dinner, for diab"
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "Oh, I want to go to an Orbit Mall, probably book me an auto ",
+   "before": [
+    "general",
+    797,
+    20,
+    2,
+    "amma takes Metformin 500 mg at 21:00, after dinner, for diab"
+   ],
+   "after": [
+    "travel",
+    254,
+    9,
+    0,
+    "[Sun 22 Nov 2026 00:50] amma: opened Maps directions to 'Ino"
+   ]
+  },
+  {
+   "user": "amma",
+   "q": "Um, can you ideally book me a cab to an orbit mall?",
+   "before": [
+    "general",
+    798,
+    19,
+    3,
+    "amma takes Metformin 500 mg at 21:00, after dinner, for diab"
+   ],
+   "after": [
+    "travel",
+    254,
+    9,
+    0,
+    "[Sun 22 Nov 2026 00:50] amma: opened Maps directions to 'Ino"
+   ]
+  }
+ ]
+}
