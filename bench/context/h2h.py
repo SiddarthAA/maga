@@ -245,11 +245,18 @@ def write_md(res):
           "(set H2H_PRICE_IN to the list price); it scales with tokens per query. Mem0 also pays an embedding call "
           "per search and LLM calls per write; ours pays nothing per search.",
           "- Full context on LoCoMo is reused from `results/qa_e5.json` (same 100 questions, same reader and judge).",
+          "- The earlier 'LoCoMo 0.635' is a different metric: evidence recall at budget 800 over all 1,536 questions "
+          "(the share of gold evidence turns that made it into the pack), against vector top-10 0.578 and BM25 "
+          "top-10 0.558 on the same embedder (`results/RESULTS.md`). This page reports answer accuracy.",
           "- **Graph-memory baseline (Graphiti/Zep): not run.** It needs Neo4j or FalkorDB in Docker plus several LLM "
           "calls per episode to build the graph; ingesting the LoCoMo conversations didn't fit the 75-minute box on a "
           "16 GB machine shared with five other agents. Published numbers (different readers) are in "
           "`context/research/context-engines.md`.",
           "- LongMemEval: not run (time box).",
+          "- Mem0 ran as `mem0ai` 2.2.1 without its optional extras: `[extras]` (fastembed BM25 keyword search) and "
+          "`[nlp]` (spaCy lemmas) weren't installed, so its search here is semantic + its built-in signals only. "
+          "Its hosted platform reports higher LoCoMo numbers at ~7k tokens per query; this is the open-source "
+          "library on our machine.",
           "- Leaks: our engine and the vector baseline read only the asker's own file (plus the family file); Mem0 "
           "is filtered by user_id; we count any returned item from another user, and in the household set any "
           "mention of the other elder's medicines when the question doesn't name them.",
