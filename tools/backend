@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# (Re)start the integration backend from the main checkout on 127.0.0.1:8700.
+# The emulator reaches it at 10.0.2.2:8700; the Pixel via `adb -s <pixel> reverse tcp:8700 tcp:8700`.
+# Log: server/data/backend.log. Stops the previous one by its pidfile (never by pattern).
+set -eu
+cd "$(dirname "$0")/../server"
+mkdir -p data
+if [ -s data/backend.pid ]; then kill -- -"$(cat data/backend.pid)" 2>/dev/null || true; sleep 2; fi
+uv sync -q
+setsid uv run uvicorn api.app:app --host 127.0.0.1 --port 8700 --env-file ../.env > data/backend.log 2>&1 < /dev/null &
+echo $! > data/backend.pid
+for _ in $(seq 1 60); do curl -sf localhost:8700/healthz > /dev/null && break; sleep 2; done
+curl -s localhost:8700/healthz; echo

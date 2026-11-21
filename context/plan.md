@@ -21,7 +21,7 @@
 2. See what's happening: `tools/board read -n 30` (or the dashboard at https://shawarma.chipmunk-balance.ts.net/), `git log --oneline -20`, and each `../builders-26-sidd-<handle>/.board/status.md`.
 3. Continue a vertical: `tools/session <handle>` opens its worktree and starts Claude with its role. Worktrees and branches are `lead` (main), `frontend`, `backend`, `brain`, `context` and `voice`.
 4. Run things:
-   - Backend: `cd server && uv run uvicorn api.app:app --port 8700 --env-file ../.env`
+   - Backend (integration, main checkout): `tools/backend` (restarts it safely on 127.0.0.1:8700; log `server/data/backend.log`)
    - Emulator (headless): `~/Android/Sdk/emulator/emulator -avd maga -no-window -gpu swiftshader_indirect -no-audio &`
    - Dashboard: `tools/control/run`
 5. Keys live in `.env` (Sarvam with 500 credits, OpenAI), and AWS credentials in `~/.aws` (temporary; refresh them from the event dashboard).
