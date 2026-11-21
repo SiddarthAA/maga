@@ -235,3 +235,19 @@ def test_ride_places_from_profile_meta(monkeypatch):
     monkeypatch.setattr(actions, "profile_meta", meta)
     r = asyncio.run(actions.ride(runtime.load_card("ride"), "मंदिर के लिए ऑटो बुला दो", tenant="e2e", user="amma", hour=10))
     assert r["plan"]["place"] == "ISKCON temple" and r["plan"]["drop"] == "Rajajinagar" and r["plan"]["est_fare"]
+
+
+def test_speaker_gender():
+    from experts import actions
+    w = runtime.wrong_self_gender
+    assert w("मैं सलाह नहीं दे सकती।", "son") and not w("मैं सलाह नहीं दे सकता।", "son")
+    assert w("मैं देख रहा हूँ", "daughter") and not w("मैं देख रही हूँ", "daughter")
+    assert w("मैं पूछूँगी", "son") and w("मैं पूछूँगा", "daughter")
+    assert not w("आप इसे ले सकती हैं।", "son") and not w("वह आ रहा है, मैं बता सकती हूँ।", "daughter")
+    assert runtime.as_speaker("मैं देख रहा हूँ, पूछूँगा, बताता हूँ", "daughter") == "मैं देख रही हूँ, पूछूँगी, बताती हूँ"
+    card, kb = runtime.load_card("health"), ContextPack()
+    sys_d, _ = runtime.prompt(card, "दवा कब लूँ?", kb, [], "amma", [], speaker="daughter")
+    sys_s, _ = runtime.prompt(card, "दवा कब लूँ?", kb, [], "amma", [])
+    assert "her daughter" in sys_d and "बताती हूँ" in sys_d and "her son" in sys_s
+    r = asyncio.run(actions.ride(runtime.load_card("ride"), "मंदिर के लिए ऑटो बुला दो", user="amma", hour=9, speaker="daughter"))
+    assert "देख रही हूँ" in r["spoken"] and "भेज रही हूँ" in r["plan"]["after_booking"]

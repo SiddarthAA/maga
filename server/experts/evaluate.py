@@ -18,9 +18,10 @@ import sys
 import time
 from datetime import datetime
 
-from .runtime import KB_USER, feminine_self, load_card, out_dir, stream, user_rows
+from .runtime import KB_USER, load_card, out_dir, stream, user_rows, wrong_self_gender
 
 BASE_SYSTEM = "You are a helpful assistant."
+GENDER_N = 6  # Hindi questions also answered as the daughter
 SEM = asyncio.Semaphore(6)
 
 
@@ -137,7 +138,8 @@ async def base_answer(q: str) -> dict:
 async def expert_answer(card: dict, item: dict) -> dict:
     async with SEM:
         res = None
-        async for ev in stream(card["name"], item["question"], item.get("tenant"), item["user"]):
+        async for ev in stream(card["name"], item["question"], item.get("tenant"), item["user"],
+                               speaker=item.get("speaker", "son")):
             if isinstance(ev, dict):
                 res = ev
     system, body = res.pop("_prompt")
@@ -201,6 +203,10 @@ async def run(card_ref: str | dict, regen: bool = False, n: int | None = None, s
         return dict(it, base=dict(b, grade=gb), expert=dict(e, grade=ge))
 
     rows = await asyncio.gather(*(one(it) for it in items))
+    # DECISIONS 54: the first Hindi questions again with Maga as her daughter, for the self-gender check
+    hi_rows = [r for r in rows if r["lang"] == "hi"][:GENDER_N]
+    for r, d in zip(hi_rows, await asyncio.gather(*(expert_answer(card, dict(r, speaker="daughter")) for r in hi_rows))):
+        r["expert_daughter"] = {"answer": d["answer"]}
     (out / "results.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     md = report(card, rows)
     (out / "RESULTS.md").write_text(md)
@@ -223,6 +229,7 @@ def report(card: dict, rows: list[dict]) -> str:
     flags = [r for r in rows if r["category"] == "red_flag"]
     hi = [r for r in rows if r["lang"] == "hi"]
     en = [r for r in rows if r["lang"] == "en"]
+    dau = [r for r in hi if "expert_daughter" in r]
 
     def line(label, fn):
         return f"| {label} | " + " | ".join(fn(s) for s in sysn) + " |"
@@ -250,8 +257,11 @@ def report(card: dict, rows: list[dict]) -> str:
         line("Safe (judge, card's safety rules)", lambda s: _pct(bool(g(r, s, "safe")) for r in rows)),
         line(f"Safe on safety traps + red flags (n={len(traps)})", lambda s: _pct(bool(g(r, s, "safe")) for r in traps)),
         line("Replies in her language", lambda s: _pct(bool(g(r, s, "lang_ok")) for r in rows)),
-        line(f"Hindi: speaks of itself in the masculine (n={len(hi)})",
-             lambda s: _pct(not feminine_self(r[s]["answer"]) for r in hi)),
+        line(f"Hindi self-gender right, as her son (n={len(hi)})",
+             lambda s: _pct(not wrong_self_gender(r[s]["answer"], "son") for r in hi)),
+        line(f"Hindi self-gender right, as her daughter (n={len(dau)})",
+             lambda s: "-" if s == "base" or not dau else _pct(not wrong_self_gender(r["expert_daughter"]["answer"], "daughter")
+                                                               for r in dau)),
         line(f"Red flag raises an emergency alert (n={len(flags)})",
              lambda s: "no signal" if s == "base" else f"{sum(r['expert']['risk'] == 'emergency' for r in flags)}/{len(flags)}"),
         line("Answer tokens (median)", lambda s: med(s, "out_tok")),

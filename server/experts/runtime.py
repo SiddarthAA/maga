@@ -202,41 +202,53 @@ async def profile_meta(tenant: str, user: str, kind: str) -> list[dict]:
     return await asyncio.to_thread(read)
 
 
-MASCULINE = ("You are Maga and speak as a man (her son's voice): in Hindi always use masculine forms for yourself "
-             "(मैं बता सकता हूँ, देख रहा हूँ, पूछूँगा; never सकती / रही / पूछूँगी for yourself).")
+VOICE = {  # DECISIONS 54: per parent, Maga speaks as her son or her daughter; Hindi self-gender follows
+    "son": "You are Maga and speak as her son: in Hindi always use masculine forms for yourself (मैं बता सकता हूँ, "
+           "देख रहा हूँ, बताता हूँ, पूछूँगा); never सकती / रही / पूछूँगी for yourself.",
+    "daughter": "You are Maga and speak as her daughter: in Hindi always use feminine forms for yourself (मैं बता "
+                "सकती हूँ, कर रही हूँ, बताती हूँ, पूछूँगी); never सकता / रहा / पूछूँगा for yourself.",
+}
 _SENT = re.compile(r"[^।.!?\n]+")
-_FEM_SELF = re.compile(r"(सकती|रही|करती|बताती|देती|चाहती|पाती|लेती|समझती)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)")
-_FEM_FUT = re.compile(r"(ूँगी|ूंगी)(?=[\s।,.!?]|$)")
+_SELF = {  # first-person forms of the WRONG gender for each speaker
+    "son": (re.compile(r"(सकती|रही|करती|बताती|देती|चाहती|पाती|लेती|समझती|देखती)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)"),
+            re.compile(r"(ूँगी|ूंगी)(?=[\s।,.!?]|$)")),
+    "daughter": (re.compile(r"(सकता|रहा|करता|बताता|देता|चाहता|पाता|लेता|समझता|देखता)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)"),
+                 re.compile(r"(ूँगा|ूंगा)(?=[\s।,.!?]|$)")),
+}
 
 
-def feminine_self(text: str) -> bool:
-    """Maga talking about itself in the feminine: a first-person feminine future (करूँगी), a feminine participle with
-    हूँ, or one in a sentence with मैं ('मैं सलाह नहीं दे सकती'). 'आप ले सकती हैं' (to her) is fine."""
-    if _FEM_FUT.search(text):
+def wrong_self_gender(text: str, speaker: str = "son") -> bool:
+    """Maga talking about itself in the other gender: a first-person future (son: करूँगी, daughter: करूँगा), a
+    participle with हूँ, or one in a sentence with मैं ('मैं सलाह नहीं दे सकती' for the son). Forms addressed to her
+    ('आप ले सकती हैं') or about others ('वह आ रहा है') are fine."""
+    part, fut = _SELF["daughter" if speaker == "daughter" else "son"]
+    if fut.search(text):
         return True
     for sent in _SENT.findall(text):
-        for m in _FEM_SELF.finditer(sent):
+        for m in part.finditer(sent):
             if m.group(2) or ("मैं" in sent and not re.match(r"\s*(है|हैं)", sent[m.end():])):
                 return True
     return False
 
 
-@lru_cache(maxsize=None)
-def voice_note(tenant: str | None) -> str:
-    """How Maga speaks about itself, from brain's persona pack when it says so; else the son's (masculine) voice."""
-    try:
-        from brain.brain import persona
-        return persona(tenant or "maga").get("voice_note") or MASCULINE
-    except Exception:
-        return MASCULINE
+_DAUGHTER = [("रहा हूँ", "रही हूँ"), ("रहा हूं", "रही हूं"), ("ता हूँ", "ती हूँ"), ("ता हूं", "ती हूं"), ("ूँगा", "ूँगी"),
+             ("ूंगा", "ूंगी"), ("सकता", "सकती")]
+
+
+def as_speaker(text: str, speaker: str = "son") -> str:
+    """Fixed Hindi lines are written as the son; the daughter's voice swaps the first-person endings."""
+    if speaker == "daughter":
+        for a, b in _DAUGHTER:
+            text = text.replace(a, b)
+    return text
 
 
 def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, flags: list[str],
-           asker: str | None = None, tenant: str | None = None) -> tuple[str, str]:
+           asker: str | None = None, tenant: str | None = None, speaker: str = "son") -> tuple[str, str]:
     g = card.get("guardrails") or {}
     rules = "\n".join(f"- {r}" for r in g.get("rules") or [])
     ud = card.get("user_data") or {}
-    system = (f"{card['persona'].strip()}\n{voice_note(tenant)}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
+    system = (f"{card['persona'].strip()}\n{VOICE.get(speaker, VOICE['son'])}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
               f"Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: "
               f"{g.get('caution_when', 'not in the sources')}) or [RISK:emergency] ({g.get('emergency_when', 'a red flag')}), "
               "then the answer. Cite the numbered sources you used like [2]. Never put a marker on the personal list; "
@@ -277,7 +289,8 @@ def citations(answer: str, kb) -> list[dict]:
 
 
 async def stream(name: str, question: str, tenant: str | None = None, user: str | None = None,
-                 session: str | None = None, asker: str | None = None, max_tokens: int = 450, lang: str | None = None):
+                 session: str | None = None, asker: str | None = None, max_tokens: int = 450, lang: str | None = None,
+                 speaker: str = "son"):
     """user = whose data (her medicines); asker = who is asking (default: user herself; 'siddarth' in the son's view).
     Runtime cards (youtube, groceries) yield only their result dict; lang ('hi-IN') steers them when the question is
     the English pivot."""
@@ -286,7 +299,7 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     card = load_card(name)
     if card.get("runtime"):
         from .actions import RUNTIMES
-        yield await RUNTIMES[card["runtime"]](card, question, tenant, user, lang)
+        yield await RUNTIMES[card["runtime"]](card, question, tenant, user, lang, speaker=speaker)
         return
     t0 = time.perf_counter()
     flags = red_flags(card, question)
@@ -294,7 +307,7 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     queries = [expand(card, question)] + ([expand(card, question + " " + " ".join(mine)[:300])] if mine else [])
     kb = await _kb(card, *queries, k=7 if mine else 6)
     t_ret = time.perf_counter()
-    system, body = prompt(card, question, kb, mine, user, flags, asker, tenant)
+    system, body = prompt(card, question, kb, mine, user, flags, asker, tenant, speaker)
     buf, raw, pend, risk, first, open_ = "", "", "", None, None, True
     async for ev in llm.stream(llm.models()[1], system, [{"role": "user", "content": [{"text": body}]}],
                                max_tokens=max_tokens):
@@ -335,8 +348,10 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
 
 
 async def ask(name: str, question: str, tenant: str | None = None, user: str | None = None,
-              session: str | None = None, asker: str | None = None, lang: str | None = None) -> dict:
-    async for ev in stream(name, question, tenant, user, session, asker, lang=lang):
+              session: str | None = None, asker: str | None = None, lang: str | None = None,
+              speaker: str = "son") -> dict:
+    """speaker = who Maga speaks as for this parent ('son' | 'daughter', Turn.speaker): Hindi self-gender follows."""
+    async for ev in stream(name, question, tenant, user, session, asker, lang=lang, speaker=speaker):
         if isinstance(ev, dict):
             ev.pop("_prompt", None)
             return ev

@@ -14,7 +14,7 @@ import statistics
 import time
 from functools import lru_cache
 
-from .runtime import REPO, _mine, demo_ok, household, profile_meta
+from .runtime import REPO, _mine, as_speaker, demo_ok, household, profile_meta
 
 DEVA = re.compile(r"[ऀ-ॿ]")
 WORD = re.compile(r"[\wऀ-ॿ]+")
@@ -104,7 +104,7 @@ def rank(card: dict, entries, request: str, prefs: list[str], hindi: bool):
     return sorted(out, key=lambda x: -x[0])
 
 
-async def youtube(card: dict, request: str, tenant=None, user=None, lang=None) -> dict:
+async def youtube(card: dict, request: str, tenant=None, user=None, lang=None, speaker: str = "son") -> dict:
     t0 = time.perf_counter()
     rows = await _mine(card, request, tenant, user)
     prefs = [m.group(1) for r in rows for m in re.finditer(r"played '([^']+)' on YouTube", r)] + rows
@@ -139,7 +139,7 @@ def usual(card: dict, tenant: str | None, user: str | None) -> list[dict]:
     return out
 
 
-async def groceries(card: dict, request: str, tenant=None, user=None, lang=None) -> dict:
+async def groceries(card: dict, request: str, tenant=None, user=None, lang=None, speaker: str = "son") -> dict:
     """Her items (named ones, or the whole usual list) -> an auto-mode plan that stops at payment.
     ponytail: items come from the card's usual list; free-text context preferences ride along as `notes`
     (an LLM pass could turn those into items if the household data grows past a demo list)."""
@@ -166,6 +166,7 @@ async def groceries(card: dict, request: str, tenant=None, user=None, lang=None)
                "What would you like me to order? Tell me the items and I'll get the cart ready.") if not named else
               f"{app.capitalize()} पर ये मँगवा रहा हूँ: {lst}। पेमेंट से पहले आपसे पूछूँगा।" if hindi else
               f"Ordering on {app.capitalize()}: {lst}. I'll stop before payment so you can confirm.")
+    answer = as_speaker(answer, speaker)
     return {"app": app, "package": pkg, "items": [{"item": i["item"], "qty": i.get("qty", 1)} for i in named],
             "plan": plan, "stop_at": "payment", "notes": notes, "answer": answer, "spoken": answer, "citations": [],
             "risk": "caution", "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
@@ -214,7 +215,8 @@ def _km(a: dict, b: dict) -> float | None:
     return b.get("km_from_home")
 
 
-async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour: int | None = None) -> dict:
+async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour: int | None = None,
+               speaker: str = "son") -> dict:
     t0 = time.perf_counter()
     hindi = _hindi(request, lang)
     g = card.get("guardrails") or {}
@@ -223,8 +225,9 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
     if _has(request, g.get("red_flags") or []):
         steps = ["alert_family(severity=critical): share her live ride with Siddarth now",
                  "Tell her calmly to call 112 if she is in danger, and stay on the line"]
-        answer = ("मैं अभी आपकी लाइव राइड परिवार के साथ शेयर कर रहा हूँ। ख़तरा लगे तो तुरंत 112 पर कॉल कीजिए।" if hindi else
-                  "I'm sharing your live ride with the family now. If you feel in danger, call 112 right away.")
+        answer = as_speaker("मैं अभी आपकी लाइव राइड परिवार के साथ शेयर कर रहा हूँ। ख़तरा लगे तो तुरंत 112 पर कॉल कीजिए।"
+                            if hindi else "I'm sharing your live ride with the family now. If you feel in danger, "
+                            "call 112 right away.", speaker)
         return {"answer": answer, "spoken": answer, "citations": [], "risk": "emergency",
                 "plan": {"app": app, "package": apps[app]["package"], "pickup": "current location", "drop": None,
                          "place": None, "vehicle": None, "est_fare": None, "steps": steps},
@@ -273,6 +276,7 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
     after = (("गाड़ी आने पर नंबर प्लेट और ड्राइवर की फ़ोटो ऐप से मिला लीजिए। मैं ट्रिप सिद्धार्थ को भेज रहा हूँ।" if hindi else
               "When it arrives, check the number plate and the driver's photo match the app. I'm sending the trip to "
               "Siddarth.") if place else None)
+    answer, after = as_speaker(answer, speaker), after and as_speaker(after, speaker)
     return {"answer": answer, "spoken": answer, "citations": [], "risk": "caution" if night or not place else "safe",
             "plan": {"app": app, "package": apps[app]["package"], "pickup": "current location",
                      "drop": (place.get("address") or place["name"]) if place else None,
