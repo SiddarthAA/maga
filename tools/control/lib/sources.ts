@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const ISSUE = process.env.BOARD_ISSUE ?? "2";
 const COMMENTS = `repos/{owner}/{repo}/issues/${ISSUE}/comments`; // gh fills owner/repo from the git remote
-export const HANDLES = ["lead", "frontend", "backend", "brain", "context", "voice"] as const;
+export const HANDLES = ["lead", "frontend", "backend", "brain", "context", "voice", "experts"] as const;
 
 export type Post = { id: number; at: string; body: string; handle: string; tags: string[] };
 export type Agent = { handle: string; started: boolean; running: boolean };
