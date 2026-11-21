@@ -151,7 +151,8 @@ def add_alert(tenant: str, user: str, severity: str, text: str, notify: bool = T
 def settings(tenant: str, user: str) -> dict:
     out = {r["key"]: r["value"] for r in rows("select key, value from settings where tenant=? and user=?", tenant, user)}
     u = one("select mode from users where tenant=? and id=?", tenant, user)
-    out.setdefault("experts_enabled", ["health"])  # DECISIONS 47: the son toggles experts per parent; health on by default
+    out.setdefault("experts_enabled", ["health"])
+    out.setdefault("maga_voice", "son")  # DECISIONS 54: Maga speaks as her son or daughter  # DECISIONS 47: the son toggles experts per parent; health on by default
     return {**out, "mode": u["mode"]} if u else out
 
 

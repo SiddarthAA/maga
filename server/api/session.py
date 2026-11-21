@@ -237,7 +237,8 @@ class Session:
         u = store.one("select lang, mode from users where tenant=? and id=?", tenant, user) or {}
         self.lang, self.mode = u.get("lang", "hi-IN"), u.get("mode", "instruct")  # lang: what STT listens for ('auto' ok)
         self.speak_lang = self.lang                                              # what Maga answers in: follows her, per turn
-        self.voice = str(store.settings(tenant, user).get("voice", ""))
+        self.voice = "son"                    # settings.maga_voice: son | daughter (DECISIONS 54); refresh() on PATCH
+        self.refresh()
         self.audio: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.pending: dict[str, tuple[str, asyncio.Future]] = {}  # tool call id -> (tool name, result)
         self.turn_task: asyncio.Task | None = None
@@ -490,6 +491,10 @@ class Session:
         """A fixed line in her language, addressing her the way the family set (settings.address, e.g. 'माँ')."""
         return line(table, self.speak_lang).format(a=address(self.tenant, self.user, self.speak_lang))
 
+    def refresh(self):
+        """Re-read the per-parent settings that shape every turn (called at start and on every settings PATCH)."""
+        self.voice = store.settings(self.tenant, self.user).get("maga_voice") or "son"
+
     def busy(self) -> bool:
         return bool(self.turn_task and not self.turn_task.done()) or bool(self.pending)
 
@@ -518,7 +523,7 @@ class Session:
         await asyncio.sleep(ACK_AFTER_S)
         if self.replied:
             return
-        pcm = await self.v.tts.ack(self.speak_lang)
+        pcm = await self.v.tts.ack(self.speak_lang, **accepted(self.v.tts.ack, voice=self.voice))
         async with self.lock:  # whole clip under one lock so reply audio can't interleave
             if self.replied or not pcm:
                 return
@@ -552,7 +557,7 @@ class Session:
 
     async def turn(self, tr):
         turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
-                    native=tr.text, lang=self.speak_lang, ts=time.time())
+                    native=tr.text, lang=self.speak_lang, ts=time.time(), speaker=self.voice)
         self.history.append(f"{self.user}: {turn.text}")
         store.log_activity(self.tenant, self.user, "turn", turn.text)
         self.alerted, self.replied, self.media, self.said = False, False, False, ""

@@ -102,3 +102,33 @@ def test_fixed_lines_use_her_address(client):
         out = frames(ws, idle)
     warning = [m for k, m in out if k == "say"][-1]["text"]
     assert warning.startswith("माँ जी, अभी जो मैसेज आया है") and "अम्मा" not in warning
+
+
+def test_maga_voice_per_parent(client, monkeypatch):
+    from api.tests.test_session import done, frames, idle, speak
+    seen = []
+
+    async def tts(self, text, lang, voice):
+        seen.append(voice)
+        async for _ in text:
+            yield stubs._TONE
+
+    async def respond(self, turn, context, mode, verdict):
+        seen.append(f"speaker={turn.speaker}")
+        yield "namaste"
+    monkeypatch.setattr(stubs.StubTTS, "stream", tts)
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    assert client.get(f"{B}/users/amma/settings").json()["maga_voice"] == "son"
+    assert client.patch(f"{B}/users/amma/settings", json={"maga_voice": "uncle"}).status_code == 422
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)  # connected
+        speak(ws)
+        frames(ws, idle)  # first turn over
+        assert client.patch(f"{B}/users/amma/settings", json={"maga_voice": "daughter"}).json()["maga_voice"] == "daughter"
+        ws.send_json({"type": "listen"})
+        speak(ws)
+        frames(ws, idle)
+        ws.send_json({"type": "notification", "app": "sms", "title": "VM-BANK", "text": "share OTP for KYC", "ts": 1})
+        frames(ws, idle)  # the fixed scam line speaks in her chosen voice too
+    assert seen == ["speaker=son", "son", "speaker=daughter", "daughter", "daughter"]

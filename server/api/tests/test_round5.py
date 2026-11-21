@@ -37,8 +37,9 @@ def test_experts_list_and_per_parent_toggle(client, monkeypatch):
     monkeypatch.setattr(stubs.StubBrain, "set_experts", lambda self, s, names: seen.update(names=names), raising=False)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)  # connected
         speak(ws)
-        frames(ws, idle)
+        frames(ws, idle)  # the turn is over
     assert seen["names"] == ["health", "finance"]
 
 

@@ -408,7 +408,11 @@ def patch_settings(tenant: str, user: str, vals: dict = Body(...)):
     get_user(tenant, user)
     if "mode" in vals and vals["mode"] not in ("instruct", "auto"):
         raise HTTPException(422, "mode must be instruct or auto")
+    if "maga_voice" in vals and vals["maga_voice"] not in ("son", "daughter"):
+        raise HTTPException(422, "maga_voice must be son or daughter")
     store.set_settings(tenant, user, vals)
+    for s in CONNECTED.get((tenant, user), ()):  # her open session picks it up from the next sentence
+        s.refresh()
     return store.settings(tenant, user)
 
 
