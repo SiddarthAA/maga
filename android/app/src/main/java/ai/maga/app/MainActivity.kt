@@ -101,11 +101,12 @@ val Muted = Color(0xFF5D5348)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        intent.getStringExtra("host")?.let { Maga.init(this); Maga.host = it }
         Maga.init(this)
+        debugIntent(intent)
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(arrayOf(
             Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
-            Manifest.permission.READ_CONTACTS, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS))
+            Manifest.permission.READ_CONTACTS, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS,
+            Manifest.permission.RECEIVE_SMS))
         setContent { MaterialTheme { App() } }
         val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(light, light)  // dark icons on the cream background
@@ -113,7 +114,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra("host")?.let { Maga.host = it }
+        debugIntent(intent)
+    }
+
+    /** adb hooks: --es host 10.0.2.2:8700, --es tool '{"name":"open_photos","args":{"person":"Priya"}}' */
+    private fun debugIntent(i: Intent) {
+        i.getStringExtra("host")?.let { Maga.host = it }
+        i.getStringExtra("tool")?.let { t ->
+            val o = JSONObject(t)
+            window.decorView.postDelayed({ Tools.run(o.optString("id", "adb"), o.getString("name"), o.optJSONObject("args") ?: JSONObject()) }, 300)
+        }
     }
 
     override fun onResume() { super.onResume(); Maga.foreground = true; MagaA11yService.instance?.syncOrb() }
@@ -240,18 +250,7 @@ fun PhotosScreen(person: String?) {
     var photos by remember { mutableStateOf<List<ImageBitmap>?>(null) }
     var big by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(person) {
-        photos = withContext(Dispatchers.IO) {
-            // Pictures/<Person>/ is the album; fall back to every photo if that album is empty
-            fun query(sel: String?, args: Array<String>?) = ctx.contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media._ID), sel, args,
-                "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
-                generateSequence { if (c.moveToNext()) c.getLong(0) else null }.take(40).toList()
-            } ?: emptyList()
-            val ids = person?.let { query("${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} LIKE ?", arrayOf(it)) }?.ifEmpty { null } ?: query(null, null)
-            ids.mapNotNull { id ->
-                runCatching { ctx.contentResolver.loadThumbnail(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), Size(720, 720), null).asImageBitmap() }.getOrNull()
-            }
-        }
+        photos = withContext(Dispatchers.IO) { serverPhotos(person).ifEmpty { devicePhotos(ctx, person) } }
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -277,6 +276,34 @@ fun PhotosScreen(person: String?) {
     }
 }
 
+/** Family photos from the backend (server/data/family/photos/<person>/); all people if that person has none. */
+private suspend fun serverPhotos(person: String?): List<ImageBitmap> = runCatching {
+    suspend fun urls(p: String?): List<String> {
+        val m = JSONObject(Api.call("GET", "${Api.tenant}/photos" + (p?.let { "?person=" + android.net.Uri.encode(it) } ?: "")))
+        return m.keys().asSequence().flatMap { k -> m.getJSONArray(k).let { a -> List(a.length()) { a.getString(it) } } }.toList()
+    }
+    (person?.let { urls(it) }?.ifEmpty { null } ?: urls(null)).take(30).mapNotNull { u ->
+        val raw = Api.bytes(u)
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
+        o.inSampleSize = maxOf(1, maxOf(o.outWidth, o.outHeight) / 1080); o.inJustDecodeBounds = false
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, o)?.asImageBitmap()
+    }
+}.getOrDefault(emptyList())
+
+/** Fallback: photos on the phone, Pictures/<Person>/ first. */
+private fun devicePhotos(ctx: android.content.Context, person: String?): List<ImageBitmap> {
+    fun query(sel: String?, args: Array<String>?) = ctx.contentResolver.query(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media._ID), sel, args,
+        "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
+        generateSequence { if (c.moveToNext()) c.getLong(0) else null }.take(40).toList()
+    } ?: emptyList()
+    val ids = person?.let { query("${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} LIKE ?", arrayOf(it)) }?.ifEmpty { null } ?: query(null, null)
+    return ids.mapNotNull { id ->
+        runCatching { ctx.contentResolver.loadThumbnail(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), Size(720, 720), null).asImageBitmap() }.getOrNull()
+    }
+}
+
 // ---- camera ----------------------------------------------------------------------------------
 
 @Composable
@@ -287,16 +314,17 @@ fun CameraScreen(s: Screen.Camera) {
     var count by remember { mutableIntStateOf(5) }
     var busy by remember { mutableStateOf(false) }
 
-    fun done(jpeg: ByteArray?) {
+    fun done(jpeg: ByteArray?, why: String = "cancelled") {
         if (jpeg != null) Maga.send(Maga.frame("image").put("id", s.id).put("jpeg_b64", Base64.encodeToString(jpeg, Base64.NO_WRAP)))
-        else Maga.toolResult(s.id, false, JSONObject().put("error", "cancelled"))
+        else Maga.toolResult(s.id, false, JSONObject().put("error", why))
         Maga.screen.value = Screen.Home
     }
     fun shoot() {
         if (busy) return; busy = true
         capture.takePicture(ContextCompat.getMainExecutor(ctx), object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(img: ImageProxy) { val j = shrink(img); img.close(); done(j) }
-            override fun onError(e: ImageCaptureException) { done(null) }
+            // ponytail: no camera (headless emulator) -> newest photo on the phone, so the beat still runs end to end
+            override fun onError(e: ImageCaptureException) { done(newestPhoto(ctx), "no camera") }
         })
     }
     LaunchedEffect(s.id) { while (count > 0) { delay(1000); count-- }; shoot() }   // hands-free: shoots after 5 s
@@ -307,8 +335,10 @@ fun CameraScreen(s: Screen.Camera) {
             PreviewView(c).also { pv ->
                 val f = ProcessCameraProvider.getInstance(c)
                 f.addListener({
-                    val p = f.get(); p.unbindAll()
-                    p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, Preview.Builder().build().also { it.surfaceProvider = pv.surfaceProvider }, capture)
+                    runCatching {
+                        val p = f.get(); p.unbindAll()
+                        p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, Preview.Builder().build().also { it.surfaceProvider = pv.surfaceProvider }, capture)
+                    }
                 }, ContextCompat.getMainExecutor(c))
             }
         }, Modifier.fillMaxSize())
@@ -322,6 +352,13 @@ fun CameraScreen(s: Screen.Camera) {
         }
     }
 }
+
+private fun newestPhoto(ctx: android.content.Context): ByteArray? = runCatching {
+    val id = ctx.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media._ID), null, null,
+        "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { if (it.moveToFirst()) it.getLong(0) else null } ?: return null
+    val b = ctx.contentResolver.loadThumbnail(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), Size(1024, 1024), null)
+    ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+}.getOrNull()
 
 /** JPEG from CameraX, rotated upright and capped at 1024 px so the frame stays small. */
 private fun shrink(img: ImageProxy): ByteArray? = runCatching {

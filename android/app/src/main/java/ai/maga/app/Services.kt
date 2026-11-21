@@ -5,7 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.provider.Telephony
 import android.content.pm.ServiceInfo
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -43,6 +46,9 @@ class GuardianListener : NotificationListenerService() {
         val text = (e.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: e.getCharSequence(Notification.EXTRA_TEXT)
             ?: e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n"))?.toString() ?: ""
         if (title.isBlank() && text.isBlank()) return
+        // SMS: SmsReceiver already sent the full text and sender (Android 15 may also redact it here)
+        if (sbn.packageName == "com.google.android.apps.messaging" &&
+            checkSelfPermission(android.Manifest.permission.RECEIVE_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
         // apps re-post the same notification on every update; send each message once
         val key = "${sbn.packageName}|$title|$text"
         if (seen.put(key, sbn.postTime) != null) return
@@ -50,5 +56,17 @@ class GuardianListener : NotificationListenerService() {
         val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrDefault("")
         Maga.send(Maga.frame("notification").put("app", sbn.packageName).put("app_label", label)
             .put("title", title).put("text", text).put("ts", sbn.postTime / 1000.0))
+    }
+}
+
+/** Guardian for SMS: full text and the raw sender ID (VM-HDFCBK vs a 10-digit number), which notifications hide on 15+. */
+class SmsReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, i: Intent) {
+        val parts = Telephony.Sms.Intents.getMessagesFromIntent(i) ?: return
+        if (parts.isEmpty()) return
+        Maga.init(ctx)
+        Maga.send(Maga.frame("notification").put("app", "sms").put("app_label", "SMS")
+            .put("title", parts[0].displayOriginatingAddress ?: "").put("text", parts.joinToString("") { it.displayMessageBody ?: "" })
+            .put("ts", parts[0].timestampMillis / 1000.0))
     }
 }
