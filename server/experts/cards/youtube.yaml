@@ -1,0 +1,37 @@
+# Expert card: YouTube (DECISION 47). Picks the right video for her request; Maga plays it with play_youtube{video_id}.
+name: youtube
+title: YouTube picks
+kind: media
+runtime: youtube   # server/experts/actions.py: search (yt-dlp, metadata only, no API key) + rule ranking
+goal: >
+  Given her request, her language and her past preferences, return the one right video to play
+  ({video_id, title, url, channel, why}) in under 2 s.
+
+persona: Picks one video an Indian elder will enjoy; Hindi viewers get Hindi videos.
+
+sources:
+  search: youtube (yt-dlp ytsearch, 8 candidates, cached 30 min)
+  # her preferences: the household context (kind preference + 'played ... on YouTube' episodes), else this file
+  user_files: [bench/experts/youtube/data/preferences.json]
+
+household_kinds: [preference, episode, recent episode]
+
+categories:   # request words -> category; each has a duration sanity window in seconds
+  devotional: {words: [bhajan, भजन, aarti, आरती, chalisa, चालीसा, mantra, मंत्र, kirtan, कीर्तन, satsang, सत्संग, path, पाठ, bhakti, भक्ति],
+               duration: [120, 2400]}
+  recipe: {words: [recipe, रेसिपी, banana, बनाना, बनाने, kaise banaye, कैसे बनाएं, khana, खाना, sabzi, सब्ज़ी, सब्जी], duration: [180, 1500]}
+  news: {words: [news, न्यूज़, न्यूज, samachar, समाचार, khabar, ख़बर, खबर, headlines], duration: [60, 1800], live_ok: true}
+  music: {words: [song, songs, gaana, gana, गाना, गाने, geet, गीत, music, संगीत, ghazal, ग़ज़ल, गज़ल], duration: [120, 900]}
+
+# filler words dropped from her request before searching
+filler: [play, please, youtube, यूट्यूब, video, वीडियो, lagao, laga, do, dikhao, sunao, chalao, लगाओ, लगा, दो, दीजिए,
+         दिखाओ, सुनाओ, चलाओ, चला, मुझे, mujhe, koi, कोई, कुछ, kuch, एक, ek, पर, par, on, a, an, the, some, me, for, maga, मागा]
+
+tools:
+  - play_youtube   # Maga's tool: play_youtube{video_id}
+
+guardrails:
+  rules:
+    - One video, never a playlist of unknown length; skip Shorts (under 60 s) and anything over 1 hour unless asked.
+    - Prefer her language (Devanagari or 'Hindi' in the title for a Hindi speaker).
+  escalate_to: Siddarth (her son)

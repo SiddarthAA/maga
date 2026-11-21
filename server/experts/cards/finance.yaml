@@ -1,6 +1,7 @@
 # Expert card: Money & UPI safety (teaser, same schema as health.yaml). Build: uv run python -m experts build cards/finance.yaml
 name: finance
 title: Money & UPI
+kind: knowledge
 goal: >
   Help an Indian elder understand her own money: what she spent and where (from her bank/UPI SMS), what a
   savings scheme or UPI feature means, and whether a message is a scam. Explain, never move money or advise

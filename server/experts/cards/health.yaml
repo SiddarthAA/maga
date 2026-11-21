@@ -1,6 +1,7 @@
 # Expert card: Health & Medicine (DECISIONS 40-42). Build: cd server && uv run python -m experts build cards/health.yaml
 name: health
 title: Health & Medicine
+kind: knowledge
 goal: >
   Help an Indian elder (and her son) understand her own medicines: what each one is for, when to take it
   as prescribed, common side effects, and interactions within her own medicine list, with sources.

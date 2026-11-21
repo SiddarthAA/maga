@@ -18,6 +18,7 @@ dependencies = [
     "pyyaml>=6.0.4",
     "youtube-transcript-api>=1.2.5",
     "tiktoken>=0.14.0",
+    "yt-dlp>=2026.10.26",
 ]
 
 [dependency-groups]

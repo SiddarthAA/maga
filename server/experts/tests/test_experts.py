@@ -9,7 +9,8 @@ from experts import build, runtime
 def test_cards_valid():
     for c in runtime.CARDS.glob("*.yaml"):
         card = runtime.load_card(str(c))
-        assert {"name", "persona", "sources", "guardrails", "eval"} <= card.keys(), c
+        assert {"name", "title", "goal", "persona", "sources", "tools", "guardrails"} <= card.keys(), c
+        assert card.get("runtime") or "eval" in card, c
     assert runtime.load_card("health")["name"] == "health"
 
 
@@ -73,3 +74,33 @@ def test_markers_and_asker():
     _, own = runtime.prompt(card, "What is Telma for?", kb, ["name: Telmisartan"], "appa", [])
     assert "Appa is asking about their own" in own and "third person" not in own
     assert "[list]" not in son + own
+
+
+def test_youtube_query_and_rank():
+    from experts import actions
+    card = runtime.load_card("youtube")
+    prefs = ["likes bhajans by Anuradha Paudwal", "watches Hindi news on Aaj Tak in the evening"]
+    assert "Anuradha" in actions.build_query(card, "कोई भजन सुनाओ", prefs)  # generic -> her preference
+    assert actions.build_query(card, "हनुमान चालीसा लगाओ", prefs) == "हनुमान चालीसा"  # specific -> her words
+    entries = [{"id": "aaaaaaaaaaa", "title": "Bhajan #shorts", "duration": 40, "view_count": 9_000_000},
+               {"id": "bbbbbbbbbbb", "title": "Morning bhajan", "channel": "X", "duration": 600, "view_count": 50_000},
+               {"id": "ccccccccccc", "title": "सुबह के भजन", "channel": "Anuradha Paudwal", "duration": 900, "view_count": 2_000_000},
+               {"id": "UCchannel", "title": "a channel", "ie_key": "YoutubeTab"}]
+    ranked = actions.rank(card, entries, "भजन सुनाओ", prefs, hindi=True)
+    assert ranked[0][1]["id"] == "ccccccccccc" and ranked[-1][1]["id"] == "aaaaaaaaaaa" and len(ranked) == 3
+
+
+def test_groceries_plan_stops_at_payment():
+    res = asyncio.run(runtime.ask("groceries", "दूध और ब्रेड मंगवा दो zepto से", user="amma"))
+    assert res["app"] == "zepto" and [i["item"][:4] for i in res["items"]] == ["Amul", "Brit"]
+    assert res["plan"][0] == {"tool": "open_app", "args": {"package": "com.zeptoconsumerapp"}}
+    assert res["plan"][-1]["tool"] == "confirm" and res["stop_at"] == "payment" and "मँगवा" in res["answer"]
+    usual = asyncio.run(runtime.ask("groceries", "order the usual", user="amma"))
+    assert usual["app"] == "blinkit" and len(usual["items"]) == 7 and usual["answer"].startswith("Ordering")
+
+
+def test_registry():
+    exp = {e["name"]: e for e in runtime.list_experts()}
+    assert {"health", "finance", "youtube", "groceries", "ride"} <= exp.keys()
+    assert all({"name", "title", "goal", "built", "sources", "tools", "kind"} <= e.keys() for e in exp.values())
+    assert exp["youtube"]["kind"] == "media" and exp["youtube"]["built"] and "play_youtube" in exp["youtube"]["tools"]

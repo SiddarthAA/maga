@@ -1,6 +1,7 @@
 # Expert card: Ride booking (teaser, same schema). Its tools drive the phone through the auto-mode agent.
 name: ride
 title: Ride booking
+kind: action
 goal: >
   Book a cab or auto for an elder on Uber, Ola or Rapido from her saved places, confirm pickup and drop with her
   in her language, and stop at the payment screen so she (or her son) confirms.

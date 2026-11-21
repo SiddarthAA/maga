@@ -51,10 +51,19 @@ def load_card(ref: str) -> dict:
 
 
 def list_experts() -> list[dict]:
+    """The gallery: every card. built = its knowledge base exists (RAG cards) or it needs none (runtime cards)."""
     from context import engine as ce
-    return [{"name": c["name"], "title": c.get("title", c["name"]), "goal": (c.get("goal") or "").strip(),
-             "built": (ce.DATA / f"expert-{c['name']}" / f"{KB_USER}.db").exists()}
-            for c in (load_card(str(p)) for p in sorted(CARDS.glob("*.yaml")))]
+
+    from .actions import RUNTIMES
+    out = []
+    for c in (load_card(str(p)) for p in sorted(CARDS.glob("*.yaml"))):
+        src = {k: v for k, v in (c.get("sources") or {}).items() if v}
+        rt = c.get("runtime")
+        out.append({"name": c["name"], "title": c.get("title", c["name"]), "goal": (c.get("goal") or "").strip(),
+                    "kind": c.get("kind", "knowledge"),
+                    "built": rt in RUNTIMES if rt else (ce.DATA / f"expert-{c['name']}" / f"{KB_USER}.db").exists(),
+                    "sources": src, "tools": [t if isinstance(t, str) else next(iter(t)) for t in c.get("tools") or []]})
+    return out
 
 
 def expand(card: dict, question: str) -> str:
@@ -155,11 +164,17 @@ def citations(answer: str, kb) -> list[dict]:
 
 
 async def stream(name: str, question: str, tenant: str | None = None, user: str | None = None,
-                 session: str | None = None, asker: str | None = None, max_tokens: int = 450):
-    """user = whose data (her medicines); asker = who is asking (default: user herself; 'siddarth' in the son's view)."""
+                 session: str | None = None, asker: str | None = None, max_tokens: int = 450, lang: str | None = None):
+    """user = whose data (her medicines); asker = who is asking (default: user herself; 'siddarth' in the son's view).
+    Runtime cards (youtube, groceries) yield only their result dict; lang ('hi-IN') steers them when the question is
+    the English pivot."""
     from brain import llm
     from core.latency import mark
     card = load_card(name)
+    if card.get("runtime"):
+        from .actions import RUNTIMES
+        yield await RUNTIMES[card["runtime"]](card, question, tenant, user, lang)
+        return
     t0 = time.perf_counter()
     flags = red_flags(card, question)
     mine = await _mine(card, question, tenant, user)  # ~0-30 ms; her data steers retrieval ('my BP tablet' -> its name)
@@ -204,8 +219,8 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
 
 
 async def ask(name: str, question: str, tenant: str | None = None, user: str | None = None,
-              session: str | None = None, asker: str | None = None) -> dict:
-    async for ev in stream(name, question, tenant, user, session, asker):
+              session: str | None = None, asker: str | None = None, lang: str | None = None) -> dict:
+    async for ev in stream(name, question, tenant, user, session, asker, lang=lang):
         if isinstance(ev, dict):
             ev.pop("_prompt", None)
             return ev
