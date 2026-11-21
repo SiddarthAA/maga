@@ -21,6 +21,10 @@ def done(kind, msg):
     return kind == "audio_end"
 
 
+def idle(kind, msg):
+    return kind == "state" and msg["status"] == "idle"
+
+
 def speak(ws, n=25):
     for _ in range(n):
         ws.send_bytes(PCM)
@@ -32,10 +36,10 @@ def test_turn_frames_in_order(client):
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
         speak(ws)
         out = frames(ws, done)
-        out += frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
+        out += frames(ws, idle)
     kinds = [k if k != "state" else f"state:{m['status']}" for k, m in out]
-    seq = ["state:listening", "transcript", "state:thinking", "say", "state:speaking", "audio_start", "bytes", "audio_end", "state:listening"]
-    idx = [kinds.index(s) if s != "state:listening" or i == 0 else len(kinds) - 1 - kinds[::-1].index(s) for i, s in enumerate(seq)]
+    seq = ["state:listening", "transcript", "state:thinking", "say", "state:speaking", "audio_start", "bytes", "audio_end", "state:idle"]
+    idx = [kinds.index(s) for s in seq]
     assert idx == sorted(idx), kinds
     finals = [m for k, m in out if k == "transcript" and m["final"]]
     assert finals[0]["text"] == stubs.StubSTT.native
@@ -187,9 +191,10 @@ def test_guardian_feedback_loop_gives_one_alert(client, monkeypatch):
         ws.send_json({"type": "notification", "app": "com.whatsapp", "title": "fwd", "text": echo, "ts": 4})
         ws.send_json({"type": "notification", "app": "ai.maga.app", "title": "Alert", "text": "OTP scam flagged", "ts": 5})
         ws.send_json(scam | {"ts": 6})  # the same SMS notified again: deduped, no second warning
-        speak(ws)  # a normal turn after them, to be sure they were all processed
+        ws.send_json({"type": "listen"})  # she taps and talks: a normal turn after them, to be sure they were all processed
+        speak(ws)
         out = frames(ws, done)
-        out += frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
+        out += frames(ws, idle)
     assert "alert" not in [k for k, _ in out]
     assert len(client.get("/v1/tenants/maga/alerts").json()) == 1
     assert len(sent) == 1 and sent[0].startswith("[Maga alert] critical:")
@@ -212,3 +217,72 @@ def test_keyterms_lead_with_the_assistant_name(client):
     from api.session import Session
     terms = Session(None, client.app.state.v, "maga", "amma").keyterms()
     assert terms[:4] == ["Maga", "Hey Maga", "Hi Maga", "मगा"] and "Ravi" in terms and len(terms) <= 50
+
+
+def test_audio_while_idle_makes_no_turn(client, monkeypatch):
+    heard = []
+
+    async def stream(self, audio, lang):
+        n = 0
+        async for chunk in audio:
+            n += len(chunk)
+        heard.append(n)
+        yield stubs.Transcript(text="namaste", final=True, lang=lang, english="hello")
+    monkeypatch.setattr(stubs.StubSTT, "stream", stream)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        frames(ws, idle)        # turn over: the server says idle
+        speak(ws, 50)           # the room / YouTube while idle: dropped, no turn
+        ws.send_json({"type": "listen"})  # she taps
+        frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
+        speak(ws)
+        out = frames(ws, idle)
+    assert heard == [16000, 16000]  # only the two tapped utterances reached STT
+    assert [k for k, _ in out].count("transcript") == 1
+
+
+def test_listening_window_after_a_question_closes(client, monkeypatch):
+    from api import session
+    monkeypatch.setattr(session, "WINDOW_MS", 100)
+    monkeypatch.setattr(stubs.StubBrain, "expects_reply", lambda self, s: True, raising=False)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        frames(ws, done)
+        nxt = frames(ws, lambda k, m: k == "state")[-1][1]
+        assert nxt == {"type": "state", "status": "listening", "window_ms": 100}
+        assert frames(ws, lambda k, m: k == "state")[-1][1]["status"] == "idle"  # she said nothing
+
+
+def test_no_listening_after_media(client, monkeypatch):
+    monkeypatch.setattr(stubs.StubBrain, "expects_reply", lambda self, s: True, raising=False)
+
+    async def respond(self, turn, context, mode, verdict):
+        yield "bhajan laga rahi hoon"
+        yield stubs.ToolCall(id="y1", name="play_youtube", args={"query": "bhajan"})
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        tool = frames(ws, lambda k, m: k == "tool")[-1][1]
+        ws.send_json({"type": "tool_result", "id": tool["id"], "ok": True, "data": {}})
+        assert frames(ws, lambda k, m: k == "state" and m["status"] != "acting")[-1][1]["status"] == "idle"
+
+
+def test_confirm_answered_by_voice(client, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(stubs.StubSTT, "english", "Yes, book it")
+
+    async def respond(self, turn, context, mode, verdict):
+        yield stubs.ToolCall(id="c1", name="confirm", args={"question": "Book the cab for 250 rupees?"})
+        seen["r"] = self.results.pop("c1")
+        yield "theek hai"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        speak(ws)
+        frames(ws, lambda k, m: k == "state" and m.get("window_ms"))  # asked: mic open for her answer
+        speak(ws)  # she says "haan, book karo"
+        frames(ws, idle)
+    assert seen["r"].data == {"confirmed": True, "via": "voice"}

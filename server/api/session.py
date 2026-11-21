@@ -11,6 +11,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from contextlib import aclosing, suppress
@@ -31,6 +32,10 @@ TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60, "highlight": 30}  # h
 DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
+WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (DECISIONS #31)
+MEDIA_TOOLS = {"play_youtube", "open_app"}  # never re-open the mic after these: the room/video would be heard as her
+YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक")
+NO = re.compile(r"\b(no|nope|don'?t|do not|cancel|stop|nahi|nahin|mat)\b|नहीं|नही|मत|रुको")
 LOUD = 800  # peak amplitude that counts as her voice (for ttfa's start point)
 WARM_EVERY_S = 60  # while a session is open, keep OpenAI's connection + prompt cache and Sarvam's TLS warm
 EPISODE_IDLE_S = 90  # a conversation ends after this much quiet (or on disconnect); then it becomes an episode
@@ -126,6 +131,9 @@ class Session:
         self.alerted = False                  # emergency already alerted this turn
         self.lock = asyncio.Lock()
         self.idle: asyncio.Task | None = None
+        self.mic_open = False                 # idle = drop her audio; opened by start, listen, barge_in or a window
+        self.window: asyncio.Task | None = None
+        self.media = False                    # this turn started media (YouTube, an app)
 
     # --- io ----------------------------------------------------------------
 
@@ -139,6 +147,30 @@ class Session:
 
     async def state(self, status: str):
         await self.send(type="state", status=status)
+
+    async def open_mic(self, window_ms: int | None = None):
+        """She tapped (start/listen/barge_in), or Maga asked her something (window_ms): accept audio again."""
+        self.mic_open, self.last_voice = True, None
+        if self.window:
+            self.window.cancel()
+            self.window = None
+        if window_ms:
+            await self.send(type="state", status="listening", window_ms=window_ms)
+            self.window = self.spawn(self.close_window(window_ms))
+        else:
+            await self.state("listening")
+
+    async def close_window(self, window_ms: int):
+        await asyncio.sleep(window_ms / 1000)
+        if self.mic_open and self.last_voice is None:  # she said nothing: back to idle (if she is talking, the final closes it)
+            await self.go_idle()
+
+    async def go_idle(self):
+        self.mic_open = False
+        if self.window and self.window is not asyncio.current_task():
+            self.window.cancel()
+        self.window = None
+        await self.state("idle")
 
     def spawn(self, coro) -> asyncio.Task:
         t = asyncio.create_task(coro)
@@ -160,7 +192,7 @@ class Session:
         if time.time() - LIVE["warmed"] >= WARM_EVERY_S:  # she just opened the app: warm while she starts talking
             self.spawn(warm(self.v, engine=False))
         self.spawn(self.listen())
-        await self.state("listening")
+        await self.open_mic()
         try:
             while True:
                 m = await self.ws.receive()
@@ -197,7 +229,8 @@ class Session:
 
     async def on_frame(self, m: dict):
         if m.get("bytes") is not None:
-            self.audio.put_nowait(m["bytes"])
+            if self.mic_open:  # idle: the room, the TV, YouTube; never a turn
+                self.audio.put_nowait(m["bytes"])
             return
         if not m.get("text"):
             return
@@ -208,12 +241,15 @@ class Session:
             log.warning("bad frame: %.80s", m["text"])
             return
         if t == "end_of_speech":
-            self.eos_at = perf_counter()
-            self.audio.put_nowait(None)
-        elif t == "barge_in":
+            if self.mic_open:
+                self.eos_at = perf_counter()
+                self.audio.put_nowait(None)
+        elif t == "barge_in":  # she tapped while Maga was talking: stop and listen
             if self.turn_task and not self.turn_task.done():
                 self.turn_task.cancel()
-                await self.state("listening")
+            await self.open_mic()
+        elif t == "listen":  # she tapped the button, or the wake word fired
+            await self.open_mic()
         elif t in ("tool_result", "screen", "image"):
             _, fut = self.pending.get(msg.get("id"), (None, None))
             if fut and not fut.done():
@@ -260,6 +296,11 @@ class Session:
                     self.eos_at = self.last_voice = None
                     partial = False
                     await self.send(type="transcript", text=tr.text, final=True)
+                    self.mic_open = False  # her turn is over; the mic reopens only on a tap or a question from Maga
+                    if self.window:
+                        self.window.cancel()
+                    if self.answer_confirm(tr):
+                        continue
                     if self.turn_task and not self.turn_task.done():
                         self.turn_task.cancel()  # she spoke again: the new utterance wins
                     self.turn_task = asyncio.create_task(self.turn(tr))
@@ -268,6 +309,17 @@ class Session:
             except Exception:
                 log.exception("stt stream failed; restarting")
                 await asyncio.sleep(2)
+
+    def answer_confirm(self, tr) -> bool:
+        """A pending confirm answered out loud ("haan" / "nahi") instead of on the card. 'No' wins over 'yes'."""
+        pending = [(cid, fut) for cid, (name, fut) in self.pending.items() if name == "confirm" and not fut.done()]
+        said = f"{tr.english or ''} {tr.text}".lower()
+        yes = False if NO.search(said) else True if YES.search(said) else None
+        if not pending or yes is None:
+            return False
+        for cid, fut in pending:
+            fut.set_result(ToolResult(cid, True, {"confirmed": yes, "via": "voice"}))
+        return True
 
     def keyterms(self) -> list[str]:
         """The assistant's own name first, then people's names, aliases and medicines to bias STT ("Maga", "Ravi")."""
@@ -314,7 +366,7 @@ class Session:
         turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
                     native=tr.text, lang=self.lang, ts=time.time())
         self.history.append(f"{self.user}: {turn.text}")
-        self.alerted, self.replied = False, False
+        self.alerted, self.replied, self.media = False, False, False
         LIVE["warmed"] = time.time()  # a real turn warms everything too
         await self.state("thinking")
         if ACK_AFTER_S and hasattr(self.v.tts, "ack"):
@@ -337,7 +389,16 @@ class Session:
         finally:
             self.replied = True  # turn over (or cancelled): a late ack would talk after her answer
         self.touch()
-        await self.state("listening")
+        if self.expects_reply(verdict) and not self.media:
+            await self.open_mic(WINDOW_MS)
+        else:
+            await self.go_idle()
+
+    def expects_reply(self, verdict: Verdict) -> bool:
+        """Did Maga just ask her something? The brain's flag if it has one, else: the emergency questions."""
+        f = getattr(self.v.brain, "expects_reply", None)
+        r = f(self.id) if callable(f) else None
+        return bool(r) if r is not None else verdict.risk == "emergency"
 
     @staticmethod
     async def lines(*texts):
@@ -427,10 +488,12 @@ class Session:
             fut = asyncio.get_running_loop().create_future()
             self.pending[call.id] = (call.name, fut)
             try:
-                if call.name == "confirm":  # ask out loud, then on screen
+                if call.name == "confirm":  # ask out loud, then on screen; she may answer on the card or by voice
                     await self.say(a.get("question", ""))
                     await self.send(type="confirm", id=call.id, question=a.get("question", ""))
+                    await self.open_mic(WINDOW_MS)
                 else:
+                    self.media = self.media or call.name in MEDIA_TOOLS
                     await self.state("acting")
                     await self.send(type="tool", id=call.id, name=call.name, args=a)
                 return await asyncio.wait_for(fut, TIMEOUT_S.get(call.name, DEFAULT_TIMEOUT_S))
@@ -477,4 +540,4 @@ class Session:
         self.turn_task = asyncio.create_task(self.say(line(SCAM_WARNING, self.lang)))
         await asyncio.wait({self.turn_task})
         self.touch()
-        await self.state("listening")
+        await self.go_idle()
