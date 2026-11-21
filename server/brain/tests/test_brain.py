@@ -54,7 +54,7 @@ def test_handover_to_strong(monkeypatch):
     assert run(b, "auto", lambda c: ToolResult(c.id, True)) == ["मैं यहीं हूँ।"]
 
 
-CAB = {"app": "com.ubercab", "nodes": [{"id": 1, "text": "Temple", "clickable": True},
+CAB = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Where to?"}, {"id": 1, "text": "Temple", "clickable": True},
                                         {"id": 2, "text": "Confirm UberGo ₹182", "clickable": True}]}
 PICKED = {"app": "com.ubercab", "nodes": [{"id": 2, "text": "Confirm UberGo ₹182", "clickable": True}]}
 
@@ -63,7 +63,7 @@ def test_auto_gate_stops_at_payment(monkeypatch):
     def fn(model, tools, force, msgs):
         if force == "act":
             screen = msgs[-1]["content"][0]["text"].split("Screen:")[1]
-            yield ToolCall("a", "act", {"action": "tap", "node_id": "1" if "Temple" in screen else "2", "risk": "none", "say": "बुक करूँ?"})
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "1" if "Temple" in screen else "[2]", "risk": "none", "say": "बुक करूँ?"})
         elif "ui_task" in tools and len(msgs) == 1:
             yield ToolCall("u", "ui_task", {"goal": "book a cab to the temple"})
     scripted(monkeypatch, fn)
@@ -77,7 +77,9 @@ def test_auto_gate_stops_at_payment(monkeypatch):
         if c.name == "confirm":
             return ToolResult(c.id, True, {"confirmed": False})  # she says no
         return ToolResult(c.id, True)
-    names = [x.name if isinstance(x, ToolCall) else "say" for x in run(b, "auto", device)]
+    out = run(b, "auto", device)
+    names = [x.name if isinstance(x, ToolCall) else "say" for x in out]
+    assert next(x for x in out if isinstance(x, ToolCall) and x.name == "ui_action").args == {"action": "tap", "node_id": 1}
     # tap Temple, then the ₹ button is gated: ring it, ask, she says no, so it is never tapped
     assert names == ["read_screen", "say", "ui_action", "read_screen", "highlight", "confirm", "say"], names
 

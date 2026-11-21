@@ -48,7 +48,11 @@ def digest(screen: dict) -> int:
 
 
 def node(screen: dict, node_id) -> dict | None:
-    return next((n for n in screen.get("nodes", []) if str(n.get("id")) == str(node_id)), None)
+    """Find a node by id, tolerating how models write it ("4", 4, "[4]", "#4")."""
+    if node_id is None:
+        return None
+    want = str(node_id).strip("[]#n ")
+    return next((n for n in screen.get("nodes", []) if str(n.get("id")).strip("[]#n ") == want), None)
 
 
 def gate(act: dict, screen: dict) -> tuple[str, str] | None:

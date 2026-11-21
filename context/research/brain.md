@@ -62,3 +62,9 @@ Misses: "where can I see today's date?" (all four; the date is plain text, the m
 ## Connection warm-up
 
 The first OpenAI request in a process took ~1.6 s vs ~0.65 s warm (connection setup). `LLMBrain` fires a one-word request to the fast and strong models at startup. Idle gaps don't matter: first token stayed 650-720 ms after 0/8/30/60 s idle with httpx's default 5 s keep-alive.
+
+## Auto mode and vision, live checks (fake device, real LLMs)
+
+- Cab flow on four scripted Uber-like screens (home, search, results, ride options): ~1 s per step on gpt-5.4-mini. Found and fixed: models sometimes write node ids as `[1]`, which skipped the target-word gate, so ids are now normalized and a node that isn't on screen is never acted on (or passed unchecked). gpt-5.4-mini sometimes taps an already focused empty field instead of typing; after one unchanged screen the next step goes to gpt-5.5, which types. With that, 2/2 runs reached the ride-options screen and asked her "UberGo ₹182 है; क्या मैं इसे book कर दूँ?" (`ask_user`); a tap on a `₹` target triggers highlight + confirm even when the model says risk none (unit test).
+- "What is this medicine?": gpt-5.4-mini first said "hold it steady" and called `open_camera_and_capture` (after the tool description said it cannot see until it does; before that it guessed from memory). gpt-5.5 read a synthetic Metformin 500 mg strip, said what it's for and what her notes say, no dose advice; ~1.85 s from the image to first text.
+- Guard LLM path (notifications, or her speech with a weak signal): ~820-1100 ms on gpt-5.4-mini. A bank debit alert and a family message came back safe; "new manager from your bank, call me back urgently about your pension" came back scam. Rules alone take ~0 ms.
