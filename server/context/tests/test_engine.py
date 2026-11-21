@@ -141,7 +141,8 @@ def test_household_shared_graph_personal_files_and_routing(tmp_path):
     w("t", "appa", "", "person", {"id": 5, "name": "Ravi", "relation": "friend", "phone": "+91 90000 00055"})
     w("t", "amma", "", "medication", {"id": 6, "name": "Metformin", "dose": "500 mg", "times": ["21:00"]})
     w("t", "appa", "", "medication", {"id": 7, "name": "Atorvastatin", "dose": "10 mg", "times": ["22:00"]})
-    w("t", "amma", "", "dose_event", {"medication": "Metformin", "status": "taken", "ts": time.time() - 60})
+    tonight = time.mktime((*time.localtime()[:3], 21, 5, 0, 0, 0, -1))
+    w("t", "amma", "", "dose_event", {"medication": "Metformin", "status": "taken", "ts": tonight})
     hdb = eng.ns("t", "household-home").db
     names = dict(hdb.execute("select name, count(*) from entity group by name"))
     assert names["Siddarth"] == 1 and "Sid" not in names and names["Ravi"] == 2  # one node per person, never merged
@@ -149,11 +150,38 @@ def test_household_shared_graph_personal_files_and_routing(tmp_path):
     assert p.trace["intent"] == "call" and "Appa" in p.items[0].text
     p = eng.retrieve_sync("t", "amma", "मेरे बेटे सिद्धार्थ को फ़ोन लगाओ", 800)
     assert "90000 00001" in p.render()
-    p = eng.retrieve_sync("t", "amma", "Did I take my medicine?", 800)
+    p = eng.retrieve_sync("t", "amma", "Did I take my medicine?", 800, now=tonight + 1500)
     assert p.trace["intent"] == "medicine" and "Metformin 500 mg - taken" in p.render()
     assert "Atorvastatin" not in p.render()  # appa's medicines stay in appa's file
     assert "Atorvastatin" in eng.retrieve_sync("t", "amma", "When does Appa take his tablet?", 800).render()
     assert eng.retrieve_sync("t", "amma", "How do I turn on WiFi?", 800).items == []
+
+
+def test_dose_days_around_midnight(tmp_path):
+    """Pixel F14: a dose belongs to the day it was DUE, on one IST clock, whichever question asks."""
+    from context.engine import TZ
+    from datetime import datetime
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    at = lambda d, h, m: datetime(2026, 11, d, h, m, tzinfo=TZ).timestamp()  # noqa: E731
+    w = eng.write_sync
+    w("t", "amma", "", "medication", {"id": "m1", "name": "Metformin", "dose": "500 mg", "times": ["21:00"]})
+    w("t", "amma", "", "medication", {"id": "m2", "name": "Refresh Tears eye drops", "times": ["22:00"]})
+    w("t", "amma", "", "medication", {"id": "m3", "name": "Amlodipine", "dose": "5 mg", "times": ["08:30"]})
+    # Saturday's 21:00 Metformin escalated as missed at 03:35 on Sunday; Saturday's 22:00 drops put in at 00:20
+    w("t", "amma", "", "dose_event", {"medication": "Metformin", "status": "missed", "ts": at(22, 3, 35)})
+    w("t", "amma", "", "dose_event", {"medication": "Refresh Tears eye drops", "status": "taken", "ts": at(22, 0, 20)})
+    # Sunday's Amlodipine taken 25 minutes early still counts for Sunday
+    w("t", "amma", "", "dose_event", {"medication": "Amlodipine", "status": "taken", "ts": at(22, 8, 5)})
+    for now in (at(22, 3, 35) + 30, at(22, 3, 36), at(22, 9, 0)):  # the F14 traces were seconds apart
+        today = eng.retrieve_sync("t", "amma", "aaj ki dawai li?", 800, now=now).render()
+        last_night = eng.retrieve_sync("t", "amma", "kal raat wali li thi?", 800, now=now).render()
+        assert "Today (amma): Metformin 500 mg - not taken yet, due 21:00" in today, today
+        assert "Yesterday (amma): Metformin 500 mg - missed at 03:35 AM on Sun (due 21:00)" in last_night, last_night
+        assert "Yesterday (amma): Refresh Tears eye drops - taken late at 12:20 AM on Sun" in last_night, last_night
+    assert "Today (amma): Amlodipine 5 mg - taken at 08:05 AM" in eng.retrieve_sync(
+        "t", "amma", "subah wali goli li?", 800, now=at(22, 9, 0)).render()
 
 
 def test_relation_words_resolve_for_the_asker():

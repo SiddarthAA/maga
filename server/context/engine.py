@@ -26,7 +26,8 @@ from collections import OrderedDict, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from functools import lru_cache
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,11 @@ from .embed import embedder
 
 DATA = Path(os.environ.get("CONTEXT_DIR", Path(__file__).resolve().parents[1] / "data/context"))
 DAY = 86400.0
+TZ = ZoneInfo(os.environ.get("CONTEXT_TZ", "Asia/Kolkata"))  # one clock for every "today/yesterday/subah" decision
+
+
+def _local(ts: float) -> datetime:
+    return datetime.fromtimestamp(ts, TZ)
 READ_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ctx-read")
 WRITE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ctx-write")  # LLM calls, off the read pool
 # prefetch gets its own thread: a retrieve running on READ_POOL that waits on an embed queued on READ_POOL could deadlock
@@ -262,9 +268,9 @@ def time_range(toks: list[str], now: float, raw: str = "", episodic: bool = True
     s = set(toks)
     if s & T_HABIT:
         return None
-    d = datetime.fromtimestamp(now)
+    d = _local(now)
     day0 = d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    tz = d.astimezone().tzinfo
+    tz = TZ
     part = next((PARTS[t] for t in toks if t in PARTS), None)
     day = None  # (start of a single day) or a full window
     if s & T_YESTERDAY or (part == PARTS["night"] and s & T_LAST):  # "kal", "last night"
@@ -895,19 +901,21 @@ class Engine:
                 yield ContextItem(text, "contact", ns.src[f] or f"fact:{ns.ids[f]}", 1.0), owner, ns.ids[f]
 
     def _dose_status(self, ns: NS, owner: str, now: float, toks: list[str] = (), rng=None):
-        """The dose log, read for the question (no LLM):
+        """The dose log, read for the question (no LLM). One clock: the local date in CONTEXT_TZ (IST) from the single
+        `now` of this retrieve. A dose belongs to the day it was DUE: a 21:00 dose logged (or escalated as missed)
+        at 03:35 is last night's dose, whichever question asks.
         - which day: the day she names ('kal', 'yesterday', 'Wednesday', a date), else today;
         - which doses: a part of the day ('subah wali', 'raat ki') keeps only the medicines due then;
         - per medicine: taken (late if >60 min after its time) / missed / not logged yet, with the time;
         - today: the next dose due; 'this week' / 'kitni chhooti': per-medicine counts over the last 7 days."""
-        d_now = datetime.fromtimestamp(now)
-        day0 = d_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        d_now = _local(now)
+        today_date = d_now.date()
         s = set(toks)
         part = next((PARTS[t] for t in toks if t in PARTS), None)
-        a, b = (rng if rng and rng[1] - rng[0] <= 2 * DAY else (day0, day0 + DAY))
-        day_start = datetime.fromtimestamp(a).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        today = day_start == day0
-        label = "Today" if today else ("Yesterday" if day_start == day0 - DAY else f"{datetime.fromtimestamp(day_start):%a %d %b}")
+        target = _local(rng[0] + 1).date() if rng and rng[1] - rng[0] <= 2 * DAY else today_date
+        today = target == today_date
+        label = ("Today" if today else "Yesterday" if (today_date - target).days == 1
+                 else f"{datetime(target.year, target.month, target.day):%a %d %b}")
         week = bool(s & T_WEEK) or bool(s & _fset("miss missed missing chhooti chhuti chooti छूटी"))
         meds = []
         for f in ns.profile_rows:
@@ -922,21 +930,47 @@ class Engine:
             if part and hours and not any(part[0] <= h < part[1] or part[0] <= h + 24 < part[1] for h in hours):
                 continue
             meds.append((f, m, name, fold(name)[:1], hours, days, f"{name} {m.get('dose') or ''}".strip()))
-        def events(key, lo, hi):
-            return sorted((e for e in ns.doses if lo <= ns.when[e] < hi and
-                           fold(str(ns.meta[e].get("medication") or ""))[:1] == key), key=lambda e: ns.when[e])
+
+        def due_of(e, hours):
+            """(due date, due hour) the event belongs to: the nearest scheduled time on its day or the day before,
+            allowing a dose to be logged up to 3 h early; without a schedule, the event's own date."""
+            t = _local(ns.when[e])
+            if not hours:
+                return t.date(), None
+            best = None
+            for back in (0, 1):
+                dd = t.date() - timedelta(days=back)
+                for h in hours:
+                    due = datetime(dd.year, dd.month, dd.day, int(h), int(h % 1 * 60), tzinfo=TZ)
+                    gap = (t - due).total_seconds()
+                    if gap >= -3 * 3600 and (best is None or abs(gap) < abs(best[0])):
+                        best = (gap, dd, h)
+            return (best[1], best[2]) if best else (t.date(), None)
+
+        def events(key, hours, dates):
+            out = []
+            for e in ns.doses:
+                if ns.when[e] > now + 1 or fold(str(ns.meta[e].get("medication") or ""))[:1] != key:
+                    continue
+                dd, dh = due_of(e, hours)
+                if dd in dates and (not part or dh is None or part[0] <= dh < part[1] or part[0] <= dh + 24 < part[1]):
+                    out.append(e)
+            return sorted(out, key=lambda e: ns.when[e])
         nxt = []
         for f, m, name, key, hours, days, lab in meds:
-            if days and datetime.fromtimestamp(day_start).weekday() not in days:
+            if days and target.weekday() not in days:
                 continue  # a weekly medicine on another day
-            evs = events(key, a if part else day_start, min(b, now + 1) if today else b)
+            evs = events(key, hours, {target})
             due = ", ".join(f"{int(h):02d}:{int(h % 1 * 60):02d}" for h in hours) or (", ".join(map(str, m.get("times") or [])) or "")
             if evs:
                 e = evs[-1]
                 st = ns.meta[e].get("status") or "taken"
-                t = datetime.fromtimestamp(ns.when[e])
-                late = st == "taken" and hours and min(abs(t.hour + t.minute / 60 - h) for h in hours) > 1.0
-                text = f"{label} ({owner}): {lab} - {st}{' late' if late else ''} at {t:%I:%M %p}" + (f" (due {due})." if due else ".")
+                t = _local(ns.when[e])
+                late = st == "taken" and hours and due_of(e, hours)[1] is not None and (
+                    (t - datetime(*due_of(e, hours)[0].timetuple()[:3], tzinfo=TZ)).total_seconds() / 3600
+                    - due_of(e, hours)[1] > 1.0)
+                when = f"{t:%I:%M %p}" + ("" if t.date() == target else f" on {t:%a}")
+                text = f"{label} ({owner}): {lab} - {st}{' late' if late else ''} at {when}" + (f" (due {due})." if due else ".")
                 yield ContextItem(text, "dose_status", ns.src[e] or f"fact:{ns.ids[e]}", 1.0), ns.ids[e]
             else:
                 if today:
@@ -947,7 +981,6 @@ class Engine:
                 text = f"{label} ({owner}): {lab} - {word} {due}." if due else f"{label} ({owner}): {lab} - {word.split(',')[0]}."
                 yield ContextItem(text, "dose_status", ns.src[f] or f"fact:{ns.ids[f]}", 1.0), None
             if today:
-                taken_today = {int(round(datetime.fromtimestamp(ns.when[e]).hour)) for e in evs}
                 for h in hours:
                     if h > d_now.hour + d_now.minute / 60:
                         nxt.append((h, lab))
@@ -956,10 +989,11 @@ class Engine:
             yield ContextItem(f"Next dose ({owner}): {lab} at {int(h):02d}:{int(h % 1 * 60):02d}.", "dose_status",
                               "next-dose", 1.0), None
         if week:
+            last7 = {today_date - timedelta(days=i) for i in range(7)}
             for f, m, name, key, hours, days, lab in meds:
-                evs = events(key, day0 - 6 * DAY, now + 1)
+                evs = events(key, hours, last7)
                 st = [ns.meta[e].get("status") or "taken" for e in evs]
-                missed_days = [f"{datetime.fromtimestamp(ns.when[e]):%a}" for e in evs if (ns.meta[e].get("status") or "") == "missed"]
+                missed_days = [f"{due_of(e, hours)[0]:%a}" for e in evs if (ns.meta[e].get("status") or "") == "missed"]
                 yield ContextItem(f"Last 7 days ({owner}): {lab} - taken {st.count('taken')}, missed {st.count('missed')}"
                                   + (f" ({', '.join(missed_days)})" if missed_days else "") + ".", "dose_status",
                                   "week-doses", 1.0), None
