@@ -7,9 +7,11 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, WebSocket
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ValidationError
 
 from . import store, stubs
@@ -302,6 +304,33 @@ def ack_alert(tenant: str, aid: int, patch: dict = Body(...)):
     must(store.one("select id from alerts where tenant=? and id=?", tenant, aid), "alert")
     store.update("alerts", {"tenant": tenant, "id": aid}, acked=int(bool(patch.get("acked", True))))
     return store.one("select * from alerts where id=?", aid)
+
+
+# --- family photos: server/data/family/photos/<person>/*.jpg (gitignored) -----------
+
+IMAGES = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def photos_dir() -> Path:
+    return store.PATH.parent / "family/photos"
+
+
+@app.get("/v1/tenants/{tenant}/photos")
+def list_photos(tenant: str, person: str | None = None):
+    """{person: [url, ...]}; ?person= matches the folder name, case-insensitively."""
+    root = photos_dir()
+    return {d.name: [f"/v1/tenants/{tenant}/photos/{d.name}/{f.name}" for f in sorted(d.iterdir()) if f.suffix.lower() in IMAGES]
+            for d in (sorted(root.iterdir()) if root.is_dir() else [])
+            if d.is_dir() and (not person or d.name.lower() == person.lower())}
+
+
+@app.get("/v1/tenants/{tenant}/photos/{person}/{name}")
+def get_photo(tenant: str, person: str, name: str):
+    root = photos_dir().resolve()
+    f = (root / person / name).resolve()
+    if not (f.is_file() and f.is_relative_to(root) and f.suffix.lower() in IMAGES):
+        raise HTTPException(404, "photo not found")
+    return FileResponse(f)
 
 
 # --- the voice session -------------------------------------------------------

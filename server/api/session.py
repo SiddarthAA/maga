@@ -54,6 +54,7 @@ class Session:
         self.turn_task: asyncio.Task | None = None
         self.tasks: set[asyncio.Task] = set()
         self.history: list[str] = []
+        self.heard_at: float | None = None    # first audio frame of the current utterance
         self.eos_at: float | None = None      # end_of_speech hint for the current utterance
         self.ttfa_from: float | None = None   # end of her speech, until the first audio byte of the reply
         self.alerted = False                  # emergency already alerted this turn
@@ -113,8 +114,12 @@ class Session:
             return
         if not m.get("text"):
             return
-        msg = json.loads(m["text"])
-        t = msg.get("type")
+        try:
+            msg = json.loads(m["text"])
+            t = msg.get("type")
+        except (ValueError, AttributeError):
+            log.warning("bad frame: %.80s", m["text"])
+            return
         if t == "end_of_speech":
             self.eos_at = perf_counter()
             self.audio.put_nowait(None)
@@ -137,18 +142,20 @@ class Session:
     # --- listening ---------------------------------------------------------
 
     async def utterance(self):
+        self.heard_at = None
         while (b := await self.audio.get()) is not None:
+            self.heard_at = self.heard_at or perf_counter()
             yield b
 
     async def listen(self):
         while True:
-            t0, partial = perf_counter(), False
+            partial = False
             try:
                 async for tr in self.v.stt.stream(self.utterance(), self.lang):
                     if not tr.final:
                         if not partial:
                             partial = True
-                            mark(self.id, "stt_first_partial", (perf_counter() - t0) * 1000)
+                            mark(self.id, "stt_first_partial", (perf_counter() - (self.heard_at or perf_counter())) * 1000)
                         await self.send(type="transcript", text=tr.text, final=False)
                         continue
                     if not (tr.text or "").strip():

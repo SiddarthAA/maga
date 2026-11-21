@@ -1,11 +1,19 @@
 """SQLite store (stdlib sqlite3). One short-lived connection per call; every row is scoped by tenant."""
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import os
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+import httpx
+
+log = logging.getLogger("api.store")
 
 PATH = Path(__file__).resolve().parents[1] / "data/maga.db"  # tests point this elsewhere
 
@@ -94,7 +102,9 @@ def delete(table: str, **where) -> int:
 
 
 def add_alert(tenant: str, user: str, severity: str, text: str) -> dict:
+    """Every alert (REST or session) lands here: stored for the app's poll, and pushed to Telegram if configured."""
     i = insert("alerts", tenant=tenant, user=user, severity=severity, text=text, ts=time.time())
+    telegram(severity, text)
     return one("select * from alerts where id=?", i)
 
 
@@ -113,40 +123,78 @@ def set_settings(tenant: str, user: str, vals: dict) -> None:
 
 
 # --- seed --------------------------------------------------------------------
+# server/data/seed.local.json (gitignored, Sid's real family) replaces any of these keys; same shape.
+# people/routines rows may carry "user" (default "amma"); settings is {user: {key: value}}.
+# Changing that file's content wipes and reseeds the tenant's users/people/routines/settings on the next start.
 
-SEED_PEOPLE = [
-    dict(name="Ravi", relation="son", phone="+1 415 555 0142", aliases=["Ravi beta", "beta", "रवि"],
-         notes="Lives in the US (California). Usually calls on Sunday mornings."),
-    dict(name="Priya", relation="granddaughter", phone="+91 98450 11223", aliases=["Pinky", "प्रिया"],
-         notes="Ravi's daughter; studies in Bengaluru."),
-    dict(name="Dr. Sharma", relation="doctor", phone="+91 80 4110 2233", aliases=["doctor sahab", "डॉक्टर साहब"],
-         notes="Family doctor; clinic near the temple."),
-    dict(name="Lakshmi", relation="neighbour", phone="+91 98860 44556", aliases=["Lakshmi aunty", "लक्ष्मी"],
-         notes="Lives next door and keeps a spare key."),
-]
-SEED_ROUTINES = [
-    dict(title="Metformin 500 mg", kind="medicine", schedule="every night after dinner", details="Diabetes tablet."),
-    dict(title="BP tablet", kind="medicine", schedule="every morning", details="Blood pressure tablet."),
-    dict(title="Morning bhajans", kind="habit", schedule="daily at 7:00 AM", details="Likes to listen to bhajans on YouTube."),
-    dict(title="Temple visit", kind="event", schedule="every Tuesday", details="Goes to the temple."),
-]
-SEED_SETTINGS = {
-    "allowed_apps": ["com.google.android.youtube", "com.google.android.dialer", "com.google.android.apps.photos",
-                     "com.android.camera2", "com.ubercab"],
-    "spend_limit": 500,
+SEED = {
+    "users": [
+        dict(id="amma", name="Amma", role="elder", lang="hi-IN", mode="instruct"),
+        dict(id="ravi", name="Ravi", role="guardian", lang="en-IN", mode="instruct"),
+    ],
+    "people": [
+        dict(name="Ravi", relation="son", phone="+1 415 555 0142", aliases=["Ravi beta", "beta", "रवि"],
+             notes="Lives in the US (California). Usually calls on Sunday mornings."),
+        dict(name="Priya", relation="granddaughter", phone="+91 98450 11223", aliases=["Pinky", "प्रिया"],
+             notes="Ravi's daughter; studies in Bengaluru."),
+        dict(name="Dr. Sharma", relation="doctor", phone="+91 80 4110 2233", aliases=["doctor sahab", "डॉक्टर साहब"],
+             notes="Family doctor; clinic near the temple."),
+        dict(name="Lakshmi", relation="neighbour", phone="+91 98860 44556", aliases=["Lakshmi aunty", "लक्ष्मी"],
+             notes="Lives next door and keeps a spare key."),
+    ],
+    "routines": [
+        dict(title="Metformin 500 mg", kind="medicine", schedule="every night after dinner", details="Diabetes tablet."),
+        dict(title="BP tablet", kind="medicine", schedule="every morning", details="Blood pressure tablet."),
+        dict(title="Morning bhajans", kind="habit", schedule="daily at 7:00 AM", details="Likes to listen to bhajans on YouTube."),
+        dict(title="Temple visit", kind="event", schedule="every Tuesday", details="Goes to the temple."),
+    ],
+    "settings": {"amma": {
+        "allowed_apps": ["com.google.android.youtube", "com.google.android.dialer", "com.google.android.apps.photos",
+                         "com.android.camera2", "com.ubercab"],
+        "spend_limit": 500,
+    }},
 }
 
 
 def init() -> list[tuple[str, int]]:
-    """Create tables and seed once. Returns the (table, id) rows it inserted so the caller can tell the context engine."""
+    """Create tables and seed. Returns the (table, id) rows it inserted so the caller can tell the context engine."""
     with db() as c:
         c.executescript(SCHEMA)
-    if one("select id from tenants where id='maga'"):
+    local = PATH.parent / "seed.local.json"
+    raw = local.read_bytes() if local.exists() else b""
+    src = f"local:{hashlib.sha1(raw).hexdigest()[:12]}" if raw else "fake"
+    if (one("select value from settings where tenant='maga' and user='' and key='seed'") or {}).get("value") == src:
         return []
-    insert("tenants", id="maga", name="Maga", created_at=time.time())
-    insert("users", tenant="maga", id="amma", name="Amma", role="elder", lang="hi-IN", mode="instruct")
-    insert("users", tenant="maga", id="ravi", name="Ravi", role="guardian", lang="en-IN", mode="instruct")
-    set_settings("maga", "amma", SEED_SETTINGS)
-    new = [("people", insert("people", tenant="maga", user="amma", **p)) for p in SEED_PEOPLE]
-    new += [("routines", insert("routines", tenant="maga", user="amma", **r)) for r in SEED_ROUTINES]
+    seed = SEED | (json.loads(raw) if raw else {})
+    with db() as c:
+        for t in ("users", "people", "routines", "settings"):
+            c.execute(f"delete from {t} where tenant='maga'")
+        c.execute("insert or ignore into tenants values('maga','Maga',?)", (time.time(),))
+    for u in seed["users"]:
+        insert("users", tenant="maga", **u)
+    for user, vals in seed["settings"].items():
+        set_settings("maga", user, vals)
+    set_settings("maga", "", {"seed": src})
+    new = [(t, insert(t, tenant="maga", user=r.get("user", "amma"), **{k: v for k, v in r.items() if k != "user"}))
+           for t in ("people", "routines") for r in seed[t]]
     return new
+
+
+# --- alert delivery beyond the app ----------------------------------------------
+
+def telegram(severity: str, text: str) -> None:
+    """Fire-and-forget Bot API sendMessage when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set."""
+    tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not (tok and chat):
+        return
+
+    def go():
+        try:
+            r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage",
+                           json={"chat_id": chat, "text": f"Maga alert ({severity}): {text}"}, timeout=10)
+            if r.status_code != 200:
+                log.warning("telegram sendMessage -> HTTP %s", r.status_code)
+        except Exception as e:  # never log the URL: it carries the token
+            log.warning("telegram sendMessage failed: %s", type(e).__name__)
+
+    threading.Thread(target=go, daemon=True).start()

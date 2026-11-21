@@ -38,3 +38,39 @@ def test_routines_settings_consent_alerts(client):
     assert client.get(f"{B}/alerts", params={"since": a["ts"]}).json() == []
     assert client.patch(f"{B}/alerts/{a['id']}", json={"acked": True}).json()["acked"] is True
     assert client.post(f"{B}/alerts", json={"user": "amma", "severity": "loud", "text": "x"}).status_code == 422
+
+
+def test_photos_listing_and_traversal(client, tmp_path):
+    d = tmp_path / "family/photos/Priya"
+    d.mkdir(parents=True)
+    (d / "a.jpg").write_bytes(b"\xff\xd8jpeg")
+    (d / "notes.txt").write_text("secret")
+    listing = client.get(f"{B}/photos", params={"person": "priya"}).json()
+    assert listing == {"Priya": [f"{B}/photos/Priya/a.jpg"]}
+    assert client.get(listing["Priya"][0]).content == b"\xff\xd8jpeg"
+    assert client.get(f"{B}/photos/Priya/notes.txt").status_code == 404
+    assert client.get(f"{B}/photos/..%2F..%2Fmaga.db/x.jpg").status_code == 404
+
+
+def test_local_seed_and_telegram(tmp_path, monkeypatch):
+    import json
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from api import app as appmod, store
+    monkeypatch.setattr(store, "PATH", tmp_path / "maga.db")
+    (tmp_path / "seed.local.json").write_text(json.dumps({"people": [{"name": "Kavya", "relation": "daughter"}]}))
+    sent = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(store.httpx, "post", lambda url, json, timeout: sent.append(json) or type("R", (), {"status_code": 200}))
+    with TestClient(appmod.app) as c:
+        assert [p["name"] for p in c.get(f"{B}/users/amma/people").json()] == ["Kavya"]
+        assert len(c.get(f"{B}/users/amma/routines").json()) == 4  # keys it doesn't override stay fake
+        c.post(f"{B}/alerts", json={"user": "amma", "severity": "critical", "text": "chest pain"})
+        for _ in range(50):
+            if sent:
+                break
+            time.sleep(0.02)
+    assert sent == [{"chat_id": "42", "text": "Maga alert (critical): chest pain"}]
