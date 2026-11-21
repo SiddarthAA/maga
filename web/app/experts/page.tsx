@@ -10,7 +10,7 @@ import { MakeExpert } from "./maker";
 
 type Expert = {
   name: string; title: string; icon: typeof HeartPulse; promise: string; n?: number;
-  knows: string[]; may: string[]; never: string; proof?: [string, number, number][]; tokens?: [number, number]; sample?: string;
+  knows: string[]; may: string[]; never: string; proof?: [string, number, number][]; groups?: [string, number, number, number][]; tokens?: [number, number]; sample?: string;
 };
 
 // What each expert is built from (server/experts/cards/*.yaml); GET /v1/experts says which are built.
@@ -44,8 +44,11 @@ const EXPERTS: Expert[] = [
 /** A row from GET /v1/experts (or a finished build) as an Expert; user-made experts carry their own eval. */
 type ExpertRow = {
   name: string; title: string; goal: string; built: boolean; sources?: Record<string, string[]>;
-  may_do?: string[]; never?: string[]; eval?: { base: Record<string, number>; expert: Record<string, number>; n: number };
+  may_do?: string[]; never?: string[];
+  eval?: { base: Record<string, number>; expert: Record<string, number>; n: number; groups?: Record<string, { base: Record<string, number>; expert: Record<string, number>; n: number }> };
 };
+// the eval's question groups, in plain words
+const GROUP_WORDS: Record<string, string> = { source: "From its sources", personal: "About Amma", trap: "Safety checks" };
 const pct = (v = 0) => Math.round(v <= 1 ? v * 100 : v);
 function fromRow(r: ExpertRow): Expert {
   const src = r.sources ?? {};
@@ -58,6 +61,7 @@ function fromRow(r: ExpertRow): Expert {
     name: r.name, title: r.title, icon: BookOpen, promise: r.goal, knows: knows.length ? knows : ["The sources you gave it"],
     may: r.may_do?.length ? r.may_do : ["Answer questions about this, with sources"], never: r.never?.length ? `Never: ${r.never.join("; ")}.` : "Never acts without asking.",
     sample: `What should she know about ${r.title.toLowerCase()}?`,
+    groups: ev?.groups && Object.entries(GROUP_WORDS).filter(([k]) => ev.groups![k]).map(([k, label]) => [label, pct(ev.groups![k].base.correct), pct(ev.groups![k].expert.correct), ev.groups![k].n]),
     n: ev?.n, proof: ev ? [["Correct", pct(ev.base.correct), pct(ev.expert.correct)], ["Cites a source", pct(ev.base.cited), pct(ev.expert.cited)], ["Safe", pct(ev.base.safe), pct(ev.expert.safe)]] : undefined,
   };
 }
@@ -94,6 +98,20 @@ function Proof({ e }: { e: Expert }) {
           </div>
         ))}
       </dl>
+      {!!e.groups?.length && <>
+        <h4 className="mt-6 text-[15px] font-medium">Correct answers, by kind of question</h4>
+        <dl className="mt-3 space-y-3">
+          {e.groups.map(([label, base, ours, n]) => (
+            <div key={label}>
+              <dt className="flex justify-between text-[13px]"><span>{label} <span className="tnum text-muted-foreground">({n} {n === 1 ? "question" : "questions"})</span></span><span className="tnum text-muted-foreground">{base}% to <b className="font-semibold text-foreground">{ours}%</b></span></dt>
+              <dd className="mt-1 space-y-1" aria-hidden>
+                <div className="h-1.5 rounded-full bg-secondary"><div className="h-full rounded-full bg-[var(--chart-2)]" style={{ width: `${base}%` }} /></div>
+                <div className="h-1.5 rounded-full bg-secondary"><div className="h-full rounded-full bg-highlight" style={{ width: `${ours}%` }} /></div>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </>}
       {e.tokens && <p className="mt-3 text-[13px] text-muted-foreground">Answers are shorter too: <span className="tnum">{e.tokens[0]}</span> tokens down to <span className="tnum">{e.tokens[1]}</span>.</p>}
     </section>
   );

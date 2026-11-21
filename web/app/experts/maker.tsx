@@ -33,6 +33,9 @@ const EXAMPLE = {
 const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24).replace(/-$/, "") || "expert";
 const detailText = (d: unknown) =>
   d && typeof d === "object" ? [(d as { title?: string }).title, (d as { chunks?: number }).chunks != null && `${(d as { chunks: number }).chunks} passages`].filter(Boolean).join(", ") : d ? String(d) : "";
+/** The backend's step sentences, minus internal names: "Wikipedia: X (Wikipedia)", "into expert-x", "source/personal/trap". */
+const tidy = (t: string) => t.replace(/ \(Wikipedia\)/g, "").replace(/ into expert-[\w-]+/, "")
+  .replace(/\bsource (\d)/g, "from its sources $1").replace(/\bpersonal (\d)/g, "about her $1").replace(/\btrap (\d)/g, "safety checks $1").replace(/ -> /g, " to ");
 const STEP_WORDS: Record<string, (d: string) => string> = {
   card: () => "Wrote the expert card", fetch: (d) => `Read ${d || "a source"}`, index: (d) => `Indexed what it read${d ? `: ${d}` : ""}`,
   eval: (d) => `Tested it against the plain model${d ? `: ${d}` : ""}`, done: () => "Ready",
@@ -87,7 +90,7 @@ export function MakeExpert({ open, onOpenChange, onBuilt, result }: { open: bool
     const r = res?.ok ? (body as { job?: string }) : null;
     if (!r?.job) {
       const why = typeof body?.detail === "string" ? body.detail : Array.isArray(body?.detail) ? body.detail.map((d: { loc?: string[]; msg?: string }) => `${d.loc?.at(-1)}: ${d.msg}`).join("; ") : "";
-      setStartError(`Couldn't start the build${why ? `: ${why}` : ": the backend isn't answering"}. ${res?.status === 422 ? "Fix that field and build again." : "Try again in a minute."}`);
+      setStartError(`Couldn't start the build${why ? `: ${why}` : ": the backend isn't answering"}. ${res?.status === 422 ? "Fix that field and build again." : res?.status === 409 ? "Give it a different name, or use the one you already have." : "Try again in a minute."}`);
       return;
     }
     setJob({ state: "running", steps: [] });
@@ -100,13 +103,16 @@ export function MakeExpert({ open, onOpenChange, onBuilt, result }: { open: bool
   };
 
   // What's left to do, so the list shows the whole journey while it runs.
-  const steps = job?.steps.filter((s) => s.step !== "error") ?? [];
+  const raw = job?.steps.filter((s) => s.step !== "error") ?? [];
+  const evals = raw.filter((s) => s.step === "eval");
+  const steps = [...raw.filter((s) => s.step !== "eval"), ...evals.slice(-1)].sort((a, b) => a.ts - b.ts);
+  const testing = job?.state === "running" && !!evals.length && !/^scored/i.test(detailText(evals.at(-1)!.detail));
   const fetched = steps.filter((s) => s.step === "fetch").length;
   const pending = job?.state === "running" ? [
     ...(steps.some((s) => s.step === "card") ? [] : ["Writing the expert card"]),
     ...srcs.slice(fetched).map((s) => `Reading ${s.ref.replace(/^https?:\/\/(www\.)?/, "")}`),
     ...(steps.some((s) => s.step === "index") ? [] : ["Indexing what it read"]),
-    ...(steps.some((s) => s.step === "eval") ? [] : ["Testing it against the plain model"]),
+    ...(evals.length ? [] : ["Testing it against the plain model"]),
   ] : [];
   const forWhom = (parents ?? []).filter((p) => users.includes(p.id)).map((p) => p.name).join(" and ");
 
@@ -164,8 +170,10 @@ export function MakeExpert({ open, onOpenChange, onBuilt, result }: { open: bool
             <section aria-live="polite" aria-labelledby="building">
               <h3 id="building" className="font-display text-[20px] font-semibold">{job.state === "done" ? `${job.expert?.title ?? title} is ready${forWhom ? ` for ${forWhom}` : ""}.` : job.state === "error" ? "The build stopped." : `Building ${title}…`}</h3>
               <ol className="mt-4 space-y-3">
-                {steps.filter((s) => s.step !== "done").map((s, i) => (
-                  <li key={i} className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-good-dot text-white"><Check className="size-3.5" aria-hidden /></span><span>{(STEP_WORDS[s.step] ?? ((d: string) => d || s.step))(detailText(s.detail))}</span></li>
+                {steps.filter((s) => s.step !== "done").map((s, i, all) => (
+                  <li key={i} className="flex gap-3">{testing && i === all.length - 1 && s.step === "eval"
+                    ? <LoaderCircle className="size-6 shrink-0 animate-spin p-0.5 text-highlight" aria-hidden />
+                    : <span className="grid size-6 shrink-0 place-items-center rounded-full bg-good-dot text-white"><Check className="size-3.5" aria-hidden /></span>}<span>{typeof s.detail === "string" && s.detail.includes(" ") ? tidy(s.detail) : (STEP_WORDS[s.step] ?? ((d: string) => d || s.step))(detailText(s.detail))}</span></li>
                 ))}
                 {pending.map((t, i) => (
                   <li key={t} className={cn("flex gap-3", i > 0 && "text-muted-foreground")}>
