@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -26,6 +27,14 @@ from core.latency import mark
 from . import llm, screen as scr
 
 BUDGET = 12  # steps per screen task
+
+log = logging.getLogger("brain")
+if not log.handlers:  # uvicorn doesn't configure the root logger, so give guide/auto step lines their own INFO handler
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    log.addHandler(_h)
+    log.setLevel(logging.INFO)
+    log.propagate = False
 
 
 def _tool(name: str, desc: str, props: dict | None = None, req: tuple = ()) -> dict:
@@ -108,7 +117,8 @@ This is spoken aloud: no markdown, no element numbers, no lists.
 If that tap pays, sends money or deletes something, say so plainly and tell her to tap only if she is sure.
 If what she needs isn't on screen yet, point at the list and tell her to slide it up with one finger to see more.
 Known routes on Pixel phones (Android 15-17); follow them when the screen matches:
-- bigger text: Settings > Display (or Display & touch) > Display size and text > the Font size slider. Point at the SeekBar
+- bigger text: Settings > Display (on some Pixels it is titled "Display and touch", subtitle "Dark theme, font size, touch": pick
+  the row whose title or subtitle mentions display or font size) > Display size and text > the Font size slider. Point at the SeekBar
   itself (not the plus or minus buttons) and tell her to drag it to the right (you never change it yourself). Only after "Steps so far" shows you
   pointed at a SeekBar (or "Make font bigger") is the goal reached: then answer [DONE].
 - Wi-Fi: Settings > Network & internet > Internet.
@@ -497,8 +507,10 @@ class LLMBrain:
             yield call
             r = await self._wait(call)
             s = out["screen"] = r.data if r.ok and r.data.get("nodes") is not None else None
-            if s is None or not (settle or want):
+            if not (settle or want):
                 return
+            if s is None:  # mid-launch the tree can be unreadable: retry like any other transition
+                continue
             if s.get("app") and len(s.get("nodes") or []) >= 3 and (not want or s.get("app") == want):
                 return
 
@@ -553,6 +565,8 @@ class LLMBrain:
                                   f"{'; '.join(done[-3:]) or 'none'}{' (the screen did NOT change)' if same else ''}\n"
                                   f"Screen:\n{scr.render(s)}", ACT, "auto_step", model=self.strong if same else self.fast)
             a, say = act.get("action"), (act.get("say") or "").strip()
+            log.info("auto step=%d app=%s nodes=%d model=%s act=%s", step, s.get("app"), len(s.get("nodes") or []),
+                     self.strong if same else self.fast, {k: v for k, v in act.items() if k != "say"})
             if a in ("tap", "type", "scroll") and act.get("node_id") not in (None, ""):
                 if not (n := scr.node(s, act["node_id"])):  # never act on (or gate-check) a node that isn't on screen
                     done.append(f"{a} on unknown node {act['node_id']!r} -> skipped")
@@ -611,11 +625,21 @@ class LLMBrain:
         if steps.get("stop"):
             out["why"] = steps["stop"]
             return
+        retried = False
         for step in range(1, BUDGET + 1):
             s = steps["screen"]
-            if s is None:
-                out["why"] = "could not read the screen"
-                return
+            if s is None:  # never end silently: say so, look once more, then give up kindly
+                log.info("guide step=%d screen unreadable retried=%s", step, retried)
+                if retried:
+                    yield lines["stuck"]
+                    out["why"] = "could not read the screen"
+                    return
+                retried = True
+                yield lines["unclear"]
+                await asyncio.sleep(0.8)
+                async for x in self._screen(steps, settle=True):
+                    yield x
+                continue
             shot = s.get("jpeg_b64")
             size = jpeg_size(shot) if shot else None
             system = INSTRUCT_SYS.format(w=s.get("w", "?"), h=s.get("h", "?"), lang=lang, voice=p.get("voice_note", ""),
@@ -626,7 +650,7 @@ class LLMBrain:
                 if len(s.get("nodes") or []) < 3:  # thin tree: element ids would be guesses, so ask for pixels only
                     content.append({"text": f"This screen has no usable element list. Point with [POINT:x,y:hint] in pixels "
                                             f"of the {size[0]}x{size[1]} screenshot (origin top-left)."})
-            buf, tag, hl = "", None, None
+            buf, tag, hl, spoke, t0 = "", None, None, False, perf_counter()
             # pixel pointing from a screenshot: gpt-5.4-mini hit 1/10, gpt-5.5 9/10 (brain.md), so thin trees use the strong model
             model = self.strong if size and len(s.get("nodes") or []) < 3 else self.point_model
             async for ev in self._llm(turn.session, model, system, [{"role": "user", "content": content}], [],
@@ -634,6 +658,7 @@ class LLMBrain:
                 if isinstance(ev, ToolCall):
                     continue
                 if tag is not None:
+                    spoke = spoke or bool(ev.strip())
                     yield ev
                     continue
                 buf += ev
@@ -645,13 +670,33 @@ class LLMBrain:
                 elif kind == "xy" and (xy := to_screen(x, y, size, s)):  # the app snaps x,y to the nearest clickable
                     hl = {"x": xy[0], "y": xy[1], "hint": hint[:60]}
                 if rest := buf[end:].lstrip():
+                    spoke = True
                     yield rest
             if tag is None and (rest := LEAD.sub("", buf, count=1).strip()):  # short reply that never closed a tag
+                spoke = True
                 yield rest
-            if tag is None or tag[5] in ("done", "none") or not hl:
-                ok = tag is not None and tag[5] == "done"
-                out.update(ok=ok, why="goal reached" if ok else "nothing to point at")
+            kind = tag[5] if tag else "no reply"
+            log.info("guide step=%d app=%s nodes=%d model=%s ms=%.0f tag=%s target=%s label=%r spoke=%s", step, s.get("app"),
+                     len(s.get("nodes") or []), model, (perf_counter() - t0) * 1000, kind, hl,
+                     scr.label(scr.node(s, (hl or {}).get("node_id")) or {})[:50], spoke)
+            if kind == "done":
+                if not spoke:
+                    yield lines["guide_done"]
+                out.update(ok=True, why="goal reached")
                 return
+            if not hl:  # nothing to point at (or an id that isn't on screen)
+                if spoke:  # the model told her what to do instead (e.g. go back)
+                    out["why"] = "nothing to point at"
+                    return
+                if retried:
+                    yield lines["stuck"]
+                    out["why"] = "nothing to point at"
+                    return
+                retried = True  # never end silently: say so, look again once
+                yield lines["unclear"]
+                async for x in self._screen(steps, settle=True):
+                    yield x
+                continue
             n = scr.node(s, hl.get("node_id")) or {}
             done.append(f"pointed at {str(n.get('cls') or '').rsplit('.', 1)[-1]} '{scr.label(n)[:40]}'" if n else f"pointed at {hl}")
             if len(done) >= 3 and len(set(done[-3:])) == 1:  # ponytail: same target 3x running = she's done (or stuck); stop

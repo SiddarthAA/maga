@@ -290,3 +290,30 @@ def test_blocked_app_stops_the_guide(monkeypatch):
         seq = [x.name if isinstance(x, ToolCall) else x for x in out]
         assert seq[:3] == ["read_screen", "चलिए Settings खोलते हैं, अम्मा।", "open_app"] and len(seq) == 4, seq
         assert line in seq[3]  # one line, no read_screen polling after the failed launch
+
+
+def test_guide_never_ends_silently(monkeypatch):
+    replies = iter(["[POINT:none]", "[POINT:2:Display] नीचे Display and touch दबाइए।", "[DONE]"])
+
+    def fn(model, tools, force, msgs):
+        if not tools:
+            yield next(replies)
+    scripted(monkeypatch, fn)
+    pixel = {"app": SETTINGS, "w": 1080, "h": 2400, "nodes": [{"id": 0, "text": "Search settings"}, {"id": 1, "text": "Network & internet"},
+             {"id": 2, "text": "Display and touch / Dark theme, font size, touch"}]}
+    # after open_app: an unreadable read (ok=False) and a launch-transition read, then Settings
+    reads = iter([ToolResult("", True, MAGA_HOME), ToolResult("", False, {"error": "no root"}), ToolResult("", True, LOADING),
+                  ToolResult("", True, pixel), ToolResult("", True, pixel), ToolResult("", True, DISPLAY)] +
+                 [ToolResult("", True, DISPLAY)] * 5)
+
+    def dev(c):
+        if c.name == "read_screen":
+            r = next(reads)
+            return ToolResult(c.id, r.ok, r.data)
+        return ToolResult(c.id, True, {"tapped": True})
+    out = run(brain(), "instruct", dev, text="How do I make the letters bigger in Settings?")
+    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    assert seq[:6] == ["read_screen", "चलिए Settings खोलते हैं, अम्मा।", "open_app", "read_screen", "read_screen", "read_screen"], seq
+    # [POINT:none] with no words -> one 'can't see' line and one more look, then it points; [DONE] alone -> a closing line
+    assert "अम्मा, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।" in seq and "highlight" in seq, seq
+    assert seq[-1] == "हो गया अम्मा, शाबाश!", seq
