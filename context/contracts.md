@@ -76,6 +76,16 @@ Each one is a `Protocol`. Implementations are chosen by `.env` (e.g. `STT_PROVID
 
 **One turn:** `audio → STT → Turn → (Guard.check ∥ ContextEngine.retrieve) → Brain.respond → text → TTS → audio`, with tool calls executed as they arrive and their results fed back to the brain.
 
+**English pivot (DECISIONS #10):** STT finals carry `english` (Sarvam speech-to-English) next to `text` (her own words, for captions). `Turn.text` is English; brain and context work in English; the brain writes the **reply directly in `turn.lang`** (Hindi in Devanagari) for TTS, so there's no translation hop on the way out.
+
+**Factories:** each package exports these from its `__init__.py`; backend calls them and falls back to stubs if one is missing.
+
+| Call | Returns | Owner |
+|---|---|---|
+| `voice.make_stt()` / `voice.make_tts()` | `STT` / `TTS` | voice |
+| `brain.make_brain()` / `brain.make_guard()` | `Brain` / `Guard` | brain |
+| `context.make_engine()` | `ContextEngine` | context |
+
 ## Latency log (`server/core/latency.py`)
 
 Every stage calls `mark(session, stage, ms, **extra)` or uses `with timed(session, stage):`. Each call appends one JSON line to `bench/logs/latency.jsonl`:

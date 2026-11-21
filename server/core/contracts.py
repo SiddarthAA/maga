@@ -14,22 +14,25 @@ Lang = str  # BCP-47, e.g. "hi-IN", "kn-IN", "en-IN"
 
 @dataclass
 class Turn:
-    """One user utterance after STT."""
+    """One user utterance after STT. `text` is the English pivot (what brain and context see);
+    `native` is what she actually said (captions, logs). The reply is generated in `lang`."""
     tenant: str
     user: str
     session: str
     text: str
     lang: Lang
     ts: float
+    native: str = ""
 
 
 # --- voice -------------------------------------------------------------------
 
 @dataclass
 class Transcript:
-    text: str
+    text: str                 # in her language (captions)
     final: bool
     lang: Lang
+    english: str | None = None  # English pivot; set on finals (Sarvam speech-to-English)
 
 
 class STT(Protocol):
@@ -110,3 +113,10 @@ class Brain(Protocol):
         ...
 
     def tool_result(self, session: str, result: ToolResult) -> None: ...
+
+
+# --- factories (how backend plugs the verticals in; selected by .env) ----------
+# voice.make_stt() -> STT        voice.make_tts() -> TTS
+# brain.make_brain() -> Brain    brain.make_guard() -> Guard
+# context.make_engine() -> ContextEngine
+# Each package exposes these from its __init__.py. Backend falls back to stubs if one is missing.
