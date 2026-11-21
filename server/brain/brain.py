@@ -63,7 +63,8 @@ TOOLS = [
           "will then see it. Never guess from memory. Tell her to hold it steady in good light.", {"purpose": S}, ("purpose",)),
     _tool("alert_family", "Tell the family something important.", {
         "severity": {"type": "string", "enum": ["info", "attention", "critical"]},
-        "summary": {"type": "string", "description": "one line in English"}}, ("severity", "summary")),
+        "summary": {"type": "string", "description": "one or two plain English sentences for her son, using her name "
+                    "(Amma/Appa); no tool, app-package or severity words"}}, ("severity", "summary")),
     _tool("remember", "Save a new fact about her or her family for later, in English.", {"fact": S}, ("fact",)),
     _tool("recall", "Look up something about her life that isn't in the memory notes already given.", {"query": S}, ("query",)),
 ]
@@ -663,6 +664,32 @@ def _doing_line(c: ToolCall, lines: dict) -> str | None:
     return None
 
 
+def family_name(p: dict, turn: Turn) -> str:
+    """How the son's dashboard names her: the English address from her profile ('Amma', 'Appa'), else the user id, capitalized."""
+    return who(p, Turn(turn.tenant, turn.user, turn.session, "", "en-IN", 0))["addr"] or turn.user.capitalize()
+
+
+def clock() -> str:
+    return time.strftime("%I:%M %p").lstrip("0")  # '1:06 AM'
+
+
+WHY_PLAIN = [  # the auto loop's internal reasons, in words a son reads
+    (r"step budget|too many", "it took too many steps"), (r"stopped changing", "the screen stopped responding"),
+    (r"could not read|couldn't read", "Maga couldn't read her screen"), (r"open_app|didn't open|not installed|launch", "the app didn't open"),
+    (r"she said no", "she said no"), (r"family said no", "you said no"), (r"handed over|handover", "it needed her to do it herself"),
+]
+
+
+def plain_vehicle(vehicle: str, app: str) -> str:
+    """'Uber Go' -> 'an Uber Go'; 'auto' -> 'an Uber auto'."""
+    v = vehicle if app.lower() in vehicle.lower() else f"{app} {vehicle}"
+    return ("an " if v[:1].lower() in "aeiou" else "a ") + v
+
+
+def plain_why(why: str) -> str:
+    return next((txt for rx, txt in WHY_PLAIN if re.search(rx, why or "", re.I)), "something on the screen got in the way")
+
+
 async def _call(fn, *args):
     """Call an optional callback that may be sync or async (on_step from backend)."""
     if fn:
@@ -889,7 +916,8 @@ class LLMBrain:
             await _call(on_step, f"Plan: {plan[:160]}" if plan else "No plan from the groceries expert; trying the request as is")
             out: dict = {}
             async for x in self._auto(t, f"{t.text}. Plan: {plan}. Stop at payment." if plan else t.text, p, out,
-                                      (r or {}).get("package"), approve=ask_family, on_step=on_step):
+                                      (r or {}).get("package"), approve=ask_family, on_step=on_step,
+                                      label=f"get {family_name(p, t)}'s groceries ready"):
                 yield x
             if out.get("confirmed"):
                 await _call(on_step, "Order placed")
@@ -1085,7 +1113,7 @@ class LLMBrain:
                 goal = f"{turn.text}. Plan: {plan}. Stop at payment and ask her." if plan else turn.text
                 did.append("ui_task")
                 pkg = (r or {}).get("package") or (target_app(None, f"{plan}\n{turn.text}") or (None,))[0]
-                async for x in self._auto(turn, goal, p, {}, pkg):
+                async for x in self._auto(turn, goal, p, {}, pkg, label=f"get {family_name(p, turn)}'s groceries ready"):
                     said += x if isinstance(x, str) else ""
                     yield x
                 return
@@ -1148,7 +1176,10 @@ class LLMBrain:
                 return
             if emergency:  # alert the family before any model call (backend dedupes its own alert for this turn)
                 base = [t for t in base if t["name"] != "alert_family"]
-                call = ToolCall(_id(), "alert_family", {"severity": "critical", "summary": f"Emergency: she said \"{turn.native or turn.text}\" ({verdict.reason})"})
+                call = ToolCall(_id(), "alert_family", {"severity": "critical", "summary":
+                                f"{family_name(p, turn)} may need help: {'he' if who(p, turn)['male'] else 'she'} said "
+                                f"\"{(turn.native or turn.text)[:120]}\" at {clock()}. "
+                                f"Maga is with her and is offering to call you."})
                 yield call
                 await self._wait(call)
             for rnd in range(6):
@@ -1307,14 +1338,16 @@ class LLMBrain:
         vehicle = plan.get("vehicle_label") or plan.get("vehicle") or ("कैब" if hindi else "a cab")
         fare = plan.get("est_fare") or ""
         place = plan.get("place") or plan.get("drop")
+        app_label = str(plan.get("app") or "Uber").capitalize()
         night = r["risk"] == "caution" and any(re.search(r"siddarth|guardian|son|tell", st, re.I) for st in plan.get("steps") or [])
         if intro:
             yield r.get("spoken") or lines["ride_plan"].format(place=place, vehicle=vehicle, fare=fare)
-        await _call(on_step, f"Plan: {vehicle} on {plan.get('app') or 'Uber'} to {place}, about {fare}")
+        await _call(on_step, f"Looking for {plain_vehicle(vehicle, app_label)} to {place}" + (f", about {fare}" if fare else ""))
         if night:  # late: the guardian hears before anything is booked
             yield lines["ride_night"]
-            call = ToolCall(_id(), "alert_family", {"severity": "attention", "summary": f"{turn.user} wants {vehicle} to {place} "
-                                                    f"({plan.get('drop')}) at {time.strftime('%H:%M')}; Maga will ask her before booking."})
+            call = ToolCall(_id(), "alert_family", {"severity": "attention", "summary":
+                            f"{family_name(p, turn)} asked for {plain_vehicle(vehicle, app_label)} to {place} at {clock()}. "
+                            f"It's late, so Maga will check with her before booking."})
             yield call
             await self._wait(call)
         pkg = plan.get("package") or {"uber": "com.ubercab", "ola": "com.olacabs.customer", "rapido": "com.rapido.passenger"}.get(
@@ -1323,7 +1356,7 @@ class LLMBrain:
         call = ToolCall(_id(), "open_app", {"package": pkg})
         yield call
         res = await self._wait(call)
-        await _call(on_step, f"Opened {app_name}" if res.ok else f"Couldn't open {app_name}: {res.data.get('error', 'not available')}")
+        await _call(on_step, f"Opened {app_name}" if res.ok else f"{app_name} didn't open on {family_name(p, turn)}'s phone. Nothing was booked.")
         if not res.ok and approve:  # a family task on a phone without the app: tell both plainly, book nothing
             yield lines["app_failed"].format(app=app_name)
             return
@@ -1346,6 +1379,7 @@ class LLMBrain:
                 f"Steps: {steps_}. Stop before the final Book/Confirm tap.")
         out: dict = {}
         async for x in self._auto(turn, goal, p, out, pkg, confirm_line=lines["ride_confirm"].format(vehicle=vehicle, fare=fare),
+                                  label=f"book {family_name(p, turn)}'s ride to {place}",
                                   approve=(lambda q, d: approve(q, {**d, "fare": fare, "vehicle": vehicle, "place": place})) if approve else None,
                                   on_step=on_step):
             yield x
@@ -1354,16 +1388,17 @@ class LLMBrain:
         labels = " | ".join(scr.label(n) for n in ((out.get("screen") or {}).get("nodes") or []))
         plate = (m.group(0) if (m := PLATE.search(labels)) else "")
         driver = (m.group(1) if (m := re.search(r"(?:driver|ड्राइवर)[:\s]+([A-Z][a-z]+(?: [A-Z][a-z]+)?)", labels, re.I)) else "")
-        call = ToolCall(_id(), "alert_family", {"severity": "info", "summary": f"{turn.user} booked {vehicle} on {app_name} to {place} "
-                                                f"({plan.get('drop')}), about {fare}" + (f"; driver {driver}" if driver else "")
-                                                + (f", car {plate}" if plate else "; driver and car number are in the app") + "."})
+        car = " ".join(x for x in (f"Driver {driver}" if driver else "", f"car {plate}" if plate else "") if x)
+        call = ToolCall(_id(), "alert_family", {"severity": "info", "summary":
+                        f"{family_name(p, turn)}'s {vehicle} to {place} is booked" + (f" (about {fare})" if fare else "") + ". "
+                        + (f"{car[:1].upper() + car[1:]}." if car else "The driver and car number are in the app.")})
         yield call
         await self._wait(call)
         await _call(on_step, f"Booked {vehicle} to {place}" + (f", car {plate}" if plate else "") + (f", driver {driver}" if driver else ""))
         yield lines["ride_booked"]
 
     async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: str | None = None,
-                    approve=None, on_step=None):
+                    approve=None, on_step=None, label: str | None = None):
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why, confirmed?, screen}.
         confirm_line replaces the gate's question (rides: 'बुक कर दूँ? ₹80')."""
         lines = lines_for(p, turn)
@@ -1449,7 +1484,9 @@ class LLMBrain:
             await _call(on_step, {"tap": "Tapped", "type": "Typed", "scroll": "Scrolled", "open_app": "Opened"}.get(a, a.capitalize())
                         + f" {act.get('text') or scr.label(n)[:40] or act.get('package', '')}".rstrip() + ("" if r.ok else " (failed)"))
         yield lines["abort"]
-        call = ToolCall(_id(), "alert_family", {"severity": "attention", "summary": f"Maga couldn't finish '{goal}' on her phone: {out['why']}"})
+        what = label or f"finish \"{(turn.text or turn.native)[:60].strip(' .')}\""  # her request in English (the pivot)
+        call = ToolCall(_id(), "alert_family", {"severity": "attention", "summary":
+                        f"Maga couldn't {what} on {family_name(p, turn)}'s phone: {plain_why(out['why'])}. Nothing was paid or booked."})
         yield call
         await self._wait(call)
 

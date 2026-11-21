@@ -1027,3 +1027,32 @@ def test_family_task_passes_origin_and_asker(monkeypatch):
     on = ContextPack([ContextItem("enabled experts: youtube", "settings", "settings", 1.0)])
     _go(brain(), "Play Hanuman Chalisa", "हनुमान चालीसा लगाओ", "auto", on, lambda c: ToolResult(c.id, True))
     assert ex.kw["origin"] == "parent" and ex.kw["asker"] is None
+
+
+def test_family_alerts_are_plain_english(monkeypatch):
+    import re
+    tech = re.compile(r"com\.|alert_family|open_app|ui_task|severity|\bamma\b|Steps:|Plan:")  # lowercase 'amma' = a raw user id
+
+    def alerts(out):
+        return [x.args["summary"] for x in out if isinstance(x, ToolCall) and x.name == "alert_family"]
+    seen = iter([CHOOSE, TRIP, TRIP, TRIP])
+    dev = lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {})
+    booked = alerts(_ride_run(monkeypatch, FakeRide(TEMPLE), dev))
+    assert booked == ["Amma's Uber Auto to Temple is booked (about ₹80). Driver Ramesh Kumar car KA 01 AB 1234."] or \
+        (len(booked) == 1 and booked[0].startswith("Amma's Uber Auto to Temple is booked") and "KA 01 AB 1234" in booked[0]), booked
+    night = FakeRide({**TEMPLE, "vehicle_label": "Uber Go", "steps": ["late: tell Siddarth first", "Stop before Book"]}, risk="caution", spoken="")
+    seen = iter([CHOOSE, CHOOSE])
+    n = alerts(_ride_run(monkeypatch, night, lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": False})))
+    assert re.fullmatch(r"Amma asked for an Uber Go to Temple at \d{1,2}:\d\d [AP]M\. It's late, so Maga will check with her before booking\.", n[0]), n
+    # a stuck auto task: one plain sentence, no goal dump
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "1", "risk": "none", "say": ""})
+        elif "ui_task" in tools and len(msgs) == 1:
+            yield ToolCall("u", "ui_task", {"goal": "Book Uber Go on Uber. Steps: open_app com.ubercab; set pickup"})
+    scripted(monkeypatch, fn)
+    stuck = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "a"}, {"id": 1, "text": "b"}, {"id": 2, "text": "c"}]}
+    a = alerts(_go(brain(), "Book a ride", "गाड़ी बुक करो", "auto", ContextPack(), lambda c: ToolResult(c.id, True, stuck if c.name == "read_screen" else {})))
+    assert a == ["Maga couldn't finish \"Book a ride\" on Amma's phone: the screen stopped responding. Nothing was paid or booked."], a
+    for text in booked + n + a:
+        assert not tech.search(text), text
