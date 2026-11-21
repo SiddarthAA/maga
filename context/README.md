@@ -1,71 +1,46 @@
 # Project context
 
-Start here. This folder is the shared brain for the hackathon: what we're building, what we've decided, and what the AWS account gives us.
+Start here. This folder is the shared brain for the hackathon.
 
 | File | What's in it |
 |---|---|
-| `README.md` (this) | Goal, decisions so far, default stack, how to swap providers, open questions |
-| [`aws-account.md`](aws-account.md) | Full inventory of the hackathon AWS account: access, restrictions, models, quotas, pre-existing resources, setup steps |
+| [`brief.md`](brief.md) | **The Maga build brief**: mission, constraints, the five demo beats, architecture, phases, metrics. Read all of it. |
+| [`../DECISIONS.md`](../DECISIONS.md) | What we've chosen and why, and what's still pending Sid |
+| [`../AGENTS.md`](../AGENTS.md) | How the six sessions work together: owner table, the board, the git workflow |
+| [`aws-account.md`](aws-account.md) | The hackathon AWS account: access, restrictions, every model and quota, pre-existing resources |
+| `research/<handle>.md` | Phase 0 findings per session (measured, not vendor claims) |
 
 Last updated: 2026-11-21.
 
 ## What we're building
 
-**Product idea: TBD.** What we know so far:
-
-- It's **voice-centric**: we'll need **speech-to-text** (transcription / audio recognition) and **text-to-speech** (audio generation), possibly **speech-to-speech** (live voice conversation).
-- An LLM (Claude) sits in the middle doing the thinking.
+**Maga** is a voice-first companion for an elderly parent living alone in India, speaking (with consent) in her son's cloned voice. It opens photos, plays bhajans on YouTube, explains whatever she points the camera at, and alerts the family in an emergency. It's for BUILDERS '26 (Equal AI), track **Voice AI for India**, and the code freeze is **Sunday 2 PM**. Everything we claim needs a number from `bench/`.
 
 ```
- mic / audio file ──► speech-to-text ──► Claude ──► text-to-speech ──► speaker
-                      (Transcribe /      (Bedrock)   (Polly)
-                       Voxtral)
-
- or, live conversation:  mic ◄──► Nova 2 Sonic (speech-to-speech, one stream)
+wake word ─► streaming STT ─┬─► context retrieval (graph + vector) ─┐
+                            └─► intent / tool selection ────────────┴─► LLM (streaming, tools) ─► streaming TTS (cloned voice)
+                                                                         └─► device actions (Android intents) as tools return
+instant pre-synthesized ack ("haan amma") plays while the model thinks
 ```
 
-## Decisions so far
+## What AWS can cover (Phase 0 still has to measure it)
 
-1. **AWS is the default provider** for models, transcription and voice, because the event gives us an account with admin access and very high model quotas for free.
-2. **Host serverless on AWS.** It's the easy way out: one account, one bill, no multi-service setup on Render or similar. We'll only reach for containers if a feature needs them (see below).
-3. **Stay swappable.** Every external capability (LLM, speech-to-text, text-to-speech, hosting) should be called from one place in the code, so that moving a piece to another provider means editing one file.
-4. **Region: `us-west-2`.** Only `us-west-2` and `us-east-1` are allowed (see [`aws-account.md`](aws-account.md#2-hard-restrictions)).
-5. **Everything as code, nothing click-ops.** The account is temporary and probably gets wiped after the event, so anything we can't redeploy from this repo is lost.
+These are candidates from the event account, **not decisions**. Phase 0 compares them against Sarvam, ElevenLabs and open models on our own Hindi and Kannada clips.
 
-## Default stack (and what to swap to)
+| Layer | AWS candidate | Notes |
+|---|---|---|
+| LLM (Bedrock side of `LLMProvider`) | Claude Haiku 5.5 (fast router), Sonnet 5.5 / Opus 5.5 (conversation, vision, triage) | `us.anthropic.claude-*`; quotas are effectively unlimited for us |
+| Streaming STT | Amazon Transcribe | 25 concurrent live streams. Hindi/Kannada support **not yet verified** |
+| STT / audio understanding | Bedrock Voxtral Small/Mini | speech in, text out; language coverage not yet verified |
+| TTS | Amazon Polly (generative) | 8 req/s. **No voice cloning** in what we've seen. Hindi/Kannada voices not yet verified |
+| Speech-to-speech | Bedrock Nova 2 / 2.5 Sonic | 20 concurrent sessions; language coverage not yet verified |
+| Vision (camera beat) | Claude (image input) | |
+| Hosting, later | Lambda + API Gateway for request/response; Fargate for long-lived audio streams | Lambda caps at 15 min and 6 MB payloads; no GPUs anywhere |
 
-| Capability | AWS default | ID / detail | Off-AWS alternatives |
-|---|---|---|---|
-| LLM | Bedrock: Claude Sonnet 5.5 (fast) / Opus 5.5 (smartest) / Haiku 5.5 (cheapest) | `us.anthropic.claude-sonnet-5-5`, `us.anthropic.claude-opus-5-5`, `us.anthropic.claude-haiku-5-5` | Anthropic API directly (`claude-sonnet-5-5` etc.), or any other LLM provider. Bedrock also hosts OpenAI GPT, Grok, Kimi, Qwen, etc. in the same account |
-| Speech-to-text, live | Amazon Transcribe streaming | 25 concurrent streams | Deepgram, AssemblyAI, OpenAI |
-| Speech-to-text, files / audio understanding | Amazon Transcribe batch, or Bedrock Voxtral | `mistral.voxtral-small-24b-2507`, `mistral.voxtral-mini-3b-2507` | Whisper API, ElevenLabs Scribe |
-| Text-to-speech | Amazon Polly, generative engine | 55 generative voices, 8 req/s, 3,000 chars per request | ElevenLabs, Cartesia, OpenAI TTS |
-| Speech-to-speech | Bedrock Nova 2 Sonic | `amazon.nova-2-sonic-v1:0`, `amazon.nova-2-5-sonic`; 20 concurrent sessions | OpenAI Realtime, Gemini Live |
-| Backend API | Lambda + API Gateway (HTTP API) | 110 free concurrent Lambda runs, 15 min max per call | Render, Fly.io, Railway |
-| Long-lived / streaming backend | ECS on Fargate behind a load balancer | 140 vCPU | Same as above |
-| Frontend hosting | S3 + CloudFront, or Amplify Hosting | | Vercel, Netlify |
-| Files (audio uploads) | S3 | | Cloudflare R2, Supabase Storage |
-| Database | DynamoDB | | Supabase, Neon |
-| Auth (if needed) | Cognito | | Clerk, Supabase Auth |
-| Infra as code | AWS CDK | | |
+Other credits: **OpenAI** (the other side of `LLMProvider`), and **Sarvam AI** with 100 credits. The Sarvam key works: a `sarvam-105b-conversations` test call answered in Hindi in 475 ms.
 
-### When serverless (Lambda) is enough vs. when to use Fargate
+## Hard constraints
 
-- **Lambda is enough for turn-based voice**: the user records a clip, uploads it, we transcribe it, ask Claude, synthesize the reply, and return audio. Upload audio to S3 with a presigned URL, because Lambda request and response bodies cap at 6 MB.
-- **Use Fargate for live streaming voice**: Nova Sonic sessions and Transcribe live streams are long-lived two-way connections. Lambda times out at 15 minutes and API Gateway WebSockets add their own limits. Fargate is still "no servers to manage", it just runs a container that stays up.
-- **EKS is possible but overkill**: quotas allow it (100 clusters, 256 vCPU), but it costs an hour of setup we don't need.
-
-## Hard constraints to design around
-
-- **No GPUs** (quota is 0), so we can't self-host Whisper or a TTS model. Use the managed services.
-- **Nova Sonic allows 20 concurrent sessions**, Transcribe allows **25 concurrent live streams**, and Polly generative allows **8 requests/sec**. These are our real scaling ceilings, not Claude.
-- **Credentials expire** (sessions last 12h at most). Get fresh ones from the event dashboard.
-- **Never commit AWS keys.** `.gitignore` already covers `.env`.
-
-## Open questions
-
-- [ ] What's the product? Who's the user, and what's the one demo moment?
-- [ ] Turn-based or live voice? This decides between Lambda and Fargate.
-- [ ] Frontend: web app (which framework?) or mobile?
-- [ ] Do we need user accounts, or is it a single-user demo?
-- [ ] Who's on the team, and who owns which piece?
+- AWS: only `us-west-2` and `us-east-1`, no GPU instances, instances 4xlarge or smaller, temporary credentials, and the account is probably wiped after the event.
+- Open models (AI4Bharat, IndicF5, XTTS-v2, Whisper) can't run on GPUs here, so they're local-CPU or a hosted API.
+- The real scaling ceilings are the voice services (Sonic 20 sessions, Transcribe 25 streams, Polly 8 req/s), not the LLM.

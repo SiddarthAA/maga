@@ -1,6 +1,8 @@
-# Project
+# Project: Maga
 
-Read `context/README.md` first: project goal, decisions, default stack. AWS account details, limits and model IDs are in `context/aws-account.md`.
+@AGENTS.md
+
+Read `context/brief.md` (the build brief) and `DECISIONS.md` before writing code. AWS account details, limits and model IDs: `context/aws-account.md`.
 
 <!-- BEGIN AWS Agent Toolkit rules -->
 # AWS Guidance
