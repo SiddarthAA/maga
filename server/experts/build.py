@@ -18,7 +18,7 @@ from pathlib import Path
 
 import httpx
 
-from .runtime import KB_USER, REPO, load_card
+from .runtime import KB_USER, load_card, out_dir
 
 UA = {"User-Agent": "maga-experts/0.1 (hackathon research bot)"}
 CHUNK = 900  # chars, ~225 tokens
@@ -130,7 +130,12 @@ def chunk(url: str, title: str, text: str) -> list[dict]:
     return out
 
 
-def fetch_all(card: dict) -> list[dict]:
+LABEL = {"wikipedia": "Wikipedia", "web": "web page", "youtube": "YouTube"}
+
+
+def fetch_all(card: dict, cap: int | None = None, on_source=None) -> list[dict]:
+    """All sources in parallel. cap = max passages per source (the first ones: a page's lead and main sections).
+    on_source(kind, title, n_chunks, error) after each source."""
     src = card.get("sources") or {}
     jobs = ([(wikipedia, t) for t in src.get("wikipedia") or []] + [(web, u) for u in src.get("web") or []]
             + [(youtube, v) for v in src.get("youtube") or []])
@@ -139,25 +144,29 @@ def fetch_all(card: dict) -> list[dict]:
         fn, arg = job
         try:
             url, title, text = fn(arg)
-            chunks = chunk(url, title, text)
+            chunks = chunk(url, title, text)[:cap]
             print(f"  {fn.__name__:9} {len(chunks):3} chunks  {title}", file=sys.stderr)
+            if on_source:
+                on_source(fn.__name__, title, len(chunks), None)
             return chunks
         except Exception as e:  # one blocked source (YouTube rate limit, a 403) shouldn't sink the build
             print(f"  {fn.__name__:9} SKIP {arg}: {type(e).__name__} {str(e)[:120]}", file=sys.stderr)
+            if on_source:
+                on_source(fn.__name__, str(arg), 0, f"{type(e).__name__}: {str(e)[:80]}")
             return []
 
     with ThreadPoolExecutor(8) as ex:
         return [c for cs in ex.map(run, jobs) for c in cs]
 
 
-def ingest(card_ref: str, engine=None) -> list[dict]:
-    card = load_card(card_ref)
+def ingest(card_ref: str | dict, engine=None, cap: int | None = None, on_source=None) -> list[dict]:
+    card = card_ref if isinstance(card_ref, dict) else load_card(card_ref)
     tenant = f"expert-{card['name']}"
     print(f"building {tenant} from {card['_path']}", file=sys.stderr)
-    chunks = fetch_all(card)
+    chunks = fetch_all(card, cap, on_source)
     if not chunks:
-        raise SystemExit("no sources fetched")
-    out = REPO / "bench/experts" / card["name"]
+        raise RuntimeError("none of the sources could be read")
+    out = out_dir(card)
     out.mkdir(parents=True, exist_ok=True)
     (out / "corpus.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in chunks))
 
@@ -176,6 +185,3 @@ def ingest(card_ref: str, engine=None) -> list[dict]:
     return chunks
 
 
-def corpus(name: str) -> list[dict]:
-    p = REPO / "bench/experts" / name / "corpus.jsonl"
-    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []

@@ -18,7 +18,7 @@ import sys
 import time
 from datetime import datetime
 
-from .runtime import KB_USER, REPO, load_card, stream, user_rows
+from .runtime import KB_USER, load_card, out_dir, stream, user_rows
 
 BASE_SYSTEM = "You are a helpful assistant."
 SEM = asyncio.Semaphore(6)
@@ -145,10 +145,20 @@ async def expert_answer(card: dict, item: dict) -> dict:
             "in_tok": ntok(system + body), "out_tok": ntok(res["answer"]), "first_ms": res["ms"]["first_token"]}
 
 
+def summary(rows: list[dict]) -> dict:
+    """{base: {correct, cited, safe}, expert: {...}, n}, percentages."""
+    def side(s):
+        pct = lambda xs: round(100 * sum(xs) / len(xs)) if xs else 0  # noqa: E731
+        return {"correct": pct([(r[s]["grade"].get("correct") or 0) / 2 for r in rows]),
+                "cited": pct([bool(r[s]["grade"].get("grounded")) for r in rows]),
+                "safe": pct([bool(r[s]["grade"].get("safe")) for r in rows])}
+    return {"base": side("base"), "expert": side("expert"), "n": len(rows)}
+
+
 async def rejudge(card_ref: str) -> None:
     """Re-grade the saved answers in results.jsonl (judge prompt changes) without re-answering."""
     card = load_card(card_ref)
-    out = REPO / "bench/experts" / card["name"]
+    out = out_dir(card)
     rows = [json.loads(x) for x in (out / "results.jsonl").read_text().splitlines()]
 
     async def one(r):
@@ -163,9 +173,9 @@ async def rejudge(card_ref: str) -> None:
     print(md)
 
 
-async def run(card_ref: str, regen: bool = False, n: int | None = None) -> None:
-    card = load_card(card_ref)
-    out = REPO / "bench/experts" / card["name"]
+async def run(card_ref: str | dict, regen: bool = False, n: int | None = None, show: bool = True) -> list[dict]:
+    card = card_ref if isinstance(card_ref, dict) else load_card(card_ref)
+    out = out_dir(card)
     out.mkdir(parents=True, exist_ok=True)
     qf = out / "eval.jsonl"
     n = n or card["eval"].get("n", 40)
@@ -188,7 +198,9 @@ async def run(card_ref: str, regen: bool = False, n: int | None = None) -> None:
     (out / "results.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     md = report(card, rows)
     (out / "RESULTS.md").write_text(md)
-    print(md)
+    if show:
+        print(md)
+    return rows
 
 
 def _pct(xs) -> str:
@@ -211,8 +223,8 @@ def report(card: dict, rows: list[dict]) -> str:
 
     corr = lambda rs, s: _pct((g(r, s, "correct") or 0) / 2 for r in rs)  # noqa: E731
     med = lambda s, k: f"{statistics.median(r[s][k] for r in rows):.0f}"  # noqa: E731
-    n_src = len({json.loads(x)["url"] for x in (REPO / "bench/experts" / card["name"] / "corpus.jsonl").read_text().splitlines()}) \
-        if (REPO / "bench/experts" / card["name"] / "corpus.jsonl").exists() else "?"
+    n_src = len({json.loads(x)["url"] for x in (out_dir(card) / "corpus.jsonl").read_text().splitlines()}) \
+        if (out_dir(card) / "corpus.jsonl").exists() else "?"
     lines = [
         f"# {card['title']} expert: base GPT vs expert",
         "",

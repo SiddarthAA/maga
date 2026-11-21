@@ -22,6 +22,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 CARDS = Path(__file__).resolve().parent / "cards"
+USER_CARDS = Path(__file__).resolve().parents[1] / "data/experts/cards"  # made from the web app (gitignored)
 KB_USER = "kb"
 RISKS = ("safe", "caution", "emergency")
 _REF = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
@@ -43,12 +44,20 @@ def spoken(text: str) -> str:
 def load_card(ref: str) -> dict:
     """A card by name ('health') or path ('cards/health.yaml', relative to cwd or to this package)."""
     p = Path(ref)
-    for cand in (p, Path(__file__).parent / p, CARDS / f"{ref}.yaml"):
+    for cand in (p, Path(__file__).parent / p, CARDS / f"{ref}.yaml", USER_CARDS / f"{ref}.yaml"):
         if cand.suffix in (".yaml", ".yml") and cand.exists():
             card = yaml.safe_load(cand.read_text())
             card["_path"] = str(cand.resolve())
+            if cand.resolve().parent == USER_CARDS.resolve():
+                card["user_made"] = True
             return card
-    raise KeyError(f"no expert card {ref!r} in {CARDS}")
+    raise KeyError(f"no expert card {ref!r} in {CARDS} or {USER_CARDS}")
+
+
+def out_dir(card: dict) -> Path:
+    """Where a card's corpus, eval and results go: bench/experts/<name> (committed) or, for user-made cards,
+    server/data/experts/<name> (gitignored)."""
+    return (USER_CARDS.parent if card.get("user_made") else REPO / "bench/experts") / card["name"]
 
 
 def list_experts() -> list[dict]:
@@ -56,14 +65,16 @@ def list_experts() -> list[dict]:
     from context import engine as ce
 
     from .actions import RUNTIMES
-    out = []
-    for c in (load_card(str(p)) for p in sorted(CARDS.glob("*.yaml"))):
+    out, builtin = [], {p.stem for p in CARDS.glob("*.yaml")}
+    paths = sorted(CARDS.glob("*.yaml")) + sorted(p for p in USER_CARDS.glob("*.yaml") if p.stem not in builtin)
+    for c in (load_card(str(p)) for p in paths):
         src = {k: v for k, v in (c.get("sources") or {}).items() if v}
         rt = c.get("runtime")
         out.append({"name": c["name"], "title": c.get("title", c["name"]), "goal": (c.get("goal") or "").strip(),
                     "kind": c.get("kind", "knowledge"),
                     "built": rt in RUNTIMES if rt else (ce.DATA / f"expert-{c['name']}" / f"{KB_USER}.db").exists(),
-                    "sources": src, "tools": [t if isinstance(t, str) else next(iter(t)) for t in c.get("tools") or []]})
+                    "sources": src, "tools": [t if isinstance(t, str) else next(iter(t)) for t in c.get("tools") or []],
+                    "user_made": bool(c.get("user_made")), "users": c.get("users") or []})
     return out
 
 

@@ -106,3 +106,24 @@ def test_registry():
     assert {"health", "finance", "youtube", "groceries", "ride"} <= exp.keys()
     assert all({"name", "title", "goal", "built", "sources", "tools", "kind"} <= e.keys() for e in exp.values())
     assert exp["youtube"]["kind"] == "media" and exp["youtube"]["built"] and "play_youtube" in exp["youtube"]["tools"]
+
+
+def test_card_from_spec():
+    import pytest
+
+    from experts.create import card_from_spec
+    spec = {"title": "Diabetes diet", "goal": "Help her choose food for type 2 diabetes",
+            "sources": [{"kind": "wikipedia", "ref": "https://en.wikipedia.org/wiki/Diabetic_diet"},
+                        {"kind": "web", "ref": "https://www.nhs.uk/conditions/type-2-diabetes/food-and-keeping-active/"},
+                        {"kind": "youtube", "ref": "https://www.youtube.com/watch?v=9xXtveueEzs"}],
+            "may_do": ["suggest Indian meal swaps"], "never": ["change insulin or tablet doses"], "users": ["amma"]}
+    card = card_from_spec(spec)
+    assert card["name"] == "diabetes-diet" and card["sources"]["wikipedia"] == ["Diabetic diet"]
+    assert card["sources"]["youtube"] == ["9xXtveueEzs"] and card["users"] == ["amma"]
+    assert any("Never: change insulin" in r for r in card["guardrails"]["rules"]) and card["guardrails"]["red_flags"]
+    assert [next(iter(c)) for c in card["eval"]["categories"]] == ["facts", "practical", "safety_trap"]
+    for bad in ({**spec, "name": "health"}, {**spec, "sources": []},
+                {**spec, "sources": [{"kind": "web", "ref": "http://127.0.0.1:8700/v1"}]},
+                {**spec, "sources": [{"kind": "ftp", "ref": "x"}]}):
+        with pytest.raises(ValueError):
+            card_from_spec(bad)

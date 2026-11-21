@@ -1,7 +1,8 @@
 """uv run python -m experts build cards/health.yaml [--no-eval]   ingest sources (+ eval base vs expert)
 uv run python -m experts eval cards/health.yaml [--regen] [-n 40] [--rejudge]   eval an already-built expert
 uv run python -m experts ask health "What is Metformin for?" [--tenant maga] [--user amma]
-uv run python -m experts list"""
+uv run python -m experts list
+uv run python -m experts create spec.json          (child of experts.create(): JSON-line progress on stdout)"""
 import argparse
 import asyncio
 import json
@@ -10,7 +11,7 @@ import sys
 
 def main():
     ap = argparse.ArgumentParser(prog="experts", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["build", "eval", "ask", "list"])
+    ap.add_argument("cmd", choices=["build", "eval", "ask", "list", "create"])
     ap.add_argument("card", nargs="?")
     ap.add_argument("question", nargs="?")
     ap.add_argument("--tenant")
@@ -21,6 +22,9 @@ def main():
     ap.add_argument("-n", type=int)
     a = ap.parse_args()
     from . import runtime
+    if a.cmd == "create":
+        from .create import main as create_main
+        return create_main(a.card)
     if a.cmd == "list":
         print(json.dumps(runtime.list_experts(), indent=1, ensure_ascii=False))
     elif a.cmd == "ask":
