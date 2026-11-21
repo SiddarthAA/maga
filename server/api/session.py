@@ -1,0 +1,335 @@
+"""The /v1/session orchestrator (protocol in context/contracts.md).
+
+audio -> STT -> Turn -> (Guard.check || ContextEngine.retrieve) -> Brain.respond -> text -> TTS -> audio,
+with tool calls run as they arrive and fed back through brain.tool_result.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import uuid
+from contextlib import suppress
+from time import perf_counter
+
+from fastapi import WebSocket, WebSocketDisconnect
+
+from core.contracts import ContextPack, ToolCall, ToolResult, Turn, Verdict
+from core.latency import mark, timed
+
+from . import store
+
+log = logging.getLogger("api.session")
+
+DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open_camera_and_capture",
+                "read_screen", "ui_action", "highlight"}
+TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60}
+DEFAULT_TIMEOUT_S = 20
+CONTEXT_BUDGET = 800
+
+# ponytail: canned per-language lines, addressed to "amma"; move into the persona pack if a second tenant needs them
+SCAM_WARNING = {
+    "hi-IN": "अम्मा, अभी जो मैसेज आया है वो धोखा लग रहा है। किसी को OTP, PIN या पैसे मत दीजिए, "
+             "और उस नंबर पर फ़ोन मत कीजिए। मैंने घरवालों को बता दिया है।",
+    "en-IN": "Amma, the message that just came looks like a scam. Please don't share any OTP, PIN or money, "
+             "and don't call that number. I have told the family.",
+}
+SORRY = {"hi-IN": "माफ़ कीजिए अम्मा, एक बार फिर से बोलिए।", "en-IN": "Sorry Amma, could you say that again?"}
+
+
+def line(table: dict, lang: str) -> str:
+    return table.get(lang, table["en-IN"])
+
+
+class Session:
+    def __init__(self, ws: WebSocket, v, tenant: str, user: str):
+        self.ws, self.v, self.tenant, self.user = ws, v, tenant, user
+        self.id = f"s-{uuid.uuid4().hex[:8]}"
+        u = store.one("select lang, mode from users where tenant=? and id=?", tenant, user) or {}
+        self.lang, self.mode = u.get("lang", "hi-IN"), u.get("mode", "instruct")
+        self.voice = str(store.settings(tenant, user).get("voice", ""))
+        self.audio: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.pending: dict[str, asyncio.Future] = {}
+        self.turn_task: asyncio.Task | None = None
+        self.tasks: set[asyncio.Task] = set()
+        self.history: list[str] = []
+        self.eos_at: float | None = None      # end_of_speech hint for the current utterance
+        self.ttfa_from: float | None = None   # end of her speech, until the first audio byte of the reply
+        self.alerted = False                  # emergency already alerted this turn
+        self.lock = asyncio.Lock()
+
+    # --- io ----------------------------------------------------------------
+
+    async def send(self, **msg):
+        async with self.lock:
+            await self.ws.send_text(json.dumps(msg, ensure_ascii=False))
+
+    async def send_bytes(self, b: bytes):
+        async with self.lock:
+            await self.ws.send_bytes(b)
+
+    async def state(self, status: str):
+        await self.send(type="state", status=status)
+
+    def spawn(self, coro) -> asyncio.Task:
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+        return t
+
+    async def run(self):
+        first = await self.ws.receive()
+        if first["type"] == "websocket.disconnect":
+            return
+        if first.get("text") and json.loads(first["text"]).get("type") == "start":
+            m = json.loads(first["text"])
+            self.mode, self.lang = m.get("mode", self.mode), m.get("lang", self.lang)
+        else:
+            await self.on_frame(first)
+        log.info("session %s %s/%s mode=%s lang=%s", self.id, self.tenant, self.user, self.mode, self.lang)
+        self.spawn(self.listen())
+        await self.state("listening")
+        try:
+            while True:
+                m = await self.ws.receive()
+                if m["type"] == "websocket.disconnect":
+                    break
+                await self.on_frame(m)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            for t in [*self.tasks, self.turn_task]:
+                if t:
+                    t.cancel()
+            if self.history:
+                with suppress(Exception):
+                    await self.v.engine.write(self.tenant, self.user, f"Conversation at {time.strftime('%Y-%m-%d %H:%M')}:\n"
+                                              + "\n".join(self.history), "episode", {"session": self.id})
+
+    async def on_frame(self, m: dict):
+        if m.get("bytes") is not None:
+            self.audio.put_nowait(m["bytes"])
+            return
+        if not m.get("text"):
+            return
+        msg = json.loads(m["text"])
+        t = msg.get("type")
+        if t == "end_of_speech":
+            self.eos_at = perf_counter()
+            self.audio.put_nowait(None)
+        elif t == "barge_in":
+            if self.turn_task and not self.turn_task.done():
+                self.turn_task.cancel()
+                await self.state("listening")
+        elif t in ("tool_result", "screen", "image"):
+            fut = self.pending.get(msg.get("id"))
+            if fut and not fut.done():
+                if t == "tool_result":
+                    fut.set_result(ToolResult(msg["id"], bool(msg.get("ok")), msg.get("data") or {}))
+                else:
+                    fut.set_result(ToolResult(msg["id"], True, {k: v for k, v in msg.items() if k not in ("type", "id")}))
+        elif t == "notification":
+            self.spawn(self.on_notification(msg))
+        elif t == "start":
+            self.mode, self.lang = msg.get("mode", self.mode), msg.get("lang", self.lang)
+
+    # --- listening ---------------------------------------------------------
+
+    async def utterance(self):
+        while (b := await self.audio.get()) is not None:
+            yield b
+
+    async def listen(self):
+        while True:
+            t0, partial = perf_counter(), False
+            try:
+                async for tr in self.v.stt.stream(self.utterance(), self.lang):
+                    if not tr.final:
+                        if not partial:
+                            partial = True
+                            mark(self.id, "stt_first_partial", (perf_counter() - t0) * 1000)
+                        await self.send(type="transcript", text=tr.text, final=False)
+                        continue
+                    if not (tr.text or "").strip():
+                        continue
+                    now = perf_counter()
+                    if self.eos_at:
+                        mark(self.id, "stt_final", (now - self.eos_at) * 1000)
+                    self.ttfa_from, self.eos_at, partial = self.eos_at or now, None, False
+                    await self.send(type="transcript", text=tr.text, final=True)
+                    if self.turn_task and not self.turn_task.done():
+                        self.turn_task.cancel()  # she spoke again: the new utterance wins
+                    self.turn_task = asyncio.create_task(self.turn(tr))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("stt stream failed; restarting")
+                await asyncio.sleep(0.5)
+
+    # --- one turn ----------------------------------------------------------
+
+    async def check(self, text: str, source: str) -> Verdict:
+        try:
+            with timed(self.id, "guard", source=source):
+                return await self.v.guard.check(self.tenant, self.user, text, source)
+        except Exception:
+            log.exception("guard failed; treating input as safe")
+            return Verdict("safe", "guard error")
+
+    async def retrieve(self, query: str) -> ContextPack:
+        try:
+            with timed(self.id, "context"):
+                return await self.v.engine.retrieve(self.tenant, self.user, query, CONTEXT_BUDGET)
+        except Exception:
+            log.exception("context retrieve failed")
+            return ContextPack()
+
+    async def turn(self, tr):
+        turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
+                    native=tr.text, lang=self.lang, ts=time.time())
+        self.history.append(f"{self.user}: {turn.text}")
+        self.alerted = False
+        await self.state("thinking")
+        verdict, pack = await asyncio.gather(self.check(turn.text, "user"), self.retrieve(turn.text))
+        if verdict.risk == "emergency":  # alert now, don't wait for the model to decide
+            self.alerted = True
+            await self.alert("critical", f"Emergency: {self.user} said \"{turn.native or turn.text}\". {verdict.reason}".strip())
+        try:
+            await self.reply(self.v.brain.respond(turn, pack, self.mode, verdict))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("brain failed")
+            await self.say(line(SORRY, self.lang))
+        await self.state("listening")
+
+    @staticmethod
+    async def lines(*texts):
+        for t in texts:
+            yield t
+
+    async def reply(self, stream, llm: bool = True):
+        said, seg, t0, first = "", None, perf_counter(), True
+        try:
+            async for item in stream:
+                if first and llm:
+                    first = False
+                    mark(self.id, "llm_first_token", (perf_counter() - t0) * 1000)
+                if isinstance(item, ToolCall):
+                    if seg:  # finish saying what came before the action, then act
+                        await self.close(seg)
+                        seg = None
+                    res = await self.tool(item)
+                    self.v.brain.tool_result(self.id, res)
+                    continue
+                if not item:
+                    continue
+                said += item
+                await self.send(type="say", text=said)
+                if seg is None:
+                    q: asyncio.Queue[str | None] = asyncio.Queue()
+                    seg = (q, asyncio.create_task(self.speak(q)))
+                seg[0].put_nowait(item)
+            if seg:
+                await self.close(seg)
+                seg = None
+            if llm:
+                mark(self.id, "llm_done", (perf_counter() - t0) * 1000)
+        finally:
+            if seg:
+                seg[1].cancel()
+            if said:
+                self.history.append(f"Maga: {said}")
+
+    @staticmethod
+    async def close(seg):
+        seg[0].put_nowait(None)
+        await seg[1]
+
+    async def speak(self, q: asyncio.Queue):
+        async def text():
+            while (c := await q.get()) is not None:
+                yield c
+
+        t0, started = perf_counter(), False
+        try:
+            async for pcm in self.v.tts.stream(text(), self.lang, self.voice):
+                if not started:
+                    started = True
+                    now = perf_counter()
+                    mark(self.id, "tts_first_byte", (now - t0) * 1000)
+                    if self.ttfa_from:
+                        mark(self.id, "ttfa", (now - self.ttfa_from) * 1000)
+                        self.ttfa_from = None
+                    await self.state("speaking")
+                    await self.send(type="audio_start")
+                await self.send_bytes(pcm)
+        finally:
+            if started:
+                with suppress(Exception):
+                    await self.send(type="audio_end")
+
+    async def say(self, text: str):
+        await self.reply(self.lines(text), llm=False)
+
+    # --- tools -------------------------------------------------------------
+
+    async def tool(self, call: ToolCall) -> ToolResult:
+        with timed(self.id, f"tool:{call.name}"):
+            try:
+                return await self._tool(call)
+            except Exception as e:
+                log.exception("tool %s failed", call.name)
+                return ToolResult(call.id, False, {"error": repr(e)})
+
+    async def _tool(self, call: ToolCall) -> ToolResult:
+        a = call.args or {}
+        if call.name in DEVICE_TOOLS or call.name == "confirm":
+            fut = asyncio.get_running_loop().create_future()
+            self.pending[call.id] = fut
+            try:
+                if call.name == "confirm":  # ask out loud, then on screen
+                    await self.say(a.get("question", ""))
+                    await self.send(type="confirm", id=call.id, question=a.get("question", ""))
+                else:
+                    await self.state("acting")
+                    await self.send(type="tool", id=call.id, name=call.name, args=a)
+                return await asyncio.wait_for(fut, TIMEOUT_S.get(call.name, DEFAULT_TIMEOUT_S))
+            except TimeoutError:
+                return ToolResult(call.id, False, {"error": "timeout"})
+            finally:
+                self.pending.pop(call.id, None)
+        if call.name == "alert_family":
+            if self.alerted:
+                return ToolResult(call.id, True, {"already_alerted": True})
+            sev = a.get("severity") if a.get("severity") in ("info", "attention", "critical") else "attention"
+            return ToolResult(call.id, True, {"alert_id": (await self.alert(sev, a.get("summary", "")))["id"]})
+        if call.name == "remember":
+            await self.v.engine.write(self.tenant, self.user, a.get("fact", ""), "fact", {"session": self.id})
+            return ToolResult(call.id, True)
+        if call.name == "recall":
+            pack = await self.retrieve(a.get("query", ""))
+            return ToolResult(call.id, True, {"context": pack.render()})
+        return ToolResult(call.id, False, {"error": f"unknown tool {call.name}"})
+
+    async def alert(self, severity: str, text: str) -> dict:
+        a = store.add_alert(self.tenant, self.user, severity, text)
+        await self.send(type="alert", severity=severity, text=text)
+        return a
+
+    # --- guardian ------------------------------------------------------------
+
+    async def on_notification(self, n: dict):
+        text = f"{n.get('title', '')}: {n.get('text', '')}".strip(": ")
+        v = await self.check(text, "notification")
+        if v.risk not in ("scam", "suspicious"):
+            return
+        sev = "critical" if v.risk == "scam" else "attention"
+        await self.alert(sev, f"Possible scam message to {self.user} via {n.get('app', 'unknown app')}: \"{text}\" {v.reason}".strip())
+        if self.turn_task and not self.turn_task.done():
+            await asyncio.wait({self.turn_task})  # don't talk over her current answer
+        self.history.append(f"Maga warned {self.user} about a scam message: {text}")
+        self.turn_task = asyncio.create_task(self.say(line(SCAM_WARNING, self.lang)))
+        await asyncio.wait({self.turn_task})
+        await self.state("listening")

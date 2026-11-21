@@ -1,0 +1,87 @@
+import asyncio
+import json
+
+from api import stubs
+
+PCM = b"\x00\x00" * 320  # 20 ms of silence at 16 kHz
+
+
+def frames(ws, until):
+    """Collect frames as ("bytes", n) or (type, msg) until `until(kind, msg)` is true."""
+    out = []
+    while True:
+        m = ws.receive()
+        item = ("bytes", len(m["bytes"])) if m.get("bytes") is not None else (json.loads(m["text"])["type"], json.loads(m["text"]))
+        out.append(item)
+        if until(*item):
+            return out
+
+
+def done(kind, msg):
+    return kind == "audio_end"
+
+
+def speak(ws, n=25):
+    for _ in range(n):
+        ws.send_bytes(PCM)
+    ws.send_json({"type": "end_of_speech"})
+
+
+def test_turn_frames_in_order(client):
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        out = frames(ws, done)
+        out += frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
+    kinds = [k if k != "state" else f"state:{m['status']}" for k, m in out]
+    seq = ["state:listening", "transcript", "state:thinking", "say", "state:speaking", "audio_start", "bytes", "audio_end", "state:listening"]
+    idx = [kinds.index(s) if s != "state:listening" or i == 0 else len(kinds) - 1 - kinds[::-1].index(s) for i, s in enumerate(seq)]
+    assert idx == sorted(idx), kinds
+    finals = [m for k, m in out if k == "transcript" and m["final"]]
+    assert finals[0]["text"] == stubs.StubSTT.native
+    assert [m for k, m in out if k == "say"][-1]["text"] == "namaste amma"
+    # the conversation was written back as an episode on disconnect
+    assert client.app.state.v.engine.written[-1][3] == "episode"
+
+
+def test_device_tool_roundtrip(client, monkeypatch):
+    monkeypatch.setattr(stubs.StubSTT, "english", "Call Ravi")
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        speak(ws)
+        out = frames(ws, lambda k, m: k == "tool")
+        tool = out[-1][1]
+        assert tool["name"] == "call_contact" and tool["args"] == {"name": "Ravi"}
+        assert ("state", {"type": "state", "status": "acting"}) in out
+        assert [k for k, _ in out].count("audio_end") == 1  # spoke before acting
+        ws.send_json({"type": "tool_result", "id": tool["id"], "ok": True, "data": {}})
+        out = frames(ws, done)
+    assert [m for k, m in out if k == "say"][-1]["text"].endswith("Phone lag gaya.")
+
+
+def test_scam_notification_warns_and_alerts(client):
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        ws.send_json({"type": "notification", "app": "com.google.android.apps.messaging",
+                      "title": "VM-SBIBNK", "text": "Your KYC is pending, share OTP to avoid block", "ts": 1})
+        out = frames(ws, done)
+    alert = next(m for k, m in out if k == "alert")
+    assert alert["severity"] == "critical" and "KYC" in alert["text"]
+    assert "OTP" in [m for k, m in out if k == "say"][-1]["text"]
+    assert client.get("/v1/tenants/maga/alerts").json()[-1]["severity"] == "critical"
+
+
+def test_barge_in_cancels_speech(client, monkeypatch):
+    async def slow(self, text, lang, voice):
+        async for _ in text:
+            for _ in range(200):
+                await asyncio.sleep(0.005)  # a real TTS streams at network pace
+                yield stubs._TONE
+    monkeypatch.setattr(stubs.StubTTS, "stream", slow)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        frames(ws, lambda k, m: k == "audio_start")
+        ws.send_json({"type": "barge_in"})
+        out = frames(ws, done)
+    assert sum(1 for k, _ in out if k == "bytes") < 200
