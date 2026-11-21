@@ -138,7 +138,7 @@ async def medicine(v, s, t: dict):
     w = store.who(t["tenant"], t["user"])
     step(t["id"], f"Maga is reminding {w['name']} to take {r.label} now.")
     update(t["id"], state="done", result=f"Maga reminded {w['name']} to take {r.label}. You'll hear from Maga if "
-                                         f"{w['she'].lower()} hasn't taken it in 30 minutes.")
+                                         f"{w['she'].lower()} {w['has']}n't taken it in 30 minutes.")
 
 
 def approve(tid: str, approved: bool) -> dict | None:

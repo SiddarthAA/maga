@@ -277,8 +277,8 @@ def who(tenant: str, user: str) -> dict:
     name = (u.get("name") or user).strip()
     name = name[:1].upper() + name[1:]
     p = settings(tenant, user).get("pronoun", "their")
-    she, him = {"her": ("She", "her"), "his": ("He", "him")}.get(p, ("They", "them"))
-    return {"name": name, "she": she, "her": p, "him": him}
+    she, him, was, has = {"her": ("She", "her", "was", "has"), "his": ("He", "him", "was", "has")}.get(p, ("They", "them", "were", "have"))
+    return {"name": name, "she": she, "her": p, "him": him, "was": was, "has": has}
 
 
 def short(text: str, n: int = 60) -> str:

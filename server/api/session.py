@@ -789,7 +789,7 @@ class Session:
                                                                 f"unusual (\"{quote}\"). Maga is keeping an eye on it.", notify=False)
             return
         a = await self.alert("critical", f"Maga stopped a scam message to {w['name']} on {appn} at {store.clock()} "
-                                         f"(\"{quote}\"). {w['she']} was told not to reply.")
+                                         f"(\"{quote}\"). {w['she']} {w['was']} told not to reply.")
         if a.get("deduped"):  # same message flagged moments ago: she has already been warned
             return
         now = time.time()
