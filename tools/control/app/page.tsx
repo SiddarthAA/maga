@@ -1,15 +1,18 @@
 "use client";
 
+import { ArrowUp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import type { Agent, Post } from "@/lib/sources";
 
 const strip = (body: string) => body.replace(/^\[[\w-]+\]\s*/, "");
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export default function Home() {
-  const [posts, setPosts] = useState<Post[]>([]);
+  const [posts, setPosts] = useState<Post[] | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [open, setOpen] = useState<Set<number>>(new Set());
   const [err, setErr] = useState("");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -34,10 +37,11 @@ export default function Home() {
   }, [load]);
 
   // Only what Sid needs: his messages, lead's replies, and anything asking #sid.
-  const feed = posts.filter((p) => p.handle === "sid" || p.handle === "lead" || p.tags.includes("sid")).slice(-50);
-  useEffect(() => end.current?.scrollIntoView(), [feed.length]);
+  const feed = (posts ?? []).filter((p) => p.handle === "sid" || p.handle === "lead" || p.tags.includes("sid")).slice(-50);
+  useEffect(() => { end.current?.scrollIntoView(); }, [feed.length]);
 
-  async function send() {
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
     const t = text.trim();
     if (!t) return;
     setSending(true);
@@ -55,35 +59,56 @@ export default function Home() {
   }
 
   return (
-    <main className="mx-auto flex h-dvh w-full max-w-2xl flex-col">
-      <header className="flex flex-wrap gap-x-3 gap-y-1 border-b px-4 py-3 text-xs text-muted-foreground">
-        {agents.map((a) => (
-          <span key={a.handle} className="flex items-center gap-1">
-            <span className={`size-1.5 rounded-full ${a.running ? "bg-green-500" : a.started ? "bg-muted-foreground" : "bg-border"}`} />
-            {a.handle}
-          </span>
-        ))}
+    <main className="mx-auto flex h-dvh w-full max-w-xl flex-col">
+      <header className="flex items-center justify-between border-b px-4 py-3">
+        <span className="text-sm font-semibold tracking-tight">Maga</span>
+        <div className="flex gap-2.5 font-mono text-[11px] text-muted-foreground">
+          {agents.map((a) => (
+            <span key={a.handle} className="flex items-center gap-1" title={a.running ? "running" : a.started ? "stopped" : "not started"}>
+              <span className={`size-1.5 rounded-full ${a.running ? "bg-emerald-500" : a.started ? "bg-muted-foreground/60" : "bg-border"}`} />
+              {a.handle}
+            </span>
+          ))}
+        </div>
       </header>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-sm">
-        {feed.map((p) => (
-          <div key={p.id} className={p.handle === "sid" ? "text-right" : ""}
-            onClick={() => p.handle !== "sid" && p.handle !== "lead" && setText(`#${p.handle} `)}>
-            {p.handle !== "sid" && <div className="mb-0.5 text-xs text-muted-foreground">{p.handle}</div>}
-            <p className={`inline-block max-w-[85%] whitespace-pre-wrap break-words text-left ${p.handle === "sid" ? "rounded-2xl bg-muted px-3 py-2" : ""}`}>
-              {strip(p.body)}
-            </p>
-          </div>
-        ))}
+      <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 text-[15px] leading-relaxed">
+        {posts === null && !err && <p className="text-sm text-muted-foreground">Connecting…</p>}
+        {feed.map((p) => {
+          const mine = p.handle === "sid";
+          const body = strip(p.body);
+          const long = body.length > 280;
+          const expanded = open.has(p.id);
+          return (
+            <div key={p.id} className={mine ? "flex justify-end" : ""}>
+              <div className={mine ? "max-w-[85%] rounded-md bg-foreground px-3 py-2 text-background" : "max-w-full"}>
+                {!mine && (
+                  <div className="mb-1 flex gap-2 font-mono text-[11px] text-muted-foreground">
+                    <button type="button" onClick={() => p.handle !== "lead" && setText(`#${p.handle} `)}>{p.handle}</button>
+                    <span>{time(p.at)}</span>
+                  </div>
+                )}
+                <p className={`whitespace-pre-wrap break-words ${long && !expanded ? "line-clamp-4" : ""}`}>{body}</p>
+                {long && (
+                  <button type="button" className="mt-1 text-xs text-muted-foreground underline-offset-2 hover:underline"
+                    onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; })}>
+                    {expanded ? "less" : "more"}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
         <div ref={end} />
       </div>
 
-      {err && <p className="px-4 pb-1 text-xs text-destructive">{err}</p>}
-      <div className="flex gap-2 border-t p-3">
-        <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={1} placeholder="Message lead"
-          className="min-h-10 resize-none" onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
-        <Button onClick={send} disabled={sending || !text.trim()}>Send</Button>
-      </div>
+      {err && <p className="px-4 pb-1 font-mono text-xs text-destructive">{err}</p>}
+      <form onSubmit={send} className="flex gap-2 border-t px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Message lead" className="h-10 text-[15px]" enterKeyHint="send" />
+        <Button type="submit" size="icon" className="size-10 shrink-0" disabled={sending || !text.trim()} aria-label="Send">
+          <ArrowUp />
+        </Button>
+      </form>
     </main>
   );
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build and (re)start the control dashboard: Next on 127.0.0.1:4101 (local only),
-# exposed tailnet-only on :4100 by `tailscale serve`. Only the tailnet owner gets in (see proxy.ts).
+# exposed tailnet-only over https on :443 by `tailscale serve`. Only the tailnet owner gets in (see proxy.ts).
 set -eu
 cd "$(dirname "$0")"
 ts_json="$(tailscale status --json)"
@@ -11,5 +11,5 @@ bun run build > .control-build.log 2>&1 || { tail -30 .control-build.log; exit 1
 [ -s .control.pid ] && kill -- -"$(cat .control.pid)" 2>/dev/null || true
 setsid ./node_modules/.bin/next start -H 127.0.0.1 -p 4101 > .control.log 2>&1 < /dev/null &
 echo $! > .control.pid
-tailscale serve --bg --http=4100 http://127.0.0.1:4101 > /dev/null
-echo "http://$host:4100"
+tailscale serve --bg --https=443 http://127.0.0.1:4101 > /dev/null  # https: .ts.net is HSTS-preloaded
+echo "https://$host/"
