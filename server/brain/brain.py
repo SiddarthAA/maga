@@ -51,7 +51,8 @@ TOOLS = [
     _tool("remember", "Save a new fact about her or her family for later, in English.", {"fact": S}, ("fact",)),
     _tool("recall", "Look up something about her life that isn't in the memory notes already given.", {"query": S}, ("query",)),
 ]
-GOAL = {"goal": {"type": "string", "description": "the task, in English, specific and complete"}}
+GOAL = {"goal": {"type": "string", "description": "the task, in English, specific and complete"},
+        "app": {"type": "string", "description": "Android package of the app it happens in, e.g. com.android.settings for any phone setting"}}
 UI_TASK = _tool("ui_task", "Do a task on her phone screen yourself, step by step: anything the other tools can't do "
                 "(book a cab, change a setting, send a WhatsApp message). Payments and sending always stop for her yes.", GOAL, ("goal",))
 GUIDE = _tool("guide", "Teach her to do something on her phone herself: you point at what to tap, one step at a time, "
@@ -68,9 +69,10 @@ MODE_NOTE = {
     "instruct": "\n\nMODE: instruct. She wants to learn to use her phone herself: for anything on screen, use guide so that she taps. "
                 "Calls, music and photos you may still start directly.",
 }
-EMERGENCY_NOTE = ("SAFETY: this sounds like an emergency ({reason}). Her family has already been alerted. Be very calm and reassuring. "
-                  "Ask one short question at a time (is she sitting safely, can she breathe, is anyone nearby). Tell her the family "
-                  "knows, and offer to call {family} right now, or 112 for an ambulance. Never suggest any medicine or dose.")
+EMERGENCY_NOTE = ("SAFETY: this sounds like an emergency ({reason}). Her family has already been alerted; tell her so. Say one calm, "
+                  "reassuring line, then ask one or two short questions (is she sitting safely, can she breathe, is anyone with her). "
+                  "Do not call anyone and do not ask about calling: right after your words Maga asks her whether to call {family}. "
+                  "Never suggest any medicine or dose.")
 SCAM_NOTE = ("SAFETY: the guard flagged this as {risk} ({reason}). Gently tell her not to share any OTP or PIN and not to send money "
              "or install anything, and call alert_family with severity attention so the family knows.")
 
@@ -104,8 +106,17 @@ Start your reply with exactly one tag, then speak:
 After the tag, one or two short spoken sentences in {lang}: what to tap, by its words, colour and position (top, bottom, left, right).
 This is spoken aloud: no markdown, no element numbers, no lists.
 If that tap pays, sends money or deletes something, say so plainly and tell her to tap only if she is sure.
+If what she needs isn't on screen yet, point at the list and tell her to slide it up with one finger to see more.
+Known routes on Pixel phones (Android 15-17); follow them when the screen matches:
+- bigger text: Settings > Display (or Display & touch) > Display size and text > the Font size slider. Point at the SeekBar
+  itself (not the plus or minus buttons) and tell her to drag it to the right (you never change it yourself). Only after "Steps so far" shows you
+  pointed at a SeekBar (or "Make font bigger") is the goal reached: then answer [DONE].
+- Wi-Fi: Settings > Network & internet > Internet.
 {voice}"""
-TAG = re.compile(r"\s*\[(?:POINT:(?:(none)|#?(\d+)|(-?\d+)\s*,\s*(-?\d+))(?::([^\]]*))?|(DONE))\]")
+NUM = r"(-?\d+(?:\.\d+)?)"
+TAG = re.compile(r"\s*\[(?:POINT:(?:(none)|#?(\d+)|" + NUM + r"\s*,\s*" + NUM + r")(?::([^\]]*))?|(DONE))\]", re.I)
+LEAD = re.compile(r"\s*\[[^\]]*\]")  # any leading [..]: never spoken, even if it isn't a tag we understand
+ANYTAG = re.compile(r"\[(?:POINT|DONE)[^\]]*\]", re.I)
 
 
 def point_tag(buf: str):
@@ -115,8 +126,56 @@ def point_tag(buf: str):
         kind = "done" if done else "none" if none else "node" if nid else "xy"
         return True, nid, x, y, (hint or "").strip(), kind, m.end()
     if "]" in buf or len(buf) > 60 or (buf.strip() and not buf.lstrip().startswith("[")):
-        return False, None, None, None, "", "none", 0
+        m = LEAD.match(buf)
+        return False, None, None, None, "", "none", m.end() if m else 0
     return None
+
+
+def to_screen(x: str, y: str, size: tuple | None, s: dict) -> tuple[int, int] | None:
+    """A pointed coordinate -> screen px. Accepts screenshot px, 0-1 fractions (gpt-5.5 sometimes answers those) and 0-1000."""
+    W, H = s.get("w"), s.get("h")
+    if not W or not H:
+        return None
+    x, y = float(x), float(y)
+    if 0 <= x <= 1 and 0 <= y <= 1:
+        return round(x * W), round(y * H)
+    iw, ih = size or (W, H)
+    if x > iw or y > ih:
+        return round(x * W / 1000), round(y * H / 1000)
+    return round(x * W / iw), round(y * H / ih)
+
+
+# Known apps for "open it first" in instruct/auto mode: (words in the request, package, name she hears)
+APPS = [
+    (r"youtube|bhajan video", "com.google.android.youtube", "YouTube"),
+    (r"whats ?app", "com.whatsapp", "WhatsApp"),
+    (r"\buber\b|\bcab\b|\btaxi\b", "com.ubercab", "Uber"),
+    (r"google maps|\bmaps?\b|directions", "com.google.android.apps.maps", "Maps"),
+    (r"chrome|browser|internet search", "com.android.chrome", "Chrome"),
+    (r"gmail|e-?mail", "com.google.android.gm", "Gmail"),
+    (r"\bsms\b|text messages?|messages app", "com.google.android.apps.messaging", "Messages"),
+    (r"alarm|\bclock\b", "com.google.android.deskclock", "Clock"),
+    (r"settings?|font|\btext\b.{0,15}(bigger|larger|smaller|size)|(bigger|larger) (text|letters)|letters|brightness|wi-?fi|"
+     r"bluetooth|volume|ringtone|display|dark (mode|theme)|"
+     r"battery|storage|language|mobile data|airplane|torch|flashlight", "com.android.settings", "Settings"),
+]
+
+
+def target_app(app: str | None, text: str) -> tuple[str, str] | None:
+    """(package, name) the task happens in: the model's `app` arg if it is a package, else the first known app named."""
+    if app and "." in app:
+        return app, next((n for _, pkg, n in APPS if pkg == app), app.rsplit(".", 1)[-1].capitalize())
+    return next(((pkg, n) for rx, pkg, n in APPS if re.search(rx, text, re.I)), None)
+
+
+# She asked to call someone in this very turn (English pivot or her own words). Anything else must confirm first.
+ASKED_CALL = re.compile(r"\b(call|ring|dial)\b|\bphone (him|her|them|[A-Z]\w+)|\b(talk|speak) (to|with)\b|"
+                        r"फ़?ोन (लगा|कर|मिला)|फोन (लगा|कर|मिला)|कॉल (कर|लगा|मिला)|बात करा|"
+                        r"\b(phone|call|fon) (laga|kar|mila)", re.I)
+
+
+def asked_to_call(turn: Turn) -> bool:
+    return bool(ASKED_CALL.search(f"{turn.text}\n{turn.native}"))
 
 
 def jpeg_size(b64: str) -> tuple[int, int] | None:
@@ -156,6 +215,14 @@ def _cut(buf: str) -> int:
     return cut
 
 
+def _expects(last, verdict: Verdict) -> bool:
+    if isinstance(last, ToolCall):  # ended on an action (a call, music, an app): she is busy with it
+        return verdict.risk == "emergency" and last.name != "call_contact"
+    if verdict.risk == "emergency":  # she was asked how she is; keep listening unless she's on the call
+        return True
+    return bool(last) and last.rstrip(" \"'”’)").endswith("?")
+
+
 def _prefetch(agen) -> tuple[asyncio.Task, asyncio.Queue]:
     """Run an event stream ahead into a queue (read it back with _drain)."""
     q: asyncio.Queue = asyncio.Queue()
@@ -183,6 +250,7 @@ class LLMBrain:
         self.point_model = os.environ.get("LLM_POINT_MODEL", self.fast)
         self._results: dict[str, ToolResult] = {}
         self._waiters: dict[str, asyncio.Future] = {}
+        self._expect: dict[str, bool] = {}  # ponytail: one bool per session, never evicted
         self.history: dict[str, list] = defaultdict(list)  # ponytail: per-session chat kept in RAM, never evicted
         try:  # the first request in a process pays ~1 s of connection setup: pay it at startup, not on "Hi Maga"
             self._warm = asyncio.get_running_loop().create_task(self.warm())
@@ -238,21 +306,30 @@ class LLMBrain:
 
     # --- one turn ------------------------------------------------------------------
 
+    def expects_reply(self, session: str) -> bool:
+        """After respond() finishes: did Maga end the turn waiting for her answer (a question, an emergency check-in)?
+        False after an action (music, an app, a call) or a plain answer. Backend opens the short listening window on True."""
+        return self._expect.get(session, False)
+
     async def respond(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
-        buf = ""
-        async for x in self._turn(turn, context, mode, verdict):
-            if isinstance(x, ToolCall):
-                if buf.strip():
-                    yield buf
-                buf = ""
-                yield x
-                continue
-            buf += x.replace("*", "")  # models sometimes bold words; TTS would read the stars
-            if cut := _cut(buf):
-                yield buf[:cut]
-                buf = buf[cut:]
-        if buf.strip():
-            yield buf
+        buf, last = "", None
+        self._expect[turn.session] = False
+        try:
+            async for x in self._turn(turn, context, mode, verdict):
+                if isinstance(x, ToolCall):
+                    if (out := ANYTAG.sub("", buf)).strip():
+                        yield (last := out)
+                    buf = ""
+                    yield (last := x)
+                    continue
+                buf += x.replace("*", "")  # models sometimes bold words; TTS would read the stars
+                if (cut := _cut(buf)) and (out := ANYTAG.sub("", buf[:cut])).strip():  # a pointer tag is never spoken
+                    yield (last := out)
+                buf = buf[cut:] if cut else buf
+            if (out := ANYTAG.sub("", buf)).strip():
+                yield (last := out)
+        finally:
+            self._expect[turn.session] = _expects(last, verdict)
 
     def _user_text(self, turn: Turn, context: ContextPack, verdict: Verdict, p: dict) -> str:
         notes = context.render() if context and context.items else "(nothing relevant)"
@@ -272,10 +349,16 @@ class LLMBrain:
                   + MODE_NOTE.get(mode, ""))
         hist = self.history[turn.session]
         msgs = hist[-12:] + [{"role": "user", "content": [{"text": self._user_text(turn, context, verdict, p)}]}]
-        strong = verdict.risk == "emergency"
+        lines = p["lines"].get(turn.lang, p["lines"]["en-IN"])
+        strong = emergency = verdict.risk == "emergency"
         base = TOOLS + [UI_TASK if mode == "auto" else GUIDE]
-        said, did, spec = "", [], None
+        said, did, spec, called, offered = "", [], None, False, False
         try:
+            if emergency:  # alert the family before any model call (backend dedupes its own alert for this turn)
+                base = [t for t in base if t["name"] != "alert_family"]
+                call = ToolCall(_id(), "alert_family", {"severity": "critical", "summary": f"Emergency: she said \"{turn.native or turn.text}\" ({verdict.reason})"})
+                yield call
+                await self._wait(call)
             for rnd in range(6):
                 text, calls = "", []
                 if strong:
@@ -307,11 +390,24 @@ class LLMBrain:
                     if c.name in ("ui_task", "guide"):
                         out = {}
                         loop = self._auto if c.name == "ui_task" else self._instruct
-                        async for x in loop(turn, c.args.get("goal") or turn.text, p, out):
+                        async for x in loop(turn, c.args.get("goal") or turn.text, p, out, c.args.get("app")):
                             said += x if isinstance(x, str) else ""
                             yield x
                         parts.append({"tool_result": (c.id, json.dumps(out, ensure_ascii=False))})
                         continue
+                    if c.name == "call_contact":  # placed only if she asked for a call this turn; otherwise she confirms first
+                        offered, ok = True, not called
+                        if ok and not asked_to_call(turn):
+                            q = ToolCall(_id(), "confirm", {"question": lines["call_confirm"].format(
+                                name=c.args.get("name") or c.args.get("number") or "")})
+                            yield q
+                            r = await self._wait(q)
+                            if not (ok := bool(r.ok and r.data.get("confirmed"))):
+                                yield lines["call_declined"]
+                        if not ok:
+                            parts.append({"tool_result": (c.id, json.dumps({"ok": False, "error": "not called (she said no, or a call is already on)"}))})
+                            continue
+                        called = True
                     yield c
                     r = await self._wait(c)
                     data = dict(r.data)
@@ -326,6 +422,17 @@ class LLMBrain:
                 names = {c.name for c in calls}
                 if names <= NO_FOLLOWUP or (text.strip() and names <= NO_FOLLOWUP | QUIET):
                     break
+            if emergency and not offered and (who := p.get("emergency_contact")):  # offer the call, never place it unasked
+                q = ToolCall(_id(), "confirm", {"question": lines["call_confirm"].format(name=who)})
+                yield q
+                r = await self._wait(q)
+                if r.ok and r.data.get("confirmed"):
+                    call = ToolCall(_id(), "call_contact", {"name": who})
+                    yield call
+                    await self._wait(call)
+                    did.append("call_contact")
+                else:
+                    yield lines["call_declined"]
         finally:
             if spec:
                 spec[0].cancel()
@@ -335,22 +442,51 @@ class LLMBrain:
 
     # --- screen loops ----------------------------------------------------------------
 
-    async def _screen(self, out: dict):
-        """Yield a read_screen call; the screen dict (or None) lands in out['screen']."""
-        call = ToolCall(_id(), "read_screen", {})
-        yield call
-        r = await self._wait(call)
-        out["screen"] = r.data if r.ok and r.data.get("nodes") is not None else None
+    async def _screen(self, out: dict, settle: bool = False, want: str | None = None):
+        """Yield read_screen; the screen dict (or None) lands in out['screen']. settle=True (after a tap or an app launch)
+        re-reads every 0.6 s while the screen is still in transition: app '' or under 3 nodes, or not yet the app we opened."""
+        for i in range(6 if want else 4 if settle else 1):
+            if i:
+                await asyncio.sleep(0.6)
+            call = ToolCall(_id(), "read_screen", {})
+            yield call
+            r = await self._wait(call)
+            s = out["screen"] = r.data if r.ok and r.data.get("nodes") is not None else None
+            if s is None or not (settle or want):
+                return
+            if s.get("app") and len(s.get("nodes") or []) >= 3 and (not want or s.get("app") == want):
+                return
 
-    async def _auto(self, turn: Turn, goal: str, p: dict, out: dict):
+    async def _start(self, turn: Turn, goal: str, app: str | None, p: dict, steps: dict):
+        """First look at the screen. If the task's app isn't in front (she is on Maga's own screen, say), tell her,
+        open it, and look again once it has loaded."""
+        lines = p["lines"].get(turn.lang, p["lines"]["en-IN"])
+        async for x in self._screen(steps):
+            yield x
+        s, t = steps["screen"], target_app(app, f"{goal}\n{turn.text}")
+        here = (s or {}).get("app") or ""
+        if t and here != t[0] or (not t and here in ("", *p.get("own_packages", []))):
+            if not t:  # nothing named and nothing useful in front: let the model say what to open
+                return
+            yield lines["opening"].format(app=t[1])
+            call = ToolCall(_id(), "open_app", {"package": t[0]})
+            yield call
+            await self._wait(call)
+            async for x in self._screen(steps, settle=True, want=t[0]):
+                yield x
+
+    async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None):
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why}."""
         lines = p["lines"].get(turn.lang, p["lines"]["en-IN"])
         system = AUTO_SYS.format(lang=p["lang"].get(turn.lang, turn.lang), voice=p.get("voice_note", ""))
         done, prev, same, steps = [], None, 0, {}
         out.update(ok=False, why="step budget used up")
+        async for x in self._start(turn, goal, app, p, steps):
+            yield x
         for step in range(1, BUDGET + 1):
-            async for x in self._screen(steps):
-                yield x
+            if step > 1:  # after an action the next screen may still be loading
+                async for x in self._screen(steps, settle=True):
+                    yield x
             s = steps["screen"]
             if s is None:
                 out["why"] = "could not read the screen"
@@ -409,7 +545,7 @@ class LLMBrain:
         yield call
         await self._wait(call)
 
-    async def _instruct(self, turn: Turn, goal: str, p: dict, out: dict):
+    async def _instruct(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None):
         """Instruct mode, Clicky-style. The model's reply starts with [POINT:n:hint], so we know the target before the
         first spoken word; the line streams to TTS, then `highlight` goes out (the backend sends it once the audio is
         pushed, so the arrow lands while she hears it). The app answers highlight only when she taps the ringed node;
@@ -417,7 +553,7 @@ class LLMBrain:
         lines, lang = p["lines"].get(turn.lang, p["lines"]["en-IN"]), p["lang"].get(turn.lang, turn.lang)
         done, steps = [], {}
         out.update(ok=False, why="step budget used up")
-        async for x in self._screen(steps):
+        async for x in self._start(turn, goal, app, p, steps):
             yield x
         for step in range(1, BUDGET + 1):
             s = steps["screen"]
@@ -450,21 +586,26 @@ class LLMBrain:
                 found, nid, x, y, hint, kind, end = tag
                 if kind == "node" and scr.node(s, nid):
                     hl = {"node_id": scr.node(s, nid)["id"], "hint": hint[:60]}
-                elif kind == "xy" and size and s.get("w"):
-                    k = s["w"] / size[0]  # screenshot px -> screen px; the app snaps to the nearest clickable
-                    hl = {"x": round(int(x) * k), "y": round(int(y) * k), "hint": hint[:60]}
+                elif kind == "xy" and (xy := to_screen(x, y, size, s)):  # the app snaps x,y to the nearest clickable
+                    hl = {"x": xy[0], "y": xy[1], "hint": hint[:60]}
                 if rest := buf[end:].lstrip():
                     yield rest
+            if tag is None and (rest := LEAD.sub("", buf, count=1).strip()):  # short reply that never closed a tag
+                yield rest
             if tag is None or tag[5] in ("done", "none") or not hl:
                 ok = tag is not None and tag[5] == "done"
                 out.update(ok=ok, why="goal reached" if ok else "nothing to point at")
                 return
-            done.append(f"pointed at {scr.label(scr.node(s, hl.get('node_id')) or {})[:40] or hl}")
+            n = scr.node(s, hl.get("node_id")) or {}
+            done.append(f"pointed at {str(n.get('cls') or '').rsplit('.', 1)[-1]} '{scr.label(n)[:40]}'" if n else f"pointed at {hl}")
+            if len(done) >= 3 and len(set(done[-3:])) == 1:  # ponytail: same target 3x running = she's done (or stuck); stop
+                out.update(ok=True, why="kept pointing at the same element")
+                return
             for attempt in range(2):
                 call = ToolCall(_id(), "highlight", hl)
                 yield call
                 r = await self._wait(call)  # {tapped: true} when she taps the ringed node; ok=False on timeout
-                async for x in self._screen(steps):
+                async for x in self._screen(steps, settle=True):  # the tap fires before the next window exists
                     yield x
                 if r.ok or steps["screen"] is None or scr.digest(steps["screen"]) != scr.digest(s):
                     break  # tapped, or she went somewhere else: re-plan from the new screen
