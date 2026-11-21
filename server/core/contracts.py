@@ -82,6 +82,7 @@ Source = Literal["user", "notification", "screen"]
 class Verdict:
     risk: Risk
     reason: str = ""
+    confidence: float = 1.0   # guard's confidence in `risk`; unsure scams are downgraded to silent 'suspicious'
 
 
 class Guard(Protocol):
