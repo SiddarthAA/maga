@@ -965,6 +965,9 @@ class LLMBrain:
         address word ('Amma') becomes the Hindi one ('माँ')."""
         hi_t, en_t = (Turn(turn.tenant, turn.user, turn.session, "", lang, 0) for lang in ("hi-IN", "en-IN"))
         daughter = speaker(turn) == "daughter"
+        u = (p.get("users") or {}).get(turn.user) or (p.get("users") or {}).get(p.get("default_user", "")) or {}
+        others = [w for w in u.get("other_words") or [] if w]
+        voc = re.compile(r"(^|[,।!?.]\s*|\s)(" + "|".join(map(re.escape, others)) + r")(?=\s*[,।!?.])") if others else None
         a_hi, a_en = who(p, hi_t)["addr"], who(p, en_t)["addr"]
 
         def fix(t: str) -> str:
@@ -973,6 +976,8 @@ class LLMBrain:
                 return t  # an English sentence stays English, even on a Hindi turn
             if a_en and a_hi:
                 t = re.sub(rf"\b{re.escape(a_en)}\b", a_hi, t, flags=re.I)
+            if voc and a_hi:  # 'अम्मा,' / 'मम्मा,' said to her -> her configured address ('माँ,')
+                t = voc.sub(lambda m: m.group(1) + a_hi, t)
             t = deva(hindi_names(t, names or {}), p)
             return as_daughter(t) if daughter else t
         async for x in items:
@@ -1142,6 +1147,8 @@ class LLMBrain:
         for i in (context.items if context else []):
             if i.kind in ("medication", "dose_status") and (m := re.search(r"(?:\):\s*)?([A-Z][a-zA-Z]{3,})(?=\s+\d|\s*-|\s*\()", i.text)):
                 names.add(m.group(1))
+            elif i.kind == "person" and (m := _LEAD_NAME.match(i.text)) and not _DEV_RUN.search(i.text):
+                names.add(m.group(1))  # a person with no Devanagari alias in her notes ('Siddarth')
         todo = [n for n in names if n.lower() not in (p.get("deva") or {}) and n not in self._dev_names]
         if not todo or self._learning:
             return
@@ -1240,7 +1247,10 @@ class LLMBrain:
 
     async def _turn(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
         p = persona(turn.tenant)
-        system = (p["system"].strip() + f"\n{voice_note(p, turn)}{talking_to(p, turn)}\n\n"
+        g = guardian(p)
+        g_en = g if g and g != p.get("guardian") else "her son"  # no family name known: a neutral example, never a made-up name
+        system = (p["system"].strip().replace("{guardian}", g_en).replace("{guardian_hi}", guardian(p, True) or g_en)
+                  + f"\n{voice_note(p, turn)}{talking_to(p, turn)}\n\n"
                   f"REPLY LANGUAGE (detected from this utterance; follow it even if earlier turns used another language): "
                   f"{p['lang'].get(lang_key(turn.lang), turn.lang)}." + MODE_NOTE.get(mode, ""))
         hist = self.history[turn.session]
@@ -1651,7 +1661,8 @@ class LLMBrain:
             yield lines["dose_was_taken"].format(med=r["med"], at=at or "").replace("  ", " ")
             return
         med = pick[0]["med"] if len(pick) == 1 else ""
-        q = ToolCall(_id(), "confirm", {"question": lines["dose_not_logged"].format(med=med).replace("  ", " ")})
+        shown = med or ("दवाई" if lang_key(turn.lang) == "hi-IN" else "it")
+        q = ToolCall(_id(), "confirm", {"question": lines["dose_not_logged"].format(med=shown)})
         yield q
         if (a := await self._wait(q)).ok and a.data.get("confirmed"):
             yield lines["dose_noted"]

@@ -67,7 +67,7 @@ def test_chunks_and_asked_call(monkeypatch):
     scripted(monkeypatch, fn)
     b = brain()
     out = run(b, "auto", says_yes(True), text="Ravi wanted to talk, please call him")  # she asked: no confirm
-    assert out == ["अम्मा, अभी रवि को कॉल कर रहा हूँ।", "ठीक है", ToolCall("c1", "call_contact", {"name": "Ravi"})]
+    assert out == ["माँ, अभी रवि को कॉल कर रहा हूँ।", "ठीक है", ToolCall("c1", "call_contact", {"name": "Ravi"})]
     assert len(b.history["s1"]) == 2
 
 
@@ -179,7 +179,7 @@ def test_instruct_opens_settings_and_points(monkeypatch):
     assert out[2].args == {"package": SETTINGS}
     hl = [x.args for x in out if isinstance(x, ToolCall) and x.name == "highlight"]
     assert hl == [{"node_id": 2, "hint": "डिस्प्ले"}, {"node_id": 2, "hint": "यहाँ"}, {"node_id": 1, "hint": "खींचिए"}], hl
-    assert seq[-1] == "शाबाश अम्मा!" and not any("[" in x for x in seq if isinstance(x, str))
+    assert seq[-1] == "शाबाश माँ!" and not any("[" in x for x in seq if isinstance(x, str))
 
 
 def test_instruct_timeout_repeats_hint_once(monkeypatch):
@@ -349,7 +349,7 @@ def test_what_is_this_opens_camera_first(monkeypatch):
         return out
     out = asyncio.run(go(t, dev))
     assert [x.name if isinstance(x, ToolCall) else x for x in out] == [
-        "ठीक है माँ, कैमरा खोलता हूँ, दवाई सामने रखिए।", "open_camera_and_capture", "अम्मा, यह बिसलेरी पानी की बोतल है, दवाई नहीं।"], out
+        "ठीक है माँ, कैमरा खोलता हूँ, दवाई सामने रखिए।", "open_camera_and_capture", "माँ, यह बिसलेरी पानी की बोतल है, दवाई नहीं।"], out
     out = asyncio.run(go(t, lambda c: ToolResult(c.id, False, {"error": "timeout"})))  # no picture: say so, no model call
     assert out[-1] == "माफ़ कीजिए माँ, फ़ोटो नहीं आ पाई। एक बार फिर से पूछिए।"
     look = lambda text, native="": B.wants_look(Turn("maga", "amma", "s", text, "hi-IN", 0, native))
@@ -1420,3 +1420,28 @@ def test_old_emergency_is_over(monkeypatch):
     old = ContextPack([ContextItem("Amma fainted at 3:10 AM; Maga alerted the family", "episode", "e1", 1.0)])
     _go(brain(), "Tell me about my medicines", "मेरी दवाइयों के बारे में बताओ", "auto", old, lambda c: ToolResult(c.id, True))
     assert "Any emergency in the notes above is over" in seen["text"]
+
+
+def test_prompt_names_and_address_words(monkeypatch):
+    import re
+    p = B.persona("maga")
+    assert not re.search(r"Ravi|रवि", p["system"] + p["lang"]["hi-IN"])  # no example family names in what the model reads
+    seen = {}
+
+    async def stream(model, system, messages, tools, force=None, max_tokens=500):
+        seen["system"] = system
+        yield "मम्मा, दवाई अभी लीजिए। अम्मा, पानी भी पी लीजिए।"
+    monkeypatch.setattr(B.llm, "stream", stream)
+    monkeypatch.setattr(B, "mark", lambda *a, **k: None)
+    monkeypatch.delenv("MAGA_GUARDIAN")
+    monkeypatch.delenv("MAGA_GUARDIAN_HI")
+    fam = ContextPack([ContextItem("Siddarth is her son, aliases सिद्धार्थ", "person", "p1", 1.0)])
+    b = brain()
+
+    async def go():
+        t = Turn("maga", "amma", "s1", "hi", "hi-IN", 0, "नमस्ते")
+        return [x async for x in b.respond(t, fam, "auto", Verdict("safe"))]
+    out = asyncio.run(go())
+    assert "".join(out).strip() == "माँ, दवाई अभी लीजिए। माँ, पानी भी पी लीजिए।"  # her address, whatever the model called her
+    assert 'shall I call Siddarth?' in seen["system"] and "Ravi" not in seen["system"]
+    assert B.fixed_lines(lang="en-IN")["dose_not_logged"].format(med="it") == "Amma, it isn't noted yet. Did you just take it? Shall I note it?"
