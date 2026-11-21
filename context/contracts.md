@@ -58,6 +58,7 @@ The brain calls these by name. **Device tools** go to the app as `tool`; **serve
 | `open_photos` | device | `person?`, `album?` | |
 | `open_app` | device | `package` | |
 | `media_control` | device | `action: "play"\|"pause"\|"next"\|"previous"` | Controls the active media session (resume a paused YouTube instead of re-searching) |
+| `open_maps` | device | `query`, `mode: "search"\|"navigate"` | Opens Google Maps via intent (`geo:0,0?q=<query>` for search, `google.navigation:q=<query>&mode=w\|d` for directions), e.g. 'nearest temple', 'Apollo hospital'. Replies `{opened:true}` |
 | `open_camera_and_capture` | device | `purpose` | Replies with `image` |
 | `read_screen` | device | n/a | Replies with `screen` (accessibility node tree) |
 | `ui_action` | device | `action: "tap"\|"type"\|"scroll"\|"back"\|"home"`, `node_id?`, `text?` | Auto mode. Never on a node the brain flagged as a payment or confirmation |
