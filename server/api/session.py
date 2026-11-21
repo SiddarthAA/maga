@@ -155,6 +155,8 @@ class Session:
                     if not tr.final:
                         if not partial:
                             partial = True
+                            if hasattr(self.v.engine, "prefetch"):  # warm her namespace while she's still talking
+                                self.v.engine.prefetch(self.tenant, self.user, tr.text)
                             mark(self.id, "stt_first_partial", (perf_counter() - (self.heard_at or perf_counter())) * 1000)
                         await self.send(type="transcript", text=tr.text, final=False)
                         continue

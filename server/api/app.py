@@ -80,7 +80,7 @@ KINDS = {"people": ("person", PersonIn, person_text), "routines": ("routine", Ro
 
 async def remember(table: str, row: dict):
     kind, _, fmt = KINDS[table]
-    meta = {k: v for k, v in row.items() if k not in ("tenant", "user")} | {"source": f"{table}:{row['id']}"}
+    meta = {k: v for k, v in row.items() if k not in ("tenant", "user")}  # engine: same kind+id supersedes the old fact
     try:
         await app.state.v.engine.write(row["tenant"], row["user"], fmt(row["user"], row), kind, meta)
     except Exception:
