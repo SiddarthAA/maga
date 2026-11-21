@@ -59,6 +59,7 @@ TAU = {"episode": 30 * DAY, "event": 14 * DAY, "turn": 7 * DAY}  # recency decay
 PROFILE_KINDS = {"medication": 0, "person": 1, "routine": 2}
 CHANNELS = ("dense", "bm25", "entity", "graph", "time")
 DATED = {"episode", "event", "turn"}
+TITLES = {"dr", "mr", "mrs", "ms", "aunty", "aunti", "uncle", "ji", "sahab", "sir", "madam"}
 
 # --- text normalization -------------------------------------------------------
 _TOK = re.compile(r"[\wऀ-෿‌‍]+")
@@ -271,7 +272,7 @@ class Engine:
         self.cache_size = cache_size
         self.lock = threading.Lock()
         self.log = True
-        self.extract = os.environ.get("CONTEXT_EXTRACT", "0") == "1"
+        self.extract = os.environ.get("CONTEXT_EXTRACT", "1") == "1"
 
     def ns(self, tenant: str, user: str) -> NS:
         key = (_safe(tenant), _safe(user))
@@ -318,7 +319,9 @@ class Engine:
             ns.memo[key] = pack
             if len(ns.memo) > 16:
                 ns.memo.popitem(last=False)
+        ids = pack.ids if pack else []
         pack = ContextPack(items=list(pack.items), tokens=pack.tokens) if pack else ContextPack()
+        pack.ids = ids  # fact ids, parallel to items
         pack.ms = (time.perf_counter() - t0) * 1000
         pack.trace = trace
         if log and self.log:
@@ -371,7 +374,7 @@ class Engine:
                 score[f] *= 0.3
         trace["fuse_ms"] = (t() - b) * 1000
         # pack: profile block, then facts by score with an adaptive cut
-        items, used, taken = [], 0, set()
+        items, used, taken, ids = [], 0, set(), []
         if profile:
             cap = min(profile_tokens, budget // 4)
             cand = [f for f in range(len(ns.ids)) if ns.kind[f] in PROFILE_KINDS and not ns.old[f] and ns.until[f] > now]
@@ -380,6 +383,7 @@ class Engine:
                 if used + n > cap:
                     break
                 items.append(self._item(ns, f, 1.0))
+                ids.append(ns.ids[f])
                 used += n
                 taken.add(f)
         order = sorted(score, key=lambda f: -score[f])
@@ -399,11 +403,14 @@ class Engine:
                     break
                 continue
             items.append(it)
+            ids.append(ns.ids[f])
             used += n
             nret += 1
             taken.add(f)
         trace["ms_pack"] = (t() - b) * 1000
-        return ContextPack(items=items, tokens=used)
+        pack = ContextPack(items=items, tokens=used)
+        pack.ids = ids
+        return pack
 
     @staticmethod
     def _item(ns: NS, f: int, score: float) -> ContextItem:
@@ -426,7 +433,10 @@ class Engine:
             raise ValueError("empty write")
         kw = meta.get("keywords") or ""
         kw = " ".join(kw) if isinstance(kw, list) else str(kw)
-        src = meta.get("src") or (f"{kind}:{meta['id']}" if meta.get("id") not in (None, "") else None)
+        if kind == "routine" and meta.get("kind") == "medicine":  # backend routines carry their own sub-kind
+            kind = "medication"
+        stable = f"{kind}:{meta['id']}" if meta.get("id") not in (None, "") else None
+        src = stable or meta.get("src") or meta.get("source")
         observed = _ts(meta.get("ts")) or time.time()
         vf, vt = _ts(meta.get("valid_from")), _ts(meta.get("valid_to"))
         imp = float(meta.get("importance") or IMPORTANCE.get(kind, 3))
@@ -437,9 +447,9 @@ class Engine:
                              " values(?,?,?,?,?,?,?,?,?)",
                              (text, kw, kind, src, imp, observed, vf, vt, emb.tobytes())).lastrowid
             db.execute("insert into fact_fts(rowid, body) values(?,?)", (fid, " ".join(fold(text + " " + kw))))
-            if src:
+            if stable:  # an edited CRUD row: the old version stays, marked superseded
                 db.execute("update fact set superseded_by=?, valid_to=coalesce(valid_to, ?)"
-                           " where src=? and id<>? and superseded_by is null", (fid, vf or observed, src, fid))
+                           " where src=? and id<>? and superseded_by is null", (fid, vf or observed, stable, fid))
             if meta.get("supersedes"):
                 db.execute("update fact set superseded_by=?, valid_to=coalesce(valid_to, ?) where id=?",
                            (fid, vf or observed, int(meta["supersedes"])))
@@ -447,7 +457,9 @@ class Engine:
             if kind == "person" and meta.get("name"):
                 rel = str(meta.get("relation") or "")
                 extra = [rel, *(RELATION_ALIASES.get(rel.lower(), "").split()), *(meta.get("aliases") or [])]
-                self._entity(db, str(meta["name"]), "person", extra, fid)
+                name = str(meta["name"])
+                parts = [t for t in fold(name) if len(t) > 2 and t not in STOP and t not in TITLES]
+                self._entity(db, name, "person", extra + (parts if len(parts) > 1 or parts != fold(name) else []), fid)
             for n in names:
                 self._entity(db, n, None, (), fid)
             for s, rel, d in meta.get("relations") or []:
