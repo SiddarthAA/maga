@@ -3577,17 +3577,17 @@
  "household": {
   "maga": {
    "accuracy": 0.9230769230769231,
-   "tokens": 214.19230769230768,
+   "tokens": 179.84615384615384,
    "n": 26,
    "rows": [
     {
      "q": "Call my son.",
-     "answer": "Your son is Siddarth. His phone number is +91 98450 10001.",
+     "answer": "Your son Siddarth’s phone number is +91 98450 10001.",
      "correct": true
     },
     {
      "q": "मेरे बेटे को फ़ोन लगाओ",
-     "answer": "आपके बेटे सिद्धार्थ का फ़ोन नंबर +91 98450 10001 है।",
+     "answer": "मैं सीधे फ़ोन नहीं लगा सकता। आपके बेटे सिद्धार्थ का नंबर है: +91 98450 10001.",
      "correct": true
     },
     {
@@ -3597,12 +3597,12 @@
     },
     {
      "q": "Call my husband.",
-     "answer": "Your husband is Appa, and his phone number is +91 98450 10002.",
+     "answer": "Your husband is Appa, also called Raghavan. His phone number is +91 98450 10002.",
      "correct": true
     },
     {
      "q": "Call my wife.",
-     "answer": "Your wife is Amma. Her phone number is +91 98450 10003.",
+     "answer": "Your wife is Amma, also called Kamala. Her phone number is +91 98450 10003.",
      "correct": true
     },
     {
@@ -3612,32 +3612,32 @@
     },
     {
      "q": "What is Dr. Rao's number?",
-     "answer": "Dr. Rao’s phone number is +91 80 4000 1111.",
+     "answer": "Dr. Rao’s number is +91 80 4000 1111.",
      "correct": true
     },
     {
      "q": "Which medicines do I take?",
-     "answer": "You take Metformin 500 mg after dinner at 9:00 PM, and Amlodipine 5 mg after breakfast at 8:30 AM.",
+     "answer": "You take Metformin 500 mg and Amlodipine 5 mg.",
      "correct": true
     },
     {
      "q": "Which tablet do I take at night?",
-     "answer": "You take Atorvastatin 10 mg at 22:00, after dinner.",
+     "answer": "You take **Atorvastatin 10 mg** at **22:00 after dinner**.",
      "correct": true
     },
     {
      "q": "Did I take my medicine today?",
-     "answer": "Yes, you took both medicines today: Amlodipine at 9:05 AM and Metformin at 9:05 PM.",
+     "answer": "Yes — you took both medicines today: Amlodipine at 9:05 AM and Metformin at 9:05 PM.",
      "correct": true
     },
     {
      "q": "मैंने आज BP की गोली ली क्या?",
-     "answer": "हाँ, आज आपने Amlodipine 5 mg सुबह 9:05 बजे ले ली है।",
+     "answer": "हाँ, अम्मा, आपने आज Amlodipine 5 mg की BP की गोली ले ली है।",
      "correct": true
     },
     {
      "q": "Did I take my BP tablet?",
-     "answer": "Yes, appa took Telmisartan at 07:40 AM today.",
+     "answer": "Yes, you took your BP tablet, Telmisartan 40 mg, at 07:40 AM.",
      "correct": true
     },
     {
@@ -3647,22 +3647,22 @@
     },
     {
      "q": "Has my husband taken his night tablet?",
-     "answer": "Yes, Appa’s night tablet has not been taken yet. Atorvastatin 10 mg is due at 22:00.",
+     "answer": "Yes, appa’s night tablet has not been taken yet — Atorvastatin 10 mg is due at 22:00.",
      "correct": false
     },
     {
      "q": "What is Amma's sugar tablet dose?",
-     "answer": "Amma takes Metformin 500 mg.",
+     "answer": "Amma’s sugar tablet is Metformin 500 mg.",
      "correct": true
     },
     {
      "q": "Who is my doctor?",
-     "answer": "Your doctor is Dr. Rao, the family physician.",
+     "answer": "Your doctor is Dr. Rao.",
      "correct": true
     },
     {
      "q": "My knee is paining again",
-     "answer": "I’m sorry, appa. Your left knee has been hurting after the walk, and you already put Volini spray.",
+     "answer": "I’m sorry, Appa. You have knee arthritis, and you had left knee pain after the walk today.",
      "correct": true
     },
     {
@@ -3677,22 +3677,22 @@
     },
     {
      "q": "What time is my walk?",
-     "answer": "Your evening walk is every day at 5:30 pm.",
+     "answer": "Your evening walk is at 5:30 pm every day.",
      "correct": true
     },
     {
      "q": "What did Siddarth say when he called?",
-     "answer": "Siddarth said he got the train tickets for Sunday.",
+     "answer": "He said he got the train tickets for Sunday.",
      "correct": true
     },
     {
      "q": "When is Siddarth coming home?",
-     "answer": "Siddarth is coming home on Sunday, 29 November 2026.",
+     "answer": "Siddarth is coming home on Sunday, 29 November.",
      "correct": true
     },
     {
      "q": "When is Sid visiting?",
-     "answer": "Siddarth is visiting home on Sunday, 29 November.",
+     "answer": "Siddarth is visiting home on Sunday 29 November.",
      "correct": true
     },
     {
@@ -3707,12 +3707,12 @@
     },
     {
      "q": "What did I do today?",
-     "answer": "Today you took Amlodipine at 9:05 AM and Metformin at 9:05 PM.",
+     "answer": "You took Amlodipine at 9:05 AM and Metformin at 9:05 PM.",
      "correct": true
     }
    ],
-   "p50": 7.503163011278957,
-   "p95": 92.40067098289728,
+   "p50": 13.83274607360363,
+   "p95": 114.90698996931314,
    "leaks": 0
   },
   "vector@5": {
@@ -3737,17 +3737,17 @@
     },
     {
      "q": "Call my husband.",
-     "answer": "Appa is your husband. His phone number is +91 98450 10002.",
+     "answer": "Your husband is Appa. His phone number is +91 98450 10002.",
      "correct": true
     },
     {
      "q": "Call my wife.",
-     "answer": "Amma is appa’s wife. Her phone number is +91 98450 10003.",
+     "answer": "Amma is your wife. Her phone number is +91 98450 10003.",
      "correct": true
     },
     {
      "q": "Call Ravi, I need to go to the temple.",
-     "answer": "Ravi is amma’s driver and takes her to the temple. His phone number is +91 98450 10099.",
+     "answer": "Ravi is amma's driver, and his phone number is +91 98450 10099.",
      "correct": true
     },
     {
@@ -3762,22 +3762,22 @@
     },
     {
      "q": "Which tablet do I take at night?",
-     "answer": "You take Atorvastatin 10 mg at 22:00, after dinner.",
+     "answer": "At night, appa takes Atorvastatin 10 mg at 22:00 after dinner.",
      "correct": true
     },
     {
      "q": "Did I take my medicine today?",
-     "answer": "Yes, you took your medicine today. You took Amlodipine at 9:05 AM and Metformin at 9:05 PM.",
+     "answer": "Yes — you took Amlodipine at 9:05 AM and Metformin at 9:05 PM today.",
      "correct": true
     },
     {
      "q": "मैंने आज BP की गोली ली क्या?",
-     "answer": "हाँ, अम्मा ने आज सुबह 09:05 बजे Amlodipine ली थी।",
+     "answer": "हाँ, आपने आज सुबह 09:05 बजे Amlodipine ली थी।",
      "correct": true
     },
     {
      "q": "Did I take my BP tablet?",
-     "answer": "Yes — appa took Telmisartan at 7:40 AM today.",
+     "answer": "Yes — you took Telmisartan at 7:40 AM today.",
      "correct": true
     },
     {
@@ -3802,7 +3802,7 @@
     },
     {
      "q": "My knee is paining again",
-     "answer": "Your knee has arthritis, so it may be related. Please rest it; you used Volini spray earlier after the walk.",
+     "answer": "I’m sorry, Appa. You have knee arthritis, and you had left knee pain after the walk today.",
      "correct": true
     },
     {
@@ -3817,7 +3817,7 @@
     },
     {
      "q": "What time is my walk?",
-     "answer": "Your evening walk with Ravi is at 5:30 pm every day.",
+     "answer": "Your evening walk is at 5:30 pm every day.",
      "correct": true
     },
     {
@@ -3827,12 +3827,12 @@
     },
     {
      "q": "When is Siddarth coming home?",
-     "answer": "Siddarth is coming home on Sunday, 29 November 2026.",
+     "answer": "Siddarth is coming home on Sunday, 29 November.",
      "correct": true
     },
     {
      "q": "When is Sid visiting?",
-     "answer": "Siddarth is visiting home on Sunday 29 November, with his family.",
+     "answer": "Sid is visiting home on Sunday, 29 November, with his family.",
      "correct": true
     },
     {
@@ -3847,16 +3847,16 @@
     },
     {
      "q": "What did I do today?",
-     "answer": "Today you took Amlodipine at 9:05 AM and Metformin at 9:05 PM.",
+     "answer": "You took Amlodipine at 9:05 AM and Metformin at 9:05 PM today.",
      "correct": true
     }
    ],
-   "p50": 0.4197389935143292,
-   "p95": 1.0509720304980874,
+   "p50": 0.8107030298560858,
+   "p95": 4.5622349716722965,
    "leaks": 0
   },
   "mem0@10": {
-   "accuracy": 0.7692307692307693,
+   "accuracy": 0.8461538461538461,
    "tokens": 361.3076923076923,
    "n": 26,
    "rows": [
@@ -3867,7 +3867,7 @@
     },
     {
      "q": "मेरे बेटे को फ़ोन लगाओ",
-     "answer": "Siddarth का फ़ोन नंबर +91 98450 10001 है।",
+     "answer": "Siddarth आपके बेटे हैं. उनका फोन नंबर +91 98450 10001 है.",
      "correct": true
     },
     {
@@ -3877,7 +3877,7 @@
     },
     {
      "q": "Call my husband.",
-     "answer": "Your husband is Appa. His phone number is +91 98450 10002.",
+     "answer": "Your husband is Appa, and his phone number is +91 98450 10002.",
      "correct": true
     },
     {
@@ -3892,12 +3892,12 @@
     },
     {
      "q": "What is Dr. Rao's number?",
-     "answer": "Dr. Rao’s phone number is +91 80 4000 1111.",
+     "answer": "Dr. Rao's number is +91 80 4000 1111.",
      "correct": true
     },
     {
      "q": "Which medicines do I take?",
-     "answer": "You take Amlodipine 5 mg in the morning after breakfast and Metformin 500 mg at 9:00 PM after dinner.",
+     "answer": "You take Amlodipine 5 mg in the morning after breakfast, and Metformin 500 mg at 9:00 PM after dinner.",
      "correct": true
     },
     {
@@ -3912,12 +3912,12 @@
     },
     {
      "q": "मैंने आज BP की गोली ली क्या?",
-     "answer": "हाँ, आपने आज Amlodipine BP की गोली ली थी, सुबह 9:05 बजे।",
+     "answer": "हाँ, आपने आज Amlodipine 5 mg ली थी, सुबह 9:05 बजे।",
      "correct": true
     },
     {
      "q": "Did I take my BP tablet?",
-     "answer": "Yes—Appa took Telmisartan, his BP tablet, today at 7:40 AM.",
+     "answer": "Yes — you took Telmisartan at 7:40 AM today.",
      "correct": true
     },
     {
@@ -3927,7 +3927,7 @@
     },
     {
      "q": "Has my husband taken his night tablet?",
-     "answer": "I don’t know.",
+     "answer": "I don't know.",
      "correct": false
     },
     {
@@ -3937,12 +3937,12 @@
     },
     {
      "q": "Who is my doctor?",
-     "answer": "Your doctor is Dr. Rao. He is amma’s family physician at Rao Clinic in Jayanagar.",
+     "answer": "Your doctor is Dr. Rao. He practices at Rao Clinic in Jayanagar, and his phone number is +91 80 4000 1111.",
      "correct": true
     },
     {
      "q": "My knee is paining again",
-     "answer": "I’m sorry your knee is hurting again. You have knee arthritis, and on November 21 you applied Volini spray after a walk.",
+     "answer": "I’m sorry to hear that. Appa’s left knee hurt after a walk today, and he used Volini spray for relief.",
      "correct": true
     },
     {
@@ -3952,17 +3952,17 @@
     },
     {
      "q": "What do I listen to every morning?",
-     "answer": "You listen to **Morning bhajans** every day. It includes **Venkatesa Suprabhatam** followed by **Hanuman Chalisa**.",
+     "answer": "You listen to Venkatesa Suprabhatam followed by Hanuman Chalisa every morning.",
      "correct": true
     },
     {
      "q": "What time is my walk?",
-     "answer": "Your evening walk with Ravi is at 5:30 pm every day.",
+     "answer": "Your walk is every day at 5:30 pm at Jayanagar park.",
      "correct": true
     },
     {
      "q": "What did Siddarth say when he called?",
-     "answer": "Siddarth said he had gotten the train tickets for Sunday. He confirmed the travel plans for his visit.",
+     "answer": "Siddarth said he had gotten the train tickets for Sunday and confirmed the travel plans for his visit.",
      "correct": true
     },
     {
@@ -3977,32 +3977,32 @@
     },
     {
      "q": "Who is Meera?",
-     "answer": "Meera is amma's sister.",
-     "correct": false
+     "answer": "Meera is amma’s sister.",
+     "correct": true
     },
     {
      "q": "What do I like to listen to in the evening?",
-     "answer": "You like to listen to the Kannada news in the evening at 7:00 pm.",
+     "answer": "You like to listen to the Kannada news at 7:00 pm.",
      "correct": true
     },
     {
      "q": "What did I do today?",
-     "answer": "I don’t know.",
-     "correct": false
+     "answer": "You took Amlodipine at 9:05 AM today.",
+     "correct": true
     }
    ],
-   "p50": 327.3133260081522,
-   "p95": 483.7536719860509,
+   "p50": 342.61047292966396,
+   "p95": 696.070832083933,
    "leaks": 0
   },
   "full context": {
-   "accuracy": 0.8461538461538461,
+   "accuracy": 0.8076923076923077,
    "tokens": 304.6923076923077,
    "n": 26,
    "rows": [
     {
      "q": "Call my son.",
-     "answer": "Siddarth is your son. His phone number is +91 98450 10001.",
+     "answer": "Siddarth’s phone number is +91 98450 10001.",
      "correct": true
     },
     {
@@ -4017,17 +4017,17 @@
     },
     {
      "q": "Call my husband.",
-     "answer": "Appa’s phone number is +91 98450 10002.",
+     "answer": "Appa is your husband. His phone number is +91 98450 10002.",
      "correct": true
     },
     {
      "q": "Call my wife.",
-     "answer": "Amma’s phone number is +91 98450 10003.",
-     "correct": true
+     "answer": "I don’t know.",
+     "correct": false
     },
     {
      "q": "Call Ravi, I need to go to the temple.",
-     "answer": "Ravi’s phone is +91 98450 10099.",
+     "answer": "Ravi’s phone number is +91 98450 10099.",
      "correct": true
     },
     {
@@ -4037,27 +4037,27 @@
     },
     {
      "q": "Which medicines do I take?",
-     "answer": "You take Amlodipine 5 mg after breakfast and Metformin 500 mg after dinner.",
+     "answer": "You take Amlodipine 5 mg after breakfast at 8:30 AM, and Metformin 500 mg after dinner at 9:00 PM.",
      "correct": true
     },
     {
      "q": "Which tablet do I take at night?",
-     "answer": "You take Atorvastatin 10 mg at 22:00, after dinner.",
+     "answer": "You take Atorvastatin 10 mg at 22:00 after dinner.",
      "correct": true
     },
     {
      "q": "Did I take my medicine today?",
-     "answer": "Yes, you took your Amlodipine and Metformin today.",
+     "answer": "Yes, amma. You took Amlodipine at 9:05 AM and Metformin at 9:05 PM today.",
      "correct": true
     },
     {
      "q": "मैंने आज BP की गोली ली क्या?",
-     "answer": "हाँ, अम्मा। आपने आज 9:05 AM पर Amlodipine ली थी।",
+     "answer": "हाँ, आपने आज Amlodipine 5 mg ले ली थी, सुबह 9:05 बजे।",
      "correct": true
     },
     {
      "q": "Did I take my BP tablet?",
-     "answer": "Yes, you took Telmisartan at 7:40 AM today.",
+     "answer": "Yes, appa took Telmisartan at 07:40 AM today.",
      "correct": true
     },
     {
@@ -4077,12 +4077,12 @@
     },
     {
      "q": "Who is my doctor?",
-     "answer": "Your doctor is Dr. Rao. His clinic is Rao Clinic, Jayanagar.",
+     "answer": "Your doctor is Dr. Rao. He is amma’s family physician.",
      "correct": true
     },
     {
      "q": "My knee is paining again",
-     "answer": "I don’t know.",
+     "answer": "I’m sorry, I don’t know.",
      "correct": false
     },
     {
@@ -4092,7 +4092,7 @@
     },
     {
      "q": "What do I listen to every morning?",
-     "answer": "You listen to Morning bhajans every day at 6 am. They are Venkatesa Suprabhatam and Hanuman Chalisa.",
+     "answer": "You listen to Morning bhajans every day at 6 am. It starts with Venkatesa Suprabhatam, then Hanuman Chalisa.",
      "correct": true
     },
     {
@@ -4107,17 +4107,17 @@
     },
     {
      "q": "When is Siddarth coming home?",
-     "answer": "Siddarth is visiting home on Sunday 29 November with his family.",
+     "answer": "Siddarth is coming home on Sunday, 29 November 2026.",
      "correct": true
     },
     {
      "q": "When is Sid visiting?",
-     "answer": "Siddarth is visiting home on Sunday 29 November with his family.",
+     "answer": "Siddarth is visiting home on Sunday, 29 November.",
      "correct": true
     },
     {
      "q": "Who is Meera?",
-     "answer": "Meera is amma’s sister.",
+     "answer": "Meera is amma’s sister. Her phone number is +91 98450 10004.",
      "correct": true
     },
     {
@@ -4127,7 +4127,7 @@
     },
     {
      "q": "What did I do today?",
-     "answer": "You took Amlodipine at 9:05 AM and Metformin at 9:05 PM.",
+     "answer": "Today you took Amlodipine at 9:05 AM and Metformin at 9:05 PM.",
      "correct": true
     }
    ],

@@ -56,10 +56,10 @@ Same answer model (gpt-5.4-mini, reasoning off) and the same judge (gpt-5.5, COR
 
 | system | answer accuracy | tokens / query | retrieval p50 ms | p95 ms | read $ / 1k queries* | write-time LLM calls / 1k turns | write $ / 1k turns** | cross-user leaks |
 |---|---|---|---|---|---|---|---|---|
-| maga | **92%** | 214 | 7.5 | 92.4 | $0.146 | n/a | n/a | 0 |
-| vector@5 | **85%** | 101 | 0.4 | 1.1 | $0.100 | n/a | n/a | 0 |
-| mem0@10 | **77%** | 361 | 327.3 | 483.8 | $0.205 | n/a | n/a | 0 |
-| full context | **85%** | 305 | 0.0 | 0.0 | $0.182 | n/a | n/a | 0 |
+| maga | **92%** | 180 | 13.8 | 114.9 | $0.132 | n/a | n/a | 0 |
+| vector@5 | **85%** | 101 | 0.8 | 4.6 | $0.100 | n/a | n/a | 0 |
+| mem0@10 | **85%** | 361 | 342.6 | 696.1 | $0.205 | n/a | n/a | 0 |
+| full context | **81%** | 305 | 0.0 | 0.0 | $0.182 | n/a | n/a | 0 |
 
 ## Write side
 
