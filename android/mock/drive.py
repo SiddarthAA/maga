@@ -28,7 +28,8 @@ async def handler(ws):
             else:
                 o = json.loads(msg)
                 if o.get("type") == "screen":
-                    print("screen", o["app"], len(o["nodes"]), "nodes", flush=True)
+                    print("screen", o["app"], len(o["nodes"]), "nodes", "windows:",
+                          [(w["type"], w.get("title", "")[:20], w.get("pip"), len(w["nodes"])) for w in o.get("windows", [])], flush=True)
                     for n in o["nodes"]:
                         print("  ", json.dumps(n, ensure_ascii=False), flush=True)
                 elif o.get("type") == "image":

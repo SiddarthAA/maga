@@ -145,6 +145,7 @@ object Maga {
     val ack = MutableStateFlow<String?>(null)
     /** A family task running on her phone (contracts.md 'Family tasks'): the banner text, or null. */
     val taskBanner = MutableStateFlow<String?>(null)
+    @Volatile var taskId: String? = null      // the running family task; only then are screenshots sent to the son
     private val doneIds = LinkedHashSet<String>()   // confirm ids already answered
     /** The family member Maga talks about: (name, Hindi name), e.g. ("Siddarth", "सिद्धार्थ"); null until known. */
     val guardian = MutableStateFlow<Pair<String, String>?>(null)
@@ -367,8 +368,13 @@ object Maga {
             "done", "declined", "failed", "offline" -> null
             else -> if (en) "From $who: $title" else "$who की ओर से: $title"
         }
-        if (text != null) { taskBanner.value = text; MagaA11yService.instance?.banner(text) }
-        else main.postDelayed({ taskBanner.value = null; MagaA11yService.instance?.banner(null) }, 4000)
+        if (text != null) {
+            taskId = o.optString("id").ifBlank { o.optString("task") }.ifBlank { "task" }
+            taskBanner.value = text; MagaA11yService.instance?.banner(text)
+        } else {
+            taskId = null   // screenshots stop the moment the task ends
+            main.postDelayed({ taskBanner.value = null; MagaA11yService.instance?.banner(null) }, 4000)
+        }
     }
 
     /** The server closed a confirm some other way (her voice, a timeout, a newer question): close that card. */

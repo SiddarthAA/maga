@@ -91,6 +91,9 @@ class MagaA11yService : AccessibilityService() {
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { pointer.removeCallbacks(sendFg); pointer.postDelayed(sendFg, 500) }
+        if ((e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) && watching()) {
+            pointer.removeCallbacks(pushScreen); pointer.postDelayed(pushScreen, 300)
+        }
         if (Maga.guiding && pointed == null) { pointer.removeCallbacks(guideStep); pointer.postDelayed(guideStep, 450) }
         val target = pointed ?: return
         if (e.packageName == packageName || SystemClock.uptimeMillis() - pointedAt < 700) return
@@ -124,6 +127,7 @@ class MagaA11yService : AccessibilityService() {
         if (app.isBlank() && attempt < 4) { pointer.postDelayed({ sendScreen(id, attempt + 1) }, 300); return }
         val size = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         val frame = Maga.frame("screen").put("id", id).put("app", app).put("w", size.width()).put("h", size.height()).put("nodes", arr)
+            .put("windows", lastWindows)
         val labelled = (0 until arr.length()).count { arr.getJSONObject(it).let { n -> n.getBoolean("clickable") && n.getString("text").isNotBlank() } }
         if (win == null || Build.VERSION.SDK_INT < 34) return Maga.send(frame)
         // the window screenshot (excludes our overlay) tells us FLAG_SECURE (payments: she does it herself),
@@ -152,14 +156,23 @@ class MagaA11yService : AccessibilityService() {
      * Merged node list (contracts.md): one entry per clickable, labelled with its children's text,
      * plus loose text/scrollables that sit outside any clickable. Our own windows are skipped.
      */
+    /** The last dump's windows: [{type, title, pip, nodes}] (contracts.md, DECISIONS 56). */
+    private var lastWindows = JSONArray()
+
+    /**
+     * Every interactive window (app, dialogs, system, keyboard, PiP), one node list each; ids are unique across
+     * windows so ui_action can name any of them. The flat list (all nodes) stays for older readers.
+     */
     private fun dump(): Triple<String, JSONArray, Int?> {
         val out = mutableListOf<AccessibilityNodeInfo>()
         val arr = JSONArray()
+        val wins = JSONArray()
         val r = Rect()
+        var cur = JSONArray()
         fun emit(n: AccessibilityNodeInfo, text: String, clickable: Boolean) {
             n.getBoundsInScreen(r)
             if (r.isEmpty) return
-            arr.put(JSONObject().put("id", out.size).put("text", text.take(80)).put("desc", n.contentDescription?.toString()?.take(80) ?: "")
+            val o = JSONObject().put("id", out.size).put("text", text.take(80)).put("desc", n.contentDescription?.toString()?.take(80) ?: "")
                 .put("cls", n.className?.toString()?.substringAfterLast('.') ?: "")
                 .put("bounds", JSONArray(listOf(r.left, r.top, r.right, r.bottom)))
                 .put("clickable", clickable).apply {
@@ -167,7 +180,8 @@ class MagaA11yService : AccessibilityService() {
                     if (n.isScrollable) put("scroll", true)
                     if (n.isPassword) put("password", true)
                     n.viewIdResourceName?.let { put("rid", it.substringAfter('/')) }
-                })
+                }
+            arr.put(o); cur.put(o)
             out += n
         }
         fun walk(n: AccessibilityNodeInfo, inClickable: Boolean) {
@@ -178,14 +192,27 @@ class MagaA11yService : AccessibilityService() {
             else if (!inClickable && (own.isNotBlank() || n.isScrollable)) emit(n, own, false)
             for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, inClickable || click) }
         }
-        val wins = windows.filter {
-            (it.type == AccessibilityWindowInfo.TYPE_APPLICATION || it.type == AccessibilityWindowInfo.TYPE_SYSTEM) &&
-                it.root?.packageName != packageName
+        val all = windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && it.root?.packageName != packageName }
+        all.forEach { w ->
+            val root = w.root ?: return@forEach
+            cur = JSONArray()
+            walk(root, false)
+            wins.put(JSONObject().put("type", winType(w.type)).put("title", w.title?.toString() ?: "")
+                .put("pip", w.isInPictureInPictureMode).put("app", root.packageName?.toString() ?: "").put("nodes", cur))
         }
-        wins.forEach { w -> w.root?.let { walk(it, false) } }
         nodes = out
-        val app = wins.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        lastWindows = wins
+        val app = all.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode }
         return Triple(app?.root?.packageName?.toString() ?: "", arr, app?.id)
+    }
+
+    private fun winType(t: Int) = when (t) {
+        AccessibilityWindowInfo.TYPE_APPLICATION -> "application"
+        AccessibilityWindowInfo.TYPE_SYSTEM -> "system"
+        AccessibilityWindowInfo.TYPE_INPUT_METHOD -> "input_method"
+        AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> "split_screen_divider"
+        AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY -> "magnification"
+        else -> "other"
     }
 
     private fun childText(n: AccessibilityNodeInfo, depth: Int = 0): String {
@@ -211,9 +238,40 @@ class MagaA11yService : AccessibilityService() {
     // ---- ui_action -------------------------------------------------------------------------
 
     /** Returns null on success, else why it failed. */
-    fun act(action: String, id: Int, text: String, direction: String): String? {
+    /**
+     * Close a picture-in-picture window (Maps' minimap after navigation, a video): its own close control, else the
+     * dismiss action, else fling it onto the bottom dismiss target, else send it home.
+     */
+    private fun closePip(): String? {
+        val w = windows.firstOrNull { it.isInPictureInPictureMode } ?: return "no picture-in-picture window"
+        val root = w.root
+        val r = Rect().also { w.getBoundsInScreen(it) }
+        fun find(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            n ?: return null
+            val label = "${n.text ?: ""} ${n.contentDescription ?: ""}".lowercase()
+            if (n.isClickable && (label.contains("close") || label.contains("dismiss") || label.contains("बंद"))) return n
+            for (k in 0 until n.childCount) find(n.getChild(k))?.let { return it }
+            return null
+        }
+        find(root)?.let { if (it.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return null }
+        if (root?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS.id) == true) return null
+        val h = resources.displayMetrics.heightPixels.toFloat(); val wd = resources.displayMetrics.widthPixels.toFloat()
+        val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()); lineTo(wd / 2, h - 40f) }
+        if (dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 350)).build(), null, null)) return null
+        return if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "could not close picture-in-picture"
+    }
+
+    fun act(action: String, id: Int, text: String, direction: String, name: String = ""): String? {
         clearHighlight()
         return when (action) {
+            "global" -> {
+                val g = when (name) {
+                    "back" -> GLOBAL_ACTION_BACK; "home" -> GLOBAL_ACTION_HOME
+                    "recents" -> GLOBAL_ACTION_RECENTS; "notifications" -> GLOBAL_ACTION_NOTIFICATIONS; else -> null
+                }
+                when { g == null -> "unknown global $name"; performGlobalAction(g) -> null; else -> "$name failed" }
+            }
+            "close_pip" -> closePip()
             "back" -> if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "back failed"
             "home" -> if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "home failed"
             "tap" -> node(id)?.let { if (tap(it)) null else "tap failed" } ?: "no node $id"
@@ -246,6 +304,41 @@ class MagaA11yService : AccessibilityService() {
         val p = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
     }
+
+    // ---- screen-watching (DECISIONS 56): in auto mode or a family task, brain sees every window change ----
+
+    private fun watching() = Maga.mode == "auto" || Maga.taskId != null
+
+    private val pushScreen = Runnable {
+        if (!watching() || Maga.foreground) return@Runnable
+        sendScreen("push")
+        taskScreen()
+    }
+
+    private var lastShot = 0L
+
+    /** During a family task only: a small screenshot for the son's view ({type:'task_screen', task, jpeg}). */
+    fun taskScreen() {
+        val task = Maga.taskId ?: return
+        if (Build.VERSION.SDK_INT < 30 || SystemClock.uptimeMillis() - lastShot < 500) return
+        lastShot = SystemClock.uptimeMillis()
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(shot: ScreenshotResult) {
+                runCatching {
+                    val b = Bitmap.wrapHardwareBuffer(shot.hardwareBuffer, shot.colorSpace)!!.copy(Bitmap.Config.ARGB_8888, false)
+                    shot.hardwareBuffer.close()
+                    val k = minOf(1f, 360f / b.width)
+                    val sb = Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true)
+                    val jpg = ByteArrayOutputStream().also { sb.compress(Bitmap.CompressFormat.JPEG, 50, it) }.toByteArray()
+                    if (Maga.taskId == task) Maga.send(Maga.frame("task_screen").put("task", task).put("jpeg", Base64.encodeToString(jpg, Base64.NO_WRAP)))
+                }
+            }
+            override fun onFailure(code: Int) {}
+        })
+    }
+
+    /** After an auto step settles, the son's view gets the new screen too. */
+    fun afterStep() { if (Maga.taskId != null) pointer.postDelayed({ taskScreen() }, 700) }
 
     // ---- onboarding: the arrow inside Settings (tap 'Maga', then the switch) ----
 

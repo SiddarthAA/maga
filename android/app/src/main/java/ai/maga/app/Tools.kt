@@ -112,7 +112,8 @@ object Tools {
             }
             "read_screen" -> a11y?.sendScreen(id) ?: fail("accessibility off")
             "ui_action" -> a11y?.let {
-                val r = it.act(args.optString("action"), args.optInt("node_id", -1), args.optString("text"), args.optString("direction", "down"))
+                val r = it.act(args.optString("action"), args.optInt("node_id", -1), args.optString("text"), args.optString("direction", "down"), args.optString("name"))
+                it.afterStep()
                 if (r == null) ok(JSONObject()) else fail(r)
             } ?: fail("accessibility off")
             "highlight" -> a11y?.let {
