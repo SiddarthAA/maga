@@ -325,6 +325,9 @@ class NS:
             self.ids = [r[0] for r in rows]
             self.row = {fid: i for i, fid in enumerate(self.ids)}
             self.text = [r[1] for r in rows]
+            # what a retrieve could draw on (for the X-ray's "reads N of M tokens"); recomputed only on reload
+            self.known_facts = sum(r[8] is None for r in rows)
+            self.known_tokens = sum(_tokens(r[1]) for r in rows if r[8] is None)
             self.kind = [r[2] for r in rows]
             self.src = [r[3] for r in rows]
             self.imp = np.array([r[4] for r in rows], np.float32)
@@ -561,8 +564,10 @@ class Engine:
         out.ms = (time.perf_counter() - t0) * 1000
         out.trace = trace
         if log:  # Context X-ray: hand the record to the trace thread (~10 us here)
+            known = [(ns.known_facts, ns.known_tokens) for lb, _, ns in sources if lb != "member" and ns.ids]
             TRACE_POOL.submit(_record_trace, own, user, query, budget_tokens, out, getattr(pack, "whys", None),
-                              getattr(pack, "skipped", 0), trace.get("intent"))
+                              getattr(pack, "skipped", 0), trace.get("intent"),
+                              sum(k[0] for k in known), sum(k[1] for k in known))
         if log and self.log:
             mark(session or f"{tenant}/{user}", "context", out.ms, provider="local", items=len(out.items),
                  tokens=out.tokens, memo=trace["memo"], intent=trace.get("intent"))
@@ -1194,7 +1199,8 @@ def _action_text(user: str, meta: dict) -> str:
     return text + (f" [ref {refs}]" if refs else "") + (f" -> {res}" if isinstance(res, str) and res else "") + "."
 
 
-def _record_trace(ns: NS, user: str, query: str, budget: int, pack: ContextPack, whys, skipped: int, intent) -> None:
+def _record_trace(ns: NS, user: str, query: str, budget: int, pack: ContextPack, whys, skipped: int, intent,
+                  known_facts: int = 0, known_tokens: int = 0) -> None:
     """Runs on the trace thread. It writes through the namespace's own connection under its lock: a second
     connection's commit would bump `pragma data_version` and force a full RAM reload on the next read."""
     try:
@@ -1204,7 +1210,8 @@ def _record_trace(ns: NS, user: str, query: str, budget: int, pack: ContextPack,
             items.append({"id": f"{scope}:{fid}" if fid is not None else it.kind, "kind": it.kind, "text": it.text,
                           "score": it.score, "scope": scope, "why": (whys or [])[k] if whys and k < len(whys) else "profile"})
         rec = {"ts": time.time(), "query": query, "intent": intent or "general", "budget": budget,
-               "used_tokens": pack.tokens, "latency_ms": round(pack.ms, 3), "items": items, "skipped": int(skipped or 0)}
+               "used_tokens": pack.tokens, "latency_ms": round(pack.ms, 3), "items": items, "skipped": int(skipped or 0),
+               "known_facts": known_facts, "known_tokens": known_tokens}
         data = json.dumps(rec, ensure_ascii=False)
         with ns.lock:
             cur = ns.db.execute("insert into trace(ts, data) values(?, ?)", (rec["ts"], data))

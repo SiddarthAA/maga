@@ -257,6 +257,27 @@ def write_md(res):
           "time, which is its design."]
     (HERE / "HEAD2HEAD.md").write_text("\n".join(L) + "\n")
     print("\n".join(L))
+    lo, hh = res["locomo"], res["household"]
+    para = (f"**Head-to-head** (`bench/context/HEAD2HEAD.md`; same gpt-5.4-mini reader and gpt-5.5 judge for all). "
+            f"On LoCoMo (100 stratified questions) answer accuracy is Maga {lo['maga']['accuracy']:.0%} with "
+            f"{lo['maga']['tokens']:.0f} tokens and {lo['maga']['p50']:.0f} ms retrieval, Mem0 "
+            f"{lo['mem0@10']['accuracy']:.0%} with {lo['mem0@10']['tokens']:.0f} tokens and {lo['mem0@10']['p50']:.0f} ms "
+            f"(plus LLM calls on every write), vector top-10 {lo['vector@10']['accuracy']:.0%}, and full context "
+            f"{lo['full context']['accuracy']:.0%} with {lo['full context']['tokens']:,.0f} tokens. On the Maga household "
+            f"set: Maga {hh['maga']['accuracy']:.0%} ({hh['maga']['tokens']:.0f} tokens, {hh['maga']['leaks']} leaks), "
+            f"Mem0 {hh['mem0@10']['accuracy']:.0%} ({hh['mem0@10']['leaks']} leaks), vector {hh['vector@5']['accuracy']:.0%}, "
+            f"full context {hh['full context']['accuracy']:.0%} ({hh['full context']['tokens']:.0f} tokens). "
+            "Graphiti/Zep was not run (it needs a graph database plus several LLM calls per episode; it didn't fit the "
+            "time box on a shared 16 GB machine).")
+    cp = HERE.parents[1] / "context/research/context.md"
+    txt = cp.read_text()
+    start, end = "<!-- h2h -->", "<!-- /h2h -->"
+    block = f"{start}\n{para}\n{end}"
+    if start in txt:
+        txt = txt[:txt.index(start)] + block + txt[txt.index(end) + len(end):]
+    else:
+        txt = txt.replace("## Headline numbers", block + "\n\n## Headline numbers", 1)
+    cp.write_text(txt)
 
 
 if __name__ == "__main__":

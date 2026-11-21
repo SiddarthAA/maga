@@ -255,6 +255,12 @@ def test_context_xray_traces(tmp_path):
     assert tr[1]["items"][0]["why"] == "graph" and "Ravi" in tr[1]["items"][0]["text"]  # the contact card
     assert tr[0]["intent"] == "howto" and tr[0]["items"] == []
     assert not eng.traces("t2", "amma")  # per user, per tenant
+    # what it could have read: every live fact in her file(s), measured on reload, not estimated
+    live = eng.list("t1", "amma", limit=1000)
+    assert tr[2]["known_facts"] == len(live) and tr[2]["known_tokens"] >= tr[2]["used_tokens"] > 0
+    eng.write_sync("t1", "amma", "Amma's new phone is a Redmi.", "fact")
+    eng.retrieve_sync("t1", "amma", "phone model", 800)
+    assert eng.traces("t1", "amma", 1)[0]["known_facts"] == len(live) + 1
 
 
 def test_backend_ref_shape_without_type(tmp_path):
