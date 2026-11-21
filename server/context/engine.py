@@ -187,7 +187,7 @@ class NS:
             self.dirty, self.data_version = False, dv
             self.memo.clear()
             rows = self.db.execute("select id,text,kind,src,importance,observed,valid_from,valid_to,superseded_by,emb"
-                                   " from fact order by id").fetchall()
+                                   " from fact where superseded_by is not 0 order by id").fetchall()  # 0 = forgotten
             self.ids = [r[0] for r in rows]
             self.row = {fid: i for i, fid in enumerate(self.ids)}
             self.text = [r[1] for r in rows]
@@ -205,7 +205,7 @@ class NS:
             self.alias = defaultdict(set)
             for norm, e in self.db.execute("select norm, entity from alias"):
                 self.alias[norm].add(erow[e])
-            men = [(erow[e], self.row[f]) for e, f in self.db.execute("select entity, fact from mention")]
+            men = [(erow[e], self.row[f]) for e, f in self.db.execute("select entity, fact from mention") if f in self.row]
             self.ent_facts = defaultdict(list)
             for e, f in men:
                 self.ent_facts[e].append(f)
@@ -448,9 +448,11 @@ class Engine:
             raise ValueError("empty write")
         kw = meta.get("keywords") or ""
         kw = " ".join(kw) if isinstance(kw, list) else str(kw)
+        stable = f"{kind}:{meta['id']}" if meta.get("id") not in (None, "") else None
+        if meta.get("deleted"):
+            return self.forget(tenant, user, kind, meta["id"])
         if kind == "routine" and meta.get("kind") == "medicine":  # backend routines carry their own sub-kind
             kind = "medication"
-        stable = f"{kind}:{meta['id']}" if meta.get("id") not in (None, "") else None
         src = stable or meta.get("src") or meta.get("source")
         observed = _ts(meta.get("ts")) or time.time()
         vf, vt = _ts(meta.get("valid_from")), _ts(meta.get("valid_to"))
@@ -482,6 +484,16 @@ class Engine:
                            (self._entity(db, s), rel, self._entity(db, d), fid))
             ns.dirty = True
         return fid
+
+    def forget(self, tenant: str, user: str, kind: str, meta_id) -> int:
+        """A deleted CRUD row: its facts (every version) stop being returned. Rows stay in the file for audit;
+        `superseded_by = 0` hides them from every channel. Returns how many facts were hidden."""
+        ns = self.ns(tenant, user)
+        with ns.lock, _tx(ns.db) as db:
+            n = db.execute("update fact set superseded_by=0, valid_to=coalesce(valid_to, ?) where src=?",
+                           (time.time(), f"{kind}:{meta_id}")).rowcount
+            ns.dirty = True
+        return n
 
     @staticmethod
     def _entity(db, name: str, type_: str | None = None, aliases=(), fact: int | None = None) -> int:

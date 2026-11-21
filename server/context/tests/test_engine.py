@@ -71,3 +71,16 @@ def test_async_contract(tmp_path):
         await eng.write("t1", "amma", "Amma likes filter coffee.", "preference")
         return await eng.retrieve("t1", "amma", "coffee", 200)
     assert "coffee" in asyncio.run(go()).render()
+
+
+def test_forget_hides_every_version(tmp_path):
+    eng = seeded(tmp_path)
+    eng.write_sync("t1", "amma", "", "routine", {"id": 7, "title": "Thyroxine 50 mcg", "kind": "medicine",
+                                                   "schedule": "every morning before tea"})
+    eng.write_sync("t1", "amma", "", "routine", {"id": 7, "title": "Thyroxine 75 mcg", "kind": "medicine",
+                                                   "schedule": "every morning before tea"})
+    assert "Thyroxine" in eng.retrieve_sync("t1", "amma", "thyroxine", 400, profile=False).items[0].text
+    assert eng.forget("t1", "amma", "routine", 7) == 2
+    assert not any("Thyroxine" in i.text for i in eng.retrieve_sync("t1", "amma", "thyroxine tablet", 800, cut=0).items)
+    eng.write_sync("t1", "amma", "", "person", {"id": 1, "deleted": True})  # the write-based form
+    assert not any("98450" in i.text for i in eng.retrieve_sync("t1", "amma", "call Ravi", 800, cut=0).items)
