@@ -1175,3 +1175,40 @@ def test_family_task_cancel_stops_at_next_step(monkeypatch):
     out = asyncio.run(go())
     assert "ui_action" not in names(out) and "माँ, रवि ने यह काम रोक दिया है। कोई बात नहीं।" in out
     assert "Stopped, as you asked" in steps
+
+
+ERROR_DIALOG = {"app": "com.ubercab", "windows": [
+    {"type": "app", "title": "Uber", "nodes": [{"id": 0, "text": "Where to?"}, {"id": 1, "text": "Ride"}, {"id": 2, "text": "Account"}]},
+    {"type": "dialog", "title": "Uber", "nodes": [{"id": 30, "text": "Something went wrong"}, {"id": 31, "text": "Please try again later"},
+                                                  {"id": 32, "text": "Try again", "clickable": True}]}]}
+HEADS_UP = {"app": "com.ubercab", "windows": [
+    {"type": "app", "title": "Uber", "nodes": [{"id": 0, "text": "Where to?", "editable": True, "bounds": [40, 120, 1040, 240]},
+                                               {"id": 1, "text": "Ride"}, {"id": 2, "text": "Account"}]},
+    {"type": "system", "title": "Heads-up notification", "app": "com.android.systemui",
+     "nodes": [{"id": 40, "text": "Priya: Dadi call me", "bounds": [0, 60, 1080, 260]}]}]}
+
+
+def test_recovers_from_error_dialog_and_heads_up(monkeypatch, tmp_path):
+    monkeypatch.setenv("MAGA_AUTO_RUNS", str(tmp_path))
+    out = _auto_with(monkeypatch, [ERROR_DIALOG, HEADS_UP, CLEAR, CLEAR])
+    acts = [x.args for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    assert acts[:2] == [{"action": "tap", "node_id": 32}, {"action": "dismiss_notifications"}], acts
+    runs = list(tmp_path.glob("*.jsonl"))
+    trace = [__import__("json").loads(l) for r in runs for l in r.read_text().splitlines()]
+    assert any(r.get("blocker") == "error" for r in trace), trace
+    assert any(r.get("windows") for r in trace) and any(r.get("texts") and "action" in r for r in trace), trace
+
+
+def test_error_escalates_to_relaunch(monkeypatch, tmp_path):
+    monkeypatch.setenv("MAGA_AUTO_RUNS", str(tmp_path))
+    no_retry = {**ERROR_DIALOG, "windows": [ERROR_DIALOG["windows"][0], {**ERROR_DIALOG["windows"][1], "nodes": ERROR_DIALOG["windows"][1]["nodes"][:2]}]}
+    out = _auto_with(monkeypatch, [no_retry, no_retry, no_retry, CLEAR, CLEAR])
+    calls = [(x.name, x.args) for x in out if isinstance(x, ToolCall) and x.name in ("ui_action", "open_app")]
+    assert calls[:3] == [("ui_action", {"action": "global", "name": "back"}), ("ui_action", {"action": "global", "name": "back"}),
+                         ("open_app", {"package": "com.ubercab", "fresh": True})], calls
+
+
+def test_auto_never_ends_silently(monkeypatch, tmp_path):
+    monkeypatch.setenv("MAGA_AUTO_RUNS", str(tmp_path))
+    out = _auto_with(monkeypatch, [CLEAR, CLEAR], act={"risk": "none"})  # the step model returns no action
+    assert out[-1] == "माँ, उबर में दिक्कत आ रही है, मैंने कुछ बुक नहीं किया।", out

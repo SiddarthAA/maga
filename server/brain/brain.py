@@ -111,6 +111,7 @@ ACT = _tool("act", "Do exactly one action on the current screen.", {
     "direction": {"type": "string", "enum": ["up", "down"]},
     "package": {"type": "string", "description": "for open_app"},
     "risk": {"type": "string", "enum": ["none", "send", "payment", "booking", "delete", "permission", "irreversible"]},
+    "reason": {"type": "string", "description": "a few English words: why this action"},
     "say": S}, ("action", "risk", "say"))
 
 INSTRUCT_SYS = """You are teaching an elderly person to use their Android phone, one step at a time: they tap, you point.
@@ -709,6 +710,14 @@ WHY_PLAIN = [  # the auto loop's internal reasons, in words a son reads
 ]
 
 
+def app_label(pkg: str | None) -> str:
+    """'com.ubercab' -> 'Uber' for what she hears and the son reads."""
+    known = {"com.ubercab": "Uber", "com.olacabs.customer": "Ola", "com.rapido.passenger": "Rapido", "com.grofers.customerapp": "Blinkit",
+             "com.zeptoconsumerapp": "Zepto", "in.swiggy.android": "Swiggy", "com.android.settings": "Settings",
+             "com.google.android.youtube": "YouTube", "com.whatsapp": "WhatsApp", "com.google.android.apps.maps": "Maps"}
+    return known.get(pkg or "", next((n for _, pk, n in APPS if pk == pkg), "the app"))
+
+
 def plain_vehicle(vehicle: str, app: str) -> str:
     """'Uber Go' -> 'an Uber Go'; 'auto' -> 'an Uber auto'."""
     v = vehicle if app.lower() in vehicle.lower() else f"{app} {vehicle}"
@@ -775,6 +784,7 @@ class LLMBrain:
         self._task_of: dict[str, str] = {}  # session -> running family task id
         self._pushed: dict[str, tuple] = {}
         self._last_act: dict[str, float] = {}
+        self._trace_path: dict[str, Path] = {}
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
         self.last_task: dict[tuple, tuple] = {}  # (tenant, user) -> (goal, app) of the last guide, for 'तुम ही कर दो'
@@ -980,6 +990,19 @@ class LLMBrain:
                 await _call(on_step, f"Reminded her about {med}; not taken yet")
         else:
             await _call(on_step, f"Unknown task type '{expert}'")
+
+    def _trace(self, session: str, rec: dict) -> None:
+        """Per-step run trace for debugging auto mode: server/data/auto_runs/<session>-<start>.jsonl (gitignored)."""
+        try:
+            path = self._trace_path.get(session)
+            if not path:
+                d = Path(os.environ.get("MAGA_AUTO_RUNS") or Path(__file__).resolve().parents[1] / "data/auto_runs")
+                d.mkdir(parents=True, exist_ok=True)
+                path = self._trace_path[session] = d / f"{session}-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+            with path.open("a") as f:
+                f.write(json.dumps({"ts": time.time(), **rec}, ensure_ascii=False, default=str) + "\n")
+        except Exception as e:  # tracing must never break the run
+            log.warning("auto trace failed: %r", e)
 
     def cancel(self, session_or_task: str) -> None:
         """The son cancelled a family task (POST /v1/tasks/{id}/cancel): the running loop stops at its next step.
@@ -1517,23 +1540,38 @@ class LLMBrain:
                 await _call(on_step, "Stopped, as you asked")
                 out.update(ok=False, why="cancelled by the family")
                 return
-            recovered = 0  # observe -> recover: clear known blockers (rating sheet, Maps PiP, update/promo popups) first
+            recovered, tries = 0, {}  # observe -> recover: clear known blockers (error dialogs, rating flow, PiP, heads-up, popups)
             while (b := scr.blocker(s)) and recovered < 3:
+                b = scr.blocker(s, tries.get(b[0], 0))  # escalate per blocker: retry, then back, then a fresh app
+                tries[b[0]] = tries.get(b[0], 0) + 1
                 recovered += 1
-                call = ToolCall(_id(), "ui_action", b[2])
-                self._last_act[turn.session] = time.time()
-                yield call
-                r = await self._wait(call)
-                await _call(on_step, f"Closed {b[1]}" if r.ok else f"Tried to close {b[1]}")
-                done.append(f"closed {b[1]}")
+                if b[2] is None:  # e.g. a heads-up we couldn't dismiss: wait for it to go, then look again
+                    await asyncio.sleep(2)
+                    await _call(on_step, f"Waiting for {b[1]} to go away")
+                else:
+                    act_ = b[2]
+                    if act_.get("action") == "relaunch":  # last resort: the app fresh, then re-plan from what it shows
+                        call = ToolCall(_id(), "open_app", {"package": act_.get("package") or app or "", "fresh": True})
+                    else:
+                        call = ToolCall(_id(), "ui_action", act_)
+                    self._last_act[turn.session] = time.time()
+                    yield call
+                    r = await self._wait(call)
+                    await _call(on_step, ("Restarted the app after " + b[1]) if act_.get("action") == "relaunch" else
+                                f"Closed {b[1]}" if r.ok else f"Tried to close {b[1]}")
+                done.append(f"cleared {b[1]}")
+                self._trace(turn.session, {"step": step, "recovery": recovered, "blocker": b[0], "action": b[2],
+                                           "windows": [(w.get("type"), w.get("title"), w.get("app"), bool(w.get("pip")))
+                                                       for w in s.get("windows") or []]})
                 async for x in self._screen(steps, settle=True, session=turn.session):
                     yield x
                 s = out["screen"] = steps["screen"] = scr.flat(steps["screen"])
+                prev = None  # re-plan from the fresh screen, not a stale one
                 if s is None:
                     break
-            if s is not None and (b := scr.blocker(s)):  # 3 tries and it's still there: stop and say where it's stuck
+            if s is not None and (b := scr.blocker(s, 3)):  # 3 tries and it's still there: stop and say where it's stuck
                 hi_label = {"rating": "रेटिंग वाली स्क्रीन", "pip": "मैप्स की छोटी खिड़की", "update": "ऐप अपडेट का संदेश",
-                            "promo": "ऑफ़र वाला पॉपअप"}.get(b[0], b[1])
+                            "promo": "ऑफ़र वाला पॉपअप", "error": "ऐप में आई गड़बड़ी", "headsup": "ऊपर आया नोटिफ़िकेशन"}.get(b[0], b[1])
                 yield lines["stuck_at"].format(where=hi_label if lang_key(turn.lang) == "hi-IN" else b[1])
                 await _call(on_step, f"Stuck on {b[1]} after 3 tries; stopped. Nothing was booked or paid.")
                 out.update(ok=False, why=f"stuck on {b[1]}")
@@ -1546,11 +1584,21 @@ class LLMBrain:
             if same >= 2:
                 out["why"] = "the screen stopped changing"
                 break
-            act = await self._ask(turn.session, system, f"GOAL: {goal}\nStep {step}/{BUDGET}. Recent actions: "
+            wins = [(w.get("type"), w.get("title"), w.get("app"), bool(w.get("pip"))) for w in s.get("windows") or []]
+            log.info("auto step=%d windows=%s", step, [f"{t}:{ti}" for t, ti, _, _ in wins] or [s.get("app")])
+            try:
+                act = await self._ask(turn.session, system, f"GOAL: {goal}\nStep {step}/{BUDGET}. Recent actions: "
                                   f"{'; '.join(done[-3:]) or 'none'}"
                                   f"{' (the screen did NOT change: if a sheet, popup or dialog is in the way, dismiss it first with close, skip, not now or back)' if same else ''}\n"
-                                  f"Screen:\n{scr.render(s)}", ACT, "auto_step", model=self.strong if same else self.fast)
+                                      f"Screen:\n{scr.render(s)}", ACT, "auto_step", model=self.strong if same else self.fast)
+            except Exception as e:  # a model error is a reason, never a silent stop
+                log.warning("auto step %d model failed: %r", step, e)
+                act = {}
             a, say = act.get("action"), (act.get("say") or "").strip()
+            self._trace(turn.session, {"step": step, "app": s.get("app"), "windows": wins,
+                                       "texts": [scr.label(n)[:60] for n in s.get("nodes", []) if scr.label(n)][:20],
+                                       "clickable": [(n.get("id"), scr.label(n)[:40]) for n in s.get("nodes", []) if n.get("clickable")][:40],
+                                       "action": {k: v for k, v in act.items() if k not in ("say",)}, "same": same})
             log.info("auto step=%d app=%s nodes=%d model=%s act=%s", step, s.get("app"), len(s.get("nodes") or []),
                      self.strong if same else self.fast, {k: v for k, v in act.items() if k != "say"})
             if a in ("tap", "type", "scroll") and act.get("node_id") not in (None, ""):
@@ -1562,6 +1610,12 @@ class LLMBrain:
             if a in ("done", "ask_user") or not a:
                 if say:
                     yield say
+                elif a == "done":
+                    yield lines["auto_done"]
+                else:  # never end silently: the model gave nothing usable (or asked without words)
+                    yield lines["auto_trouble"].format(app=app_label(s.get("app") or app))
+                    await _call(on_step, f"Stopped: Maga couldn't tell what to do next on {app_label(s.get('app') or app)}. Nothing was booked or paid.")
+                log.info("auto end: %s (say=%r)", a or "no action", say)
                 out.update(ok=a == "done", why=a or "no action")
                 return
             if g := scr.gate(act, s):
@@ -1606,11 +1660,14 @@ class LLMBrain:
             self._last_act[turn.session] = time.time()
             yield call
             r = await self._wait(call)
+            self._trace(turn.session, {"step": step, "did": call.args, "result_ok": r.ok, "result": r.data})
             n = scr.node(s, act.get("node_id")) or {}
             done.append(f"{a} {scr.label(n)[:40] or act.get('package', '')} -> {'ok' if r.ok else 'failed'}")
             await _call(on_step, {"tap": "Tapped", "type": "Typed", "scroll": "Scrolled", "open_app": "Opened"}.get(a, a.capitalize())
                         + f" {act.get('text') or scr.label(n)[:40] or act.get('package', '')}".rstrip() + ("" if r.ok else " (failed)"))
         yield lines["abort"]
+        log.info("auto end: %s", out.get("why"))
+        await _call(on_step, f"Stopped: {plain_why(out.get('why', ''))}. Nothing was booked or paid.")
         what = label or f"finish \"{(turn.text or turn.native)[:60].strip(' .')}\""  # her request in English (the pivot)
         call = ToolCall(_id(), "alert_family", {"severity": "attention", "summary":
                         f"Maga couldn't {what} on {family_name(p, turn)}'s phone: {plain_why(out['why'])}. Nothing was paid or booked."})

@@ -91,21 +91,44 @@ def flat(screen: dict | None) -> dict | None:
 
 
 BLOCKERS = [  # (kind, what she'd call it, words on screen); rules first, the LLM only for what these miss
+    ("error", "a 'something went wrong' message", re.compile(r"something went wrong|an error occurred|oops|couldn'?t (load|connect)|"
+                                                          r"unable to (load|connect)|no internet|connection (error|lost)|please try again|"
+                                                          r"कुछ गड़बड़|दोबारा कोशिश", re.I)),
     ("rating", "a 'rate your driver' sheet", re.compile(r"rate your (driver|trip|ride)|how was your (trip|ride)|rate (this|the) (ride|trip)|"
-                                                       r"tip your driver|leave a tip|अपनी यात्रा को रेटिंग|रेटिंग दें", re.I)),
+                                                       r"tip your driver|leave a tip|add a tip|add a comment|leave a comment|compliment|"
+                                                       r"what (went well|could be better)|अपनी यात्रा को रेटिंग|रेटिंग दें", re.I)),
     ("update", "an 'update the app' prompt", re.compile(r"update (available|now|required)|new version (is )?available|अपडेट करें", re.I)),
     ("promo", "an offer popup", re.compile(r"limited[- ]time offer|special offer for you|exclusive offer|try .{1,20} free|subscribe now", re.I)),
 ]
-DISMISS = re.compile(r"^(skip|not now|close|later|maybe later|remind me later|dismiss|no,? thanks|×|✕|x|बाद में|छोड़ें|बंद करें)$", re.I)
+DISMISS = re.compile(r"^(skip|not now|close|later|maybe later|remind me later|dismiss|no,? thanks|done|×|✕|x|बाद में|छोड़ें|बंद करें)$", re.I)
+RETRY = re.compile(r"^(retry|try again|ok|okay|reload|दोबारा कोशिश करें|ठीक है)$", re.I)
+HEADSUP = re.compile(r"heads.?up|notification|systemui", re.I)
 
 
-def blocker(screen: dict) -> tuple[str, str, dict] | None:
-    """(kind, plain label, the ui_action that clears it) for a known blocker on screen, else None."""
+def headsup(screen: dict) -> bool:
+    """A heads-up notification (a system window) is over the app."""
+    return any(HEADSUP.search(f"{w.get('type', '')} {w.get('title', '')} {w.get('app', '')}") and not w.get("pip")
+               for w in screen.get("windows") or [] if str(w.get("type", "")).lower() != "app")
+
+
+def blocker(screen: dict, attempt: int = 0) -> tuple[str, str, dict | None] | None:
+    """(kind, plain label, the ui_action that clears it; None = just wait and look again) for a known blocker, else None.
+    attempt (0, 1, 2) escalates: an error dialog gets Retry/OK, then back, then the app relaunched fresh."""
     if screen.get("pip"):
         return "pip", "the Maps mini window", {"action": "close_pip"}
+    if headsup(screen):
+        return "headsup", "a notification on top of the screen", {"action": "dismiss_notifications"} if attempt == 0 else None
     labels = [label(n) for n in screen.get("nodes", [])]
     for kind, plain, rx in BLOCKERS:
         if any(rx.search(t) for t in labels):
-            btn = next((n for n in screen.get("nodes", []) if DISMISS.match(str(n.get("text") or n.get("desc") or "").strip())), None)
+            text = lambda n: str(n.get("text") or n.get("desc") or "").strip()
+            if kind == "error":
+                btn = next((n for n in screen.get("nodes", []) if RETRY.match(text(n))), None)
+                if attempt == 0 and btn:
+                    return kind, plain, {"action": "tap", "node_id": btn["id"]}
+                if attempt < 2:
+                    return kind, plain, {"action": "global", "name": "back"}
+                return kind, plain, {"action": "relaunch", "package": screen.get("app")}
+            btn = next((n for n in screen.get("nodes", []) if DISMISS.match(text(n))), None)
             return kind, plain, ({"action": "tap", "node_id": btn["id"]} if btn else {"action": "global", "name": "back"})
     return None
