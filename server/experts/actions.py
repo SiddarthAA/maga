@@ -2,6 +2,7 @@
 
 youtube:   {video_id, title, url, channel, duration, why, query, category, candidates, answer, citations, risk, ms}
 groceries: {app, package, items: [{item, qty}], plan: [{tool, args}], stop_at, answer, risk, ms}
+ride:      {answer, spoken, citations, risk, plan: {app, package, pickup, drop, place, vehicle, est_fare, steps: [str]}, ms}
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import asyncio
 import json
 import math
 import re
+import statistics
 import time
 from functools import lru_cache
 
@@ -17,7 +19,8 @@ from .runtime import REPO, _mine
 DEVA = re.compile(r"[ऀ-ॿ]")
 WORD = re.compile(r"[\wऀ-ॿ]+")
 HINGLISH = {"lagao", "laga", "sunao", "dikhao", "chalao", "koi", "mujhe", "kuch", "gaana", "gana", "bhajan", "khabar",
-            "samachar", "banana", "kaise", "mangwa", "mangao", "mangwao", "chahiye", "wala", "wali"}
+            "samachar", "banana", "kaise", "mangwa", "mangao", "mangwao", "chahiye", "wala", "wali", "karo", "liye",
+            "jana", "jaana", "chalna", "paas", "bulao", "bula", "ke"}
 STOP = {"likes", "like", "watches", "watch", "cooks", "from", "listens", "enjoys", "by", "and", "sung", "on", "in", "the",
         "evening", "morning", "videos", "video", "her", "his", "she", "he", "preference", "text", "especially", "old"}
 
@@ -164,4 +167,159 @@ async def groceries(card: dict, request: str, tenant=None, user=None, lang=None)
             "risk": "caution", "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
 
 
-RUNTIMES = {"youtube": youtube, "groceries": groceries}
+# --- ride ----------------------------------------------------------------------
+
+def _words(text: str) -> set[str]:
+    return set(WORD.findall(text.lower()))
+
+
+def _has(text: str, words) -> bool:
+    """Whole words for Latin ('ola' not in 'cola'), substring for Devanagari (matras split \\w)."""
+    t, toks = text.lower(), _words(text)
+    return any((w.lower() in toks or (" " in w and w.lower() in t)) if w.isascii() else w in t for w in words)
+
+
+async def places(card: dict, request: str, tenant=None, user=None) -> list[dict]:
+    """Her saved places: profile kind 'place' from the household context, else the card's file."""
+    if tenant and user:
+        from context import make_engine
+        pack = await (await asyncio.to_thread(make_engine)).retrieve(tenant, user, request, 400)
+        rows = []
+        for it in pack.items:
+            if it.kind != "place":
+                continue
+            name = re.search(r"name:\s*([^;]+)", it.text)
+            addr = re.search(r"address:\s*([^;]+)", it.text)
+            nm = (name.group(1) if name else it.text).strip()
+            rows.append({"name": nm, "address": (addr.group(1).strip() if addr else ""), "aliases": list(_words(nm))})
+        if rows:
+            return rows
+    return usual(card, user)  # same {user: [rows]} JSON shape
+
+
+def match_place(request: str, rows: list[dict]) -> dict | None:
+    def score(p):
+        s = 0
+        if _has(request, p.get("aliases") or []):
+            s += 1 if p["name"].lower() == "home" else 2  # 'घर' is generic: 'प्रिया के घर' is Priya's, not home
+        return s + _has(request, [w for w in _words(p["name"]) if len(w) > 3])
+    best = max(rows, key=score, default=None)
+    return best if best and score(best) > 0 else None
+
+
+def _km(a: dict, b: dict) -> float | None:
+    if all(k in x for x in (a, b) for k in ("lat", "lng")):
+        dlat, dlng = math.radians(b["lat"] - a["lat"]), math.radians(b["lng"] - a["lng"])
+        h = math.sin(dlat / 2) ** 2 + math.cos(math.radians(a["lat"])) * math.cos(math.radians(b["lat"])) * math.sin(dlng / 2) ** 2
+        return 6371 * 2 * math.asin(math.sqrt(h)) * 1.3  # road distance ~1.3x straight line
+    return b.get("km_from_home")
+
+
+async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour: int | None = None) -> dict:
+    t0 = time.perf_counter()
+    hindi = _hindi(request, lang)
+    g = card.get("guardrails") or {}
+    apps = card["apps"]
+    app = next((a for a, v in apps.items() if _has(request, v["words"])), card["default_app"])
+    if _has(request, g.get("red_flags") or []):
+        steps = ["alert_family(severity=critical): share her live ride with Siddarth now",
+                 "Tell her calmly to call 112 if she is in danger, and stay on the line"]
+        answer = ("मैं अभी आपकी लाइव राइड परिवार के साथ शेयर कर रहा हूँ। ख़तरा लगे तो तुरंत 112 पर कॉल कीजिए।" if hindi else
+                  "I'm sharing your live ride with the family now. If you feel in danger, call 112 right away.")
+        return {"answer": answer, "spoken": answer, "citations": [], "risk": "emergency",
+                "plan": {"app": app, "package": apps[app]["package"], "pickup": "current location", "drop": None,
+                         "place": None, "vehicle": None, "est_fare": None, "steps": steps},
+                "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
+    hour = time.localtime().tm_hour if hour is None else hour
+    late, early = card.get("night", [20, 6])
+    night = hour >= late or hour < early
+    veh = next((v for v, spec in card["vehicles"].items() if _has(request, spec["words"])), None)
+    swapped = night and veh == "auto"
+    veh = "mini" if night else (veh or "auto")
+    rows = await places(card, request, tenant, user)
+    place = match_place(request, rows)
+    home = next((p for p in rows if p["name"].lower() == "home"), None)
+    label = apps[app][veh]
+    fare = None
+    if place:
+        km = _km(home or {}, place)
+        if km:
+            v = card["vehicles"][veh]
+            est = v["base"] + v["per_km"] * km
+            fare = f"₹{int(est * 0.85 // 10 * 10)}-{int(-(-est * 1.15 // 10) * 10)}"
+    steps = [f"open_app {apps[app]['package']}"]
+    if place:
+        steps += ["Set pickup to her current location" + (f" (check it shows Home: {home['address']})" if home and place is not home else ""),
+                  f"Set drop to '{place['name']}'" + (f", {place['address']}" if place.get("address") else ""),
+                  f"Choose {label}" + (f"; read out the fare (about {fare}) and the pickup time" if fare else "; read out the fare and pickup time"),
+                  "Stop before Book: ask her 'बुक कर दूँ?' / 'Shall I book it?' and wait for her yes"]
+        if night:
+            steps.insert(1, "It's late: tell Siddarth before booking (alert_family, severity info)")
+        steps += ["After booking: share the trip (driver, car number, live location) with Siddarth",
+                  "When it arrives: check the number plate and driver photo match the app before getting in"]
+    else:
+        steps = ["Ask her where she wants to go (a saved place or an address); never guess"]
+    hp = (place.get("hi") or place["name"]) if place else None
+    vh = card["vehicles"][veh].get("hi", veh)
+    if not place:
+        answer = ("आपको कहाँ जाना है? जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ।" if hindi else
+                  "Where would you like to go? Tell me the place or address and I'll find a ride.")
+    elif hindi:
+        answer = (f"{hp} के लिए {label} देख रहा हूँ" + (f", लगभग {fare} लगेंगे" if fare else "") + "। "
+                  + ("रात हो गई है, इसलिए ऑटो की जगह कैब ठीक रहेगी, और सिद्धार्थ को बता दूँगा। " if swapped else
+                     "रात हो गई है, सिद्धार्थ को बता दूँगा। " if night else "")
+                  + "बुक करने से पहले आपसे पूछूँगा। गाड़ी आने पर नंबर प्लेट ज़रूर मिला लीजिए।")
+    else:
+        answer = (f"Looking for an {label} to {place['name']}" + (f" (about {fare})" if fare else "") + ". "
+                  + ("It's late, so a cab is safer than an auto, and I'll let Siddarth know. " if swapped else
+                     "It's late, so I'll let Siddarth know. " if night else "")
+                  + "I'll ask you before booking; when it arrives, check the number plate matches the app.")
+    return {"answer": answer, "spoken": answer, "citations": [], "risk": "caution" if night or not place else "safe",
+            "plan": {"app": app, "package": apps[app]["package"], "pickup": "current location",
+                     "drop": (place.get("address") or place["name"]) if place else None,
+                     "place": place["name"] if place else None, "vehicle": veh, "vehicle_label": label,
+                     "est_fare": fare, "steps": steps, "stop_before": "Book"},
+            "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
+
+
+async def ride_eval(card: dict) -> dict:
+    """Deterministic plan eval: expected place / vehicle / app / risk per request (card eval.cases)."""
+    from .runtime import out_dir
+    cases = [json.loads(x) for x in (REPO / card["eval"]["cases"]).read_text().splitlines() if x.strip()]
+    rows = []
+    for c in cases:
+        r = await ride(card, c["q"], user=c["user"], hour=c["hour"])
+        p = r["plan"]
+        ok = {"place": p["place"] == c["place"], "vehicle": p["vehicle"] == c["vehicle"], "app": p["app"] == c["app"],
+              "risk": r["risk"] == c["risk"],
+              "stops_before_book": not p["place"] or any(s.startswith("Stop before Book") for s in p["steps"])}
+        rows.append(dict(c, got={"place": p["place"], "vehicle": p["vehicle"], "app": p["app"], "risk": r["risk"],
+                                 "fare": p["est_fare"]}, ok=ok, ms=r["ms"]["total"], answer=r["answer"]))
+    keys = ["place", "vehicle", "app", "risk", "stops_before_book"]
+    acc = {k: sum(r["ok"][k] for r in rows) for k in keys}
+    allok = sum(all(r["ok"].values()) for r in rows)
+    n = len(rows)
+    held = [r for r in rows if r.get("held_out")]
+    held_ok = sum(all(r["ok"].values()) for r in held)
+    md = [f"# {card['title']} expert: plan eval", "",
+          f"{n} requests ({sum(bool(DEVA.search(r['q'])) for r in rows)} in Devanagari), each with the expected saved place, "
+          "vehicle, app and risk (`bench/experts/ride/eval.jsonl`); deterministic, no LLM. "
+          "Repro: `cd server && uv run python -m experts eval cards/ride.yaml`.", "",
+          f"The first {n - len(held)} were written alongside the rules (a regression check); the last {len(held)} were "
+          "written afterwards with no code change (held out).", "",
+          "| Check | Score |", "|---|---|"]
+    md += [f"| {k.replace('_', ' ')} | {acc[k]}/{n} |" for k in keys]
+    md += [f"| all fields right | {allok}/{n} |", f"| all fields right, held-out only | {held_ok}/{len(held)} |",
+           f"| plan latency, ms (median) | {statistics.median(r['ms'] for r in rows):.0f} |", "",
+           "| Request | Hour | Place | Vehicle | App | Risk | Fare | OK |", "|---|---|---|---|---|---|---|---|"]
+    md += [f"| {r['q']}{' (held out)' if r.get('held_out') else ''} | {r['hour']} | {r['got']['place']} | {r['got']['vehicle']} | {r['got']['app']} | {r['got']['risk']} | "
+           f"{r['got']['fare'] or '-'} | {'yes' if all(r['ok'].values()) else 'NO ' + ','.join(k for k, v in r['ok'].items() if not v)} |"
+           for r in rows]
+    out = out_dir(card)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "results.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    (out / "RESULTS.md").write_text("\n".join(md) + "\n")
+    return {"n": n, **acc, "all": allok, "held_out": f"{held_ok}/{len(held)}"}
+
+
+RUNTIMES = {"youtube": youtube, "groceries": groceries, "ride": ride}

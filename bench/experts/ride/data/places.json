@@ -1,8 +1,15 @@
 {
   "amma": [
-    {"place": "Home", "address": "12 Lake View Road, Indiranagar, Bengaluru"},
-    {"place": "Dr. Sharma's clinic", "address": "Sharma Clinic, 100 Feet Road, Indiranagar"},
-    {"place": "Temple", "address": "Sri Venkateswara Temple, Malleswaram"},
-    {"place": "Priya's house", "address": "Koramangala 5th Block"}
+    {"name": "Home", "hi": "घर", "address": "12 Lake View Road, Indiranagar, Bengaluru", "km_from_home": 0, "aliases": ["home", "ghar", "घर", "wapas", "वापस"]},
+    {"name": "Dr. Sharma's clinic", "hi": "डॉ. शर्मा का क्लिनिक", "address": "Sharma Clinic, 100 Feet Road, Indiranagar (near the temple)", "km_from_home": 2.5,
+     "aliases": ["doctor", "dr", "sharma", "clinic", "डॉक्टर", "डॉ", "शर्मा", "क्लिनिक", "doctor sahab", "डॉक्टर साहब"]},
+    {"name": "Temple", "hi": "मंदिर", "address": "Sri Venkateswara Temple, Malleswaram", "km_from_home": 9, "aliases": ["temple", "mandir", "मंदिर", "मन्दिर"]},
+    {"name": "Priya's house", "hi": "प्रिया का घर", "address": "Koramangala 5th Block", "km_from_home": 6, "aliases": ["priya", "pinky", "प्रिया"]}
+  ],
+  "appa": [
+    {"name": "Home", "hi": "घर", "address": "12 Lake View Road, Indiranagar, Bengaluru", "km_from_home": 0, "aliases": ["home", "ghar", "घर", "wapas", "वापस"]},
+    {"name": "Dr. Sharma's clinic", "hi": "डॉ. शर्मा का क्लिनिक", "address": "Sharma Clinic, 100 Feet Road, Indiranagar (near the temple)", "km_from_home": 2.5,
+     "aliases": ["doctor", "dr", "sharma", "clinic", "डॉक्टर", "डॉ", "शर्मा", "क्लिनिक"]},
+    {"name": "Temple", "hi": "मंदिर", "address": "Sri Venkateswara Temple, Malleswaram", "km_from_home": 9, "aliases": ["temple", "mandir", "मंदिर", "मन्दिर"]}
   ]
 }

@@ -127,3 +127,19 @@ def test_card_from_spec():
                 {**spec, "sources": [{"kind": "ftp", "ref": "x"}]}):
         with pytest.raises(ValueError):
             card_from_spec(bad)
+
+
+def test_ride_plan_stops_before_book():
+    from experts import actions
+    card = runtime.load_card("ride")
+    r = asyncio.run(actions.ride(card, "मंदिर के लिए ऑटो बुला दो", user="amma", hour=9))
+    p = r["plan"]
+    assert (p["place"], p["vehicle"], p["app"], r["risk"]) == ("Temple", "auto", "uber", "safe")
+    assert p["steps"][0] == "open_app com.ubercab" and p["est_fare"].startswith("₹")
+    assert any(s.startswith("Stop before Book") for s in p["steps"]) and not any("Book it" in s for s in p["steps"])
+    assert "मंदिर" in r["answer"] and "नंबर प्लेट" in r["answer"]
+    night = asyncio.run(actions.ride(card, "book an auto to the temple", user="amma", hour=22))
+    assert night["plan"]["vehicle"] == "mini" and night["risk"] == "caution"
+    unknown = asyncio.run(actions.ride(card, "book a cab to the railway station", user="amma", hour=10))
+    assert unknown["plan"]["place"] is None and unknown["risk"] == "caution"
+    assert asyncio.run(actions.ride(card, "I feel unsafe, wrong route", user="amma"))["risk"] == "emergency"

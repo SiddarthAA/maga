@@ -176,6 +176,12 @@ async def rejudge(card_ref: str) -> None:
 async def run(card_ref: str | dict, regen: bool = False, n: int | None = None, show: bool = True) -> list[dict]:
     card = card_ref if isinstance(card_ref, dict) else load_card(card_ref)
     out = out_dir(card)
+    if card["eval"].get("cases"):  # an action card: deterministic plan checks, no LLM judge
+        from .actions import ride_eval
+        await ride_eval(card)
+        if show:
+            print((out / "RESULTS.md").read_text())
+        return []
     out.mkdir(parents=True, exist_ok=True)
     qf = out / "eval.jsonl"
     n = n or card["eval"].get("n", 40)
