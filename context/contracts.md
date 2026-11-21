@@ -106,6 +106,13 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 - **Context X-ray:** the engine records every `retrieve()` it serves: `engine.traces(tenant, user, limit=20) -> [{id, ts, query, intent, budget, used_tokens, latency_ms, items:[{id, kind, text, score, scope, why}], skipped:int, known_facts:int, known_tokens:int}]` (`known_*` = everything this user's retrieve could have drawn on, so 'reads N of M tokens' is measured) (`why` = which signal found it: bm25 | vector | graph | recent | profile | now). Kept in the user's engine file, last 200 per user.
   - Backend: `GET /v1/tenants/{t}/users/{u}/context-traces?limit=` → that list. Web shows it per conversation turn (match by ts) and on its own page.
 
+### Maga's voice per parent (DECISIONS 54)
+
+- Per-user setting `maga_voice: "son" | "daughter"` (default `"son"`), set by the son in the web app's Care settings (`PATCH /users/{u}/settings`).
+- **Backend:** reads it at session start and on every settings change; passes `voice=maga_voice` to `tts.stream(...)` and sets `Turn.speaker = maga_voice`.
+- **Voice:** maps `son` → `ELEVENLABS_VOICE_SON` (default `george`) and `daughter` → `ELEVENLABS_VOICE_DAUGHTER` (default `alice`) when `TTS_PROVIDER=elevenlabs`; for Sarvam `son` → `rahul`, `daughter` → the best female Sarvam voice. The cache key includes the voice. A raw voice id still works.
+- **Brain** (and experts via `ask(..., speaker=)`): Maga's first-person Hindi follows `Turn.speaker` (बताता/बताती, कर रहा/रही हूँ, सकता/सकती), in model replies and every fixed line. Addressing her is unchanged (आप ले सकती हैं).
+
 ### Experts (DECISIONS 40-42)
 
 `server/experts/` (owner `experts`). An expert card (`server/experts/cards/<name>.yaml`) holds name, goal, persona, sources (wikipedia, web, youtube, user_files), tools, guardrails and eval. `uv run python -m experts build cards/health.yaml` ingests sources into the context engine under tenant `expert-<name>`, builds the eval, and scores base vs expert into `bench/experts/<name>/RESULTS.md`. Runtime: `experts.ask(name, question, tenant=None, user=None) -> answer + citations`. Brain routes in-domain questions to it; backend exposes `POST /v1/experts/{name}/ask` for the son's view.

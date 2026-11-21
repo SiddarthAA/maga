@@ -23,6 +23,7 @@ class Turn:
     lang: Lang
     ts: float
     native: str = ""
+    speaker: str = "son"  # who Maga speaks as for this parent: "son" | "daughter" (settings.maga_voice); drives Hindi self-gender
 
 
 # --- voice -------------------------------------------------------------------
