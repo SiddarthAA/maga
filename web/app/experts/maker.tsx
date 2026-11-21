@@ -30,7 +30,7 @@ const EXAMPLE = {
   may: ["Suggest meals and snacks from foods she already eats", "Explain why a food raises or steadies blood sugar", "Answer questions about portions and meal timing"],
   never: ["Change her medicines or doses", "Promise a cure or a special diet", "Ignore signs of a sugar low; it tells the family instead"],
 };
-const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "expert";
+const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24).replace(/-$/, "") || "expert";
 const detailText = (d: unknown) =>
   d && typeof d === "object" ? [(d as { title?: string }).title, (d as { chunks?: number }).chunks != null && `${(d as { chunks: number }).chunks} passages`].filter(Boolean).join(", ") : d ? String(d) : "";
 const STEP_WORDS: Record<string, (d: string) => string> = {
@@ -81,7 +81,7 @@ export function MakeExpert({ open, onOpenChange, onBuilt, result }: { open: bool
     setStartError(""); setJob(null);
     const spec = { name: slug(title), title: title.trim(), goal: goal.trim(), sources: srcs.map(({ kind, ref }) => ({ kind, ref })),
       may_do: may.map((x) => x.trim()).filter(Boolean), never: never.map((x) => x.trim()).filter(Boolean), users };
-    const r = await api<{ job: string }>("/v1/experts", "POST", { spec });
+    const r = await api<{ job: string }>("/v1/experts", "POST", spec);
     if (!r?.job) { setStartError("Couldn't start the build: the backend doesn't build experts yet, or isn't running. Try again in a minute."); return; }
     setJob({ state: "running", steps: [] });
     timer.current = setInterval(async () => {
