@@ -84,16 +84,29 @@ def test_auto_gate_stops_at_payment(monkeypatch):
 
 def test_instruct_points(monkeypatch):
     def fn(model, tools, force, msgs):
-        if force == "point":
-            done = "Font size" not in msgs[-1]["content"][0]["text"].split("Screen:")[1]
-            yield ToolCall("p", "point", {"node_id": "7", "say": "नीचे Font size दबाइए।", "hint": "यहाँ", "done": done})
-        elif "guide" in tools and len(msgs) == 1:
+        if "guide" in tools and len(msgs) == 1:
             yield ToolCall("g", "guide", {"goal": "make the text bigger"})
+        elif not tools:  # the pointing call: tag first, streamed in pieces
+            screen = msgs[-1]["content"][0]["text"].split("Screen:")[1]
+            yield from (["[POI", "NT:7:यहाँ दबाइए] नीचे Font size ", "दबाइए।"] if "Font size" in screen else ["[DONE] शाबाश अम्मा!"])
     scripted(monkeypatch, fn)
     b = B.LLMBrain()
-    b.fast, b.strong = "fast", "strong"
-    screens = iter([{"app": "settings", "nodes": [{"id": 7, "text": "Font size"}]}, {"app": "settings", "nodes": [{"id": 8, "text": "Done"}]}])
+    b.fast, b.strong, b.point_model = "fast", "strong", "fast"
+    screens = iter([{"app": "settings", "w": 1080, "h": 2400, "nodes": [{"id": 7, "text": "Font size"}]},
+                    {"app": "settings", "nodes": [{"id": 7, "text": "Font size"}]},  # she hasn't tapped yet
+                    {"app": "settings", "nodes": [{"id": 8, "text": "Large"}]}])
     out = run(b, "instruct", lambda c: ToolResult(c.id, True, next(screens) if c.name == "read_screen" else {}))
-    calls = [x for x in out if isinstance(x, ToolCall)]
-    assert [c.name for c in calls] == ["read_screen", "highlight", "read_screen"]
-    assert calls[1].args == {"node_id": "7", "hint": "यहाँ"}
+    names = [x.name if isinstance(x, ToolCall) else x for x in out]
+    # the highlight goes out before the spoken line, then we watch the screen until it changes
+    assert names == ["read_screen", "highlight", "नीचे Font size दबाइए।", "read_screen", "read_screen", "शाबाश अम्मा!"], names
+    assert out[1].args == {"node_id": 7, "hint": "यहाँ दबाइए"}
+    assert out[3].args == {"wait_for_change": True}
+
+
+def test_point_tag_and_jpeg_size():
+    assert B.point_tag("[POI") is None
+    assert B.point_tag("[POINT:#12:Font size] hi")[1:6] == ("12", None, None, "Font size", "node")
+    assert B.point_tag("[POINT:-3,40] x")[5] == "xy"
+    assert B.point_tag("नमस्ते")[0] is False
+    jpg = "/9j/4AAQSkZJRgABAQAAAQABAAD/wAARCAUAAkADASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="
+    assert B.jpeg_size(jpg) == (576, 1280)

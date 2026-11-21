@@ -45,3 +45,20 @@ Repro: `cd server && uv run --env-file ../.env python -m brain.measure 4` and `.
 - **Fast: `gpt-5.4-mini`** (routing, simple intents, guard, auto/instruct steps): ~0.7 s to first token or tool call, half of Haiku 5.5. nano is ~60 ms faster but sprinkles emoji and is the weaker router.
 - **Strong: `gpt-5.5`** (open conversation, vision, emergencies): best first token of the strong tier (961 ms). Sonnet 5.5 is the fallback (`LLM_PROVIDER=bedrock` gives Haiku 5.5 + Sonnet 5.5).
 - Gotchas handled in `brain/llm.py`: Haiku 5.5 gets `thinking: disabled`; Sonnet 5.5 rejects `thinking: disabled` (it wants `between_tools`, and doesn't think unless asked) and rejects a forced `toolChoice`, so it stays on auto; OpenAI 5.x gets the lowest `reasoning_effort` it accepts.
+
+## Instruct-mode pointing (Clicky-style, tag first)
+
+The reply starts with `[POINT:n:hint]` (element id from the merged list), `[POINT:x,y:hint]` (screenshot px, only for thin trees), `[DONE]` or `[POINT:none]`; the brain sends `highlight` the moment the tag closes, then streams the spoken line. Same 19 targets / 2 emulator screens as `bench/phone/point_test.py` (lead's ground truth), through the real instruct prompt in Hindi, n=1 per target, 2026-11-21 ~16:20 IST. Repro: `cd server && uv run --with pillow --env-file ../.env python -m brain.point_bench [models]`.
+
+| Model | Hits | Tag closed p50 | Full reply p50 |
+|---|---|---|---|
+| **gpt-5.4-mini** | **18/19** | **0.71 s** | 0.92 s |
+| gpt-5.4-nano | 18/19 | 0.62 s | 0.89 s |
+| Sonnet 5.5 | 17/19 | 0.98 s | 1.34 s |
+| gpt-5.5 | 17/19 | 1.30 s | 2.83 s |
+
+Misses: "where can I see today's date?" (all four; the date is plain text, the model points at its neighbour or answers `[DONE]`), and "how much battery is left?" (gpt-5.5 and Sonnet answer `[DONE]` and read the percentage, which is arguably right). **Pick: gpt-5.4-mini** (`LLM_POINT_MODEL` overrides). Small n, emulator screens, Hindi replies.
+
+## Connection warm-up
+
+The first OpenAI request in a process took ~1.6 s vs ~0.65 s warm (connection setup). `LLMBrain` fires a one-word request to the fast and strong models at startup. Idle gaps don't matter: first token stayed 650-720 ms after 0/8/30/60 s idle with httpx's default 5 s keep-alive.
