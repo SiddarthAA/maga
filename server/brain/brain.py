@@ -378,14 +378,15 @@ class LLMBrain:
             if g := scr.gate(act, s):
                 kind, why = g
                 target = scr.label(scr.node(s, act.get("node_id")) or {})[:40]
-                if act.get("node_id") not in (None, ""):  # ring the button she is about to approve (or press herself)
-                    call = ToolCall(_id(), "highlight", {"node_id": act["node_id"], "hint": target})
-                    yield call
-                    await self._wait(call)
-                if kind == "handover":
+                if kind == "handover":  # she presses it herself: say so, then ring it (highlight returns when she taps)
                     yield lines["handover"]
+                    if act.get("node_id") not in (None, ""):
+                        call = ToolCall(_id(), "highlight", {"node_id": act["node_id"], "hint": target})
+                        yield call
+                        await self._wait(call)
                     out.update(ok=False, why=f"handed over to her: {why}")
                     return
+                # confirm: no ring first (highlight blocks until she taps, and tapping it would press the button)
                 # the model's own question when it saw the risk; else ours, naming the button
                 q = say if act.get("risk") not in (None, "", "none") and say else lines["confirm"].format(target=target or "the button")
                 call = ToolCall(_id(), "confirm", {"question": q})

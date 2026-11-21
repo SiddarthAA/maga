@@ -80,8 +80,8 @@ def test_auto_gate_stops_at_payment(monkeypatch):
     out = run(b, "auto", device)
     names = [x.name if isinstance(x, ToolCall) else "say" for x in out]
     assert next(x for x in out if isinstance(x, ToolCall) and x.name == "ui_action").args == {"action": "tap", "node_id": 1}
-    # tap Temple, then the ₹ button is gated: ring it, ask, she says no, so it is never tapped
-    assert names == ["read_screen", "ui_action", "read_screen", "highlight", "confirm", "say"], names
+    # tap Temple, then the ₹ button is gated: ask, she says no, so it is never tapped
+    assert names == ["read_screen", "ui_action", "read_screen", "confirm", "say"], names
 
 
 def test_instruct_points(monkeypatch):
@@ -118,3 +118,18 @@ def test_point_tag_and_jpeg_size():
     assert B.point_tag("नमस्ते")[0] is False
     jpg = "/9j/4AAQSkZJRgABAQAAAQABAAD/wAARCAUAAkADASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="
     assert B.jpeg_size(jpg) == (576, 1280)
+
+
+def test_auto_hands_over_payment_app(monkeypatch):
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "3", "risk": "none", "say": ""})
+        elif "ui_task" in tools and len(msgs) == 1:
+            yield ToolCall("u", "ui_task", {"goal": "pay the electricity bill"})
+    scripted(monkeypatch, fn)
+    b = B.LLMBrain()
+    b.fast, b.strong = "fast", "strong"
+    gpay = {"app": "com.google.android.apps.nbu.paisa.user", "nodes": [{"id": 3, "text": "Pay ₹1,450", "clickable": True}]}
+    out = run(b, "auto", lambda c: ToolResult(c.id, True, gpay if c.name == "read_screen" else {}))
+    names = [x.name if isinstance(x, ToolCall) else "say" for x in out]
+    assert names == ["read_screen", "say", "highlight"], names  # never a ui_action inside a payment app
