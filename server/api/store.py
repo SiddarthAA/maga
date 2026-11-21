@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -22,7 +23,15 @@ create table if not exists tenants(id text primary key, name text not null defau
 create table if not exists users(
   tenant text not null references tenants(id), id text not null, name text not null default '',
   role text not null check(role in ('elder','guardian')), lang text not null default 'hi-IN',
-  mode text not null default 'instruct' check(mode in ('instruct','auto')), primary key(tenant, id));
+  mode text not null default 'instruct' check(mode in ('instruct','auto')), household text not null default 'home',
+  primary key(tenant, id));
+create table if not exists households(tenant text not null, id text not null, name text not null default '',
+  primary key(tenant, id));
+create table if not exists profile(
+  id integer primary key, tenant text not null, user text not null, kind text not null, data text not null);
+create table if not exists activity(
+  id integer primary key, tenant text not null, user text not null, kind text not null, text text not null,
+  ts real not null);
 create table if not exists people(
   id integer primary key, tenant text not null, user text not null, name text not null,
   relation text not null default '', phone text not null default '', aliases text not null default '[]',
@@ -42,7 +51,7 @@ create table if not exists settings(
   primary key(tenant, user, key));
 """
 
-JSON_COLS = ("aliases", "value")
+JSON_COLS = ("aliases", "value", "data")
 
 
 @contextmanager
@@ -160,6 +169,8 @@ SEED = {
         dict(name="Lakshmi", relation="neighbour", phone="+91 98860 44556", aliases=["Lakshmi aunty", "लक्ष्मी"],
              notes="Lives next door and keeps a spare key."),
     ],
+    "households": [dict(id="home", name="Home")],
+    "profile": [],  # {user, kind: medication|relation|condition|doctor|preference, data: {...}}
     "routines": [
         dict(title="Metformin 500 mg", kind="medicine", schedule="every night after dinner", details="Diabetes tablet."),
         dict(title="BP tablet", kind="medicine", schedule="every morning", details="Blood pressure tablet."),
@@ -178,6 +189,8 @@ def init() -> list[tuple[str, int]]:
     """Create tables and seed. Returns the (table, id) rows it inserted so the caller can tell the context engine."""
     with db() as c:
         c.executescript(SCHEMA)
+        if "household" not in [r[1] for r in c.execute("pragma table_info(users)")]:  # DBs from before households
+            c.execute("alter table users add column household text not null default 'home'")
     local = PATH.parent / "seed.local.json"
     raw = local.read_bytes() if local.exists() else b""
     src = f"local:{hashlib.sha1(raw).hexdigest()[:12]}" if raw else "fake"
@@ -185,17 +198,28 @@ def init() -> list[tuple[str, int]]:
         return []
     seed = SEED | (json.loads(raw) if raw else {})
     with db() as c:
-        for t in ("users", "people", "routines", "settings"):
+        for t in ("users", "people", "routines", "settings", "households", "profile"):
             c.execute(f"delete from {t} where tenant='maga'")
         c.execute("insert or ignore into tenants values('maga','Maga',?)", (time.time(),))
+    ctx = Path(os.environ.get("CONTEXT_DIR", PATH.parent / "context")) / "maga"
+    if ctx.is_dir():  # a new seed means a new family: the engine must forget the old one (reseed only, before it opens files)
+        shutil.rmtree(ctx)
+        log.warning("reseed %s: wiped %s", src, ctx)
+    for h in seed["households"]:
+        insert("households", tenant="maga", **h)
     for u in seed["users"]:
         insert("users", tenant="maga", **u)
     for user, vals in seed["settings"].items():
         set_settings("maga", user, vals)
     set_settings("maga", "", {"seed": src})
     new = [(t, insert(t, tenant="maga", user=r.get("user", "amma"), **{k: v for k, v in r.items() if k != "user"}))
-           for t in ("people", "routines") for r in seed[t]]
+           for t in ("people", "routines", "profile") for r in seed[t]]
     return new
+
+
+def log_activity(tenant: str, user: str, kind: str, text: str) -> None:
+    """What happened today, for the 8 PM summary: action | dose_taken | dose_missed | reminder | scam."""
+    insert("activity", tenant=tenant, user=user, kind=kind, text=text, ts=time.time())
 
 
 # --- alert delivery beyond the app ----------------------------------------------

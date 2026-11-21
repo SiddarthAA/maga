@@ -76,6 +76,10 @@ class StubGuard:
 class StubEngine:
     def __init__(self):
         self.written: list[tuple] = []
+        self.households: dict[tuple, list] = {}
+
+    def set_household(self, tenant, household, members):
+        self.households[(tenant, household)] = list(members)
 
     async def retrieve(self, tenant, user, query, budget_tokens=800):
         return ContextPack()

@@ -77,3 +77,33 @@ def test_local_seed_and_telegram(tmp_path, monkeypatch):
                 break
             time.sleep(0.02)
     assert sent == [{"chat_id": "42", "text": "[Maga alert] critical: chest pain"}]
+
+
+def test_households_and_profile_feed_the_engine(client):
+    engine = client.app.state.v.engine
+    hs = client.get(f"{B}/households").json()
+    assert hs[0]["id"] == "home" and {m["id"] for m in hs[0]["members"]} == {"amma", "ravi"}
+    assert engine.households[("maga", "home")] == ["amma", "ravi"]  # startup told the engine who lives together
+    client.post(f"{B}/households", json={"id": "village", "name": "Village house"})
+    client.patch(f"{B}/users/ravi", json={"household": "village"})
+    assert engine.households[("maga", "village")] == ["ravi"] and engine.households[("maga", "home")] == ["amma"]
+    assert client.delete(f"{B}/households/village").status_code == 409  # still has a member
+
+    P = f"{B}/users/amma/profile"
+    m = client.post(f"{P}/medications", json={"name": "Metformin", "dose": "500 mg", "times": ["9:00", "21:00"],
+                                              "food": "after dinner", "purpose": "diabetes"}).json()
+    assert m["data"]["times"] == ["09:00", "21:00"]
+    t, u, text, kind, meta = engine.written[-1]
+    assert kind == "medication" and meta["id"] == m["id"] and meta["dose"] == "500 mg" and "Metformin" in meta["entities"]
+    assert text == "amma takes Metformin 500 mg at 09:00, 21:00 (after dinner) for diabetes."
+    assert client.post(f"{P}/medications", json={"name": "X", "times": ["25:00"]}).status_code == 422
+    assert client.patch(f"{P}/medications/{m['id']}", json={"dose": "1000 mg"}).json()["data"]["dose"] == "1000 mg"
+    r = client.post(f"{P}/relations", json={"src": "Siddarth", "rel": "is the son of", "dst": "Amma"}).json()
+    assert engine.written[-1][3] == "relation" and engine.written[-1][4]["relations"] == [["Siddarth", "is the son of", "Amma"]]
+    for section, body in (("conditions", {"name": "diabetes"}), ("doctors", {"name": "Dr. Sharma"}),
+                          ("preferences", {"text": "likes morning bhajans"})):
+        assert client.post(f"{P}/{section}", json=body).status_code == 201
+    assert [w[3] for w in engine.written[-3:]] == ["condition", "doctor", "preference"]
+    assert len(client.get(f"{P}/medications").json()) == 1 and client.get(f"{P}/bogus").status_code == 404
+    assert client.delete(f"{P}/relations/{r['id']}").json()["ok"]
+    assert engine.written[-1][3:] == ("relation", {"id": r["id"], "deleted": True})

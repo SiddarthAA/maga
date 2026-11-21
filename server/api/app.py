@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, WebSocket
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 
 from . import store, stubs
 from .session import Session, keep_warm, warm
@@ -33,6 +33,7 @@ class UserIn(BaseModel):
     role: Literal["elder", "guardian"]
     lang: str = "hi-IN"
     mode: Literal["instruct", "auto"] = "instruct"
+    household: str = "home"
 
 
 class PersonIn(BaseModel):
@@ -62,6 +63,78 @@ class AlertIn(BaseModel):
     text: str
 
 
+class HouseholdIn(BaseModel):
+    id: str
+    name: str = ""
+
+
+# --- personal profile (contracts: 'Household and personal profile') -------------------
+
+class MedicationIn(BaseModel):
+    name: str
+    dose: str = ""
+    times: list[str] = []      # "HH:MM" 24h, local time: the reminder schedule
+    food: str = ""             # "after dinner", "before breakfast"
+    purpose: str = ""
+    prescribed_by: str = ""
+    spoken: str = ""           # how Maga says it in her language, e.g. "मेटफॉर्मिन पाँच सौ"
+
+    @field_validator("times")
+    @classmethod
+    def hhmm(cls, v):
+        for t in v:
+            h, _, m = t.partition(":")
+            if not (h.isdigit() and m.isdigit() and int(h) < 24 and int(m) < 60 and len(m) == 2):
+                raise ValueError(f"time {t!r} is not HH:MM")
+        return [f"{int(t[:t.index(':')]):02d}:{t[-2:]}" for t in v]
+
+
+class RelationIn(BaseModel):
+    src: str
+    rel: str
+    dst: str
+
+
+class ConditionIn(BaseModel):
+    name: str
+    since: str = ""
+    notes: str = ""
+
+
+class DoctorIn(BaseModel):
+    name: str
+    specialty: str = ""
+    phone: str = ""
+    clinic: str = ""
+
+
+class PreferenceIn(BaseModel):
+    text: str
+    topic: str = ""
+
+
+def _join(*parts) -> str:
+    return " ".join(p for p in parts if p).strip()
+
+
+PROFILE = {  # route section -> (engine kind, model, sentence for the engine, extra meta for its graph)
+    "medications": ("medication", MedicationIn, lambda u, d: _join(
+        f"{u} takes {d['name']} {d['dose']}".strip(), f"at {', '.join(d['times'])}" if d["times"] else "",
+        f"({d['food']})" if d["food"] else "", f"for {d['purpose']}" if d["purpose"] else "",
+        f"prescribed by {d['prescribed_by']}" if d["prescribed_by"] else "") + ".",
+        lambda d: {"entities": [d["name"]] + ([d["prescribed_by"]] if d["prescribed_by"] else [])}),
+    "relations": ("relation", RelationIn, lambda u, d: f"{d['src']} {d['rel']} {d['dst']}.",
+                  lambda d: {"entities": [d["src"], d["dst"]], "relations": [[d["src"], d["rel"], d["dst"]]]}),
+    "conditions": ("condition", ConditionIn, lambda u, d: _join(f"{u} has {d['name']}", f"since {d['since']}" if d["since"] else "",
+                                                                f"({d['notes']})" if d["notes"] else "") + ".", lambda d: {}),
+    "doctors": ("doctor", DoctorIn, lambda u, d: _join(f"{u}'s doctor is {d['name']}", d["specialty"] and f"({d['specialty']})",
+                                                       d["clinic"] and f"at {d['clinic']}", d["phone"] and f"phone {d['phone']}") + ".",
+                lambda d: {"entities": [d["name"]]}),
+    "preferences": ("preference", PreferenceIn, lambda u, d: f"{u}: {d['text']}.", lambda d: {}),
+}
+SECTION = {kind: section for section, (kind, *_) in PROFILE.items()}
+
+
 # --- memory hook: people and routines become facts in the context engine -----
 
 def person_text(user: str, p: dict) -> str:
@@ -81,10 +154,16 @@ KINDS = {"people": ("person", PersonIn, person_text), "routines": ("routine", Ro
 
 
 async def remember(table: str, row: dict):
-    kind, _, fmt = KINDS[table]
-    meta = {k: v for k, v in row.items() if k not in ("tenant", "user")}  # engine: same kind+id supersedes the old fact
+    if table == "profile":  # structured kind + meta per contracts
+        kind, _, fmt, graph = PROFILE[SECTION[row["kind"]]]
+        d = row["data"]
+        text, meta = fmt(row["user"], d), {**d, **graph(d), "id": row["id"]}
+    else:
+        kind, _, fmt = KINDS[table]
+        meta = {k: v for k, v in row.items() if k not in ("tenant", "user")}  # engine: same kind+id supersedes the old fact
+        text = fmt(row["user"], row)
     try:
-        await app.state.v.engine.write(row["tenant"], row["user"], fmt(row["user"], row), kind, meta)
+        await app.state.v.engine.write(row["tenant"], row["user"], text, kind, meta)
     except Exception:
         log.exception("context write failed for %s:%s", table, row["id"])
 
@@ -92,26 +171,42 @@ async def remember(table: str, row: dict):
 
 async def forget(table: str, row: dict):
     """Deleted row -> the engine stops returning it: engine.forget if it has one, else a superseding tombstone write."""
-    kind, e = KINDS[table][0], app.state.v.engine
+    kind, e = (row["kind"] if table == "profile" else KINDS[table][0]), app.state.v.engine
     try:
         if hasattr(e, "forget"):
             r = e.forget(row["tenant"], row["user"], kind, row["id"])
             if inspect.isawaitable(r):
                 await r
         else:
-            what = row.get("name") or row.get("title")
+            what = row.get("name") or row.get("title") or row.get("data", {}).get("name") or row["id"]
             await e.write(row["tenant"], row["user"], f"{what} was removed from {row['user']}'s {table}.", kind,
                           {"id": row["id"], "deleted": True})
     except Exception:
         log.exception("context forget failed for %s:%s", table, row["id"])
 
 
+def sync_households(tenant: str):
+    """Tell the engine who lives together (shared family memory + per-person memory), if it supports households."""
+    f = getattr(app.state.v.engine, "set_household", None)
+    if not callable(f):
+        return
+    for h in store.rows("select id from households where tenant=?", tenant):
+        members = [u["id"] for u in store.rows("select id from users where tenant=? and household=?", tenant, h["id"])]
+        try:
+            f(tenant, h["id"], members)
+        except Exception:
+            log.exception("set_household failed for %s/%s", tenant, h["id"])
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    new = store.init()  # first: a reseed wipes the engine's files before anything opens them
     app.state.v = stubs.load()
-    app.state.warm = [asyncio.create_task(warm(app.state.v)), asyncio.create_task(keep_warm(app.state.v))]
-    for table, i in store.init():
+    for t in store.rows("select id from tenants"):
+        sync_households(t["id"])
+    for table, i in new:
         await remember(table, store.one(f"select * from {table} where id=?", i))
+    app.state.warm = [asyncio.create_task(warm(app.state.v)), asyncio.create_task(keep_warm(app.state.v))]
     yield
 
 
@@ -169,6 +264,7 @@ def create_user(tenant: str, u: UserIn):
     if store.one("select id from users where tenant=? and id=?", tenant, u.id):
         raise HTTPException(409, "user exists")
     store.insert("users", tenant=tenant, **u.model_dump())
+    sync_households(tenant)
     return get_user(tenant, u.id)
 
 
@@ -181,6 +277,8 @@ def get_user(tenant: str, user: str):
 def patch_user(tenant: str, user: str, patch: dict = Body(...)):
     patch.pop("id", None)
     store.update("users", {"tenant": tenant, "id": user}, **merged(UserIn, get_user(tenant, user), patch))
+    if "household" in patch:
+        sync_households(tenant)
     return get_user(tenant, user)
 
 
@@ -325,6 +423,101 @@ def ack_alert(tenant: str, aid: int, patch: dict = Body(...)):
     must(store.one("select id from alerts where tenant=? and id=?", tenant, aid), "alert")
     store.update("alerts", {"tenant": tenant, "id": aid}, acked=int(bool(patch.get("acked", True))))
     return store.one("select * from alerts where id=?", aid)
+
+
+# --- households (who lives together) and the personal profile ---------------------------
+
+@app.get("/v1/tenants/{tenant}/households")
+def list_households(tenant: str):
+    return [h | {"members": store.rows("select id, name, role from users where tenant=? and household=?", tenant, h["id"])}
+            for h in store.rows("select * from households where tenant=? order by id", tenant)]
+
+
+@app.post("/v1/tenants/{tenant}/households", status_code=201)
+def create_household(tenant: str, h: HouseholdIn):
+    must(store.one("select id from tenants where id=?", tenant), "tenant")
+    if store.one("select id from households where tenant=? and id=?", tenant, h.id):
+        raise HTTPException(409, "household exists")
+    store.insert("households", tenant=tenant, **h.model_dump())
+    sync_households(tenant)
+    return get_household(tenant, h.id)
+
+
+@app.get("/v1/tenants/{tenant}/households/{hid}")
+def get_household(tenant: str, hid: str):
+    h = must(store.one("select * from households where tenant=? and id=?", tenant, hid), "household")
+    return h | {"members": store.rows("select id, name, role from users where tenant=? and household=?", tenant, hid)}
+
+
+@app.patch("/v1/tenants/{tenant}/households/{hid}")
+def patch_household(tenant: str, hid: str, patch: dict = Body(...)):
+    get_household(tenant, hid)
+    if "name" in patch:
+        store.update("households", {"tenant": tenant, "id": hid}, name=str(patch["name"]))
+    return get_household(tenant, hid)
+
+
+@app.delete("/v1/tenants/{tenant}/households/{hid}")
+def delete_household(tenant: str, hid: str):
+    if get_household(tenant, hid)["members"]:
+        raise HTTPException(409, "household still has members")
+    store.delete("households", tenant=tenant, id=hid)
+    return {"ok": True}
+
+
+def _section(section: str):
+    if section not in PROFILE:
+        raise HTTPException(404, f"unknown profile section {section!r}; one of {sorted(PROFILE)}")
+    return PROFILE[section]
+
+
+def _profile_row(tenant, user, section, i):
+    kind = _section(section)[0]
+    return must(store.one("select * from profile where tenant=? and user=? and kind=? and id=?", tenant, user, kind, i), kind)
+
+
+PR = "/v1/tenants/{tenant}/users/{user}/profile/{section}"
+
+
+@app.get(PR)
+def list_profile(tenant: str, user: str, section: str):
+    return store.rows("select * from profile where tenant=? and user=? and kind=? order by id", tenant, user, _section(section)[0])
+
+
+@app.post(PR, status_code=201)
+def create_profile(tenant: str, user: str, section: str, bg: BackgroundTasks, body: dict = Body(...)):
+    kind, model, *_ = _section(section)
+    get_user(tenant, user)
+    try:
+        data = model(**body).model_dump()
+    except ValidationError as e:
+        raise HTTPException(422, e.errors(include_url=False, include_context=False))
+    row = _profile_row(tenant, user, section, store.insert("profile", tenant=tenant, user=user, kind=kind, data=data))
+    bg.add_task(remember, "profile", row)
+    return row
+
+
+@app.get(PR + "/{pid}")
+def get_profile(tenant: str, user: str, section: str, pid: int):
+    return _profile_row(tenant, user, section, pid)
+
+
+@app.patch(PR + "/{pid}")
+def patch_profile(tenant: str, user: str, section: str, pid: int, bg: BackgroundTasks, patch: dict = Body(...)):
+    row = _profile_row(tenant, user, section, pid)
+    data = row["data"] | merged(_section(section)[1], row["data"], patch)
+    store.update("profile", {"tenant": tenant, "user": user, "id": pid}, data=data)
+    row = _profile_row(tenant, user, section, pid)
+    bg.add_task(remember, "profile", row)
+    return row
+
+
+@app.delete(PR + "/{pid}")
+def delete_profile(tenant: str, user: str, section: str, pid: int, bg: BackgroundTasks):
+    row = _profile_row(tenant, user, section, pid)
+    store.delete("profile", tenant=tenant, user=user, id=pid)
+    bg.add_task(forget, "profile", row)
+    return {"ok": True}
 
 
 # --- family photos: server/data/family/photos/<person>/*.jpg (gitignored) -----------
