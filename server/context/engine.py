@@ -199,6 +199,8 @@ class NS:
             self.when = np.array([r[6] if r[6] is not None else r[5] for r in rows], np.float64)
             self.until = np.array([r[7] if r[7] is not None else np.inf for r in rows], np.float64)
             self.old = np.array([r[8] is not None for r in rows], bool)
+            self.profile_rows = sorted((f for f in range(len(rows)) if self.kind[f] in PROFILE_KINDS and not self.old[f]),
+                                       key=lambda f: (-self.imp[f], PROFILE_KINDS[self.kind[f]], f))
             self.E = (np.vstack([np.frombuffer(r[9], np.float32) for r in rows]) if rows
                       else np.zeros((0, embedder().dim), np.float32))
             ents = self.db.execute("select id, name from entity order by id").fetchall()
@@ -268,7 +270,8 @@ class NS:
         x = s.copy()
         for _ in range(iters):
             x = (1 - alpha) * s + alpha * (self.PT @ x)
-        f = x[self.ne:]
+        f = x[self.ne:].copy()
+        f[dense_seeds] = 0  # the dense channel already ranks its seeds; surface what they lead to
         top = np.argpartition(-f, k)[:k] if len(f) > k else np.arange(len(f))
         return [int(i) for i in top[np.argsort(-f[top])] if f[i] > 0]
 
@@ -332,18 +335,21 @@ class Engine:
                       session: str | None = None) -> ContextPack:
         t0 = time.perf_counter()
         ns = self.ns(tenant, user)
-        ns.fresh()
         now = time.time() if now is None else now
         toks = fold(query)
         key = (tuple(toks), budget_tokens, channels, str(weights), profile, cut, k, rrf_k, priors, int(now // 60))
-        pack = ns.memo.get(key)
-        trace: dict = {"memo": pack is not None}
-        if pack is None and ns.ids:
-            pack = self._retrieve(ns, query, toks, budget_tokens, now, channels, weights or {}, profile, cut, k,
-                                  profile_tokens, rrf_k, priors, trace)
-            ns.memo[key] = pack
-            if len(ns.memo) > 16:
-                ns.memo.popitem(last=False)
+        # ponytail: one lock per namespace serializes its reads (~ms each) so a reload never swaps arrays mid-query;
+        # a read-write lock if one user ever needs parallel reads
+        with ns.lock:
+            ns.fresh()
+            pack = ns.memo.get(key)
+            trace: dict = {"memo": pack is not None}
+            if pack is None and ns.ids:
+                pack = self._retrieve(ns, query, toks, budget_tokens, now, channels, weights or {}, profile, cut, k,
+                                      profile_tokens, rrf_k, priors, trace)
+                ns.memo[key] = pack
+                if len(ns.memo) > 16:
+                    ns.memo.popitem(last=False)
         ids = pack.ids if pack else []
         pack = ContextPack(items=list(pack.items), tokens=pack.tokens) if pack else ContextPack()
         pack.ids = ids  # fact ids, parallel to items
@@ -404,8 +410,9 @@ class Engine:
         items, used, taken, ids = [], 0, set(), []
         if profile:
             cap = min(profile_tokens, budget // 4)
-            cand = [f for f in range(len(ns.ids)) if ns.kind[f] in PROFILE_KINDS and not ns.old[f] and ns.until[f] > now]
-            for f in sorted(cand, key=lambda f: (-ns.imp[f], PROFILE_KINDS[ns.kind[f]], f)):
+            for f in ns.profile_rows:
+                if ns.until[f] <= now:
+                    continue
                 n = _tokens(ns.text[f])
                 if used + n > cap:
                     break
