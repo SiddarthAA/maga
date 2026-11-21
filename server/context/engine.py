@@ -43,6 +43,9 @@ READ_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ctx-read")
 WRITE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ctx-write")  # LLM calls, off the read pool
 # prefetch gets its own thread: a retrieve running on READ_POOL that waits on an embed queued on READ_POOL could deadlock
 PREFETCH_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ctx-prefetch")
+TRACE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ctx-trace")  # X-ray records, off the read path
+TRACE_KEEP = 200
+WHY = {"bm25": "bm25", "dense": "vector", "entity": "graph", "graph": "graph", "time": "recent"}
 
 SCHEMA = """
 pragma journal_mode=wal; pragma synchronous=normal;
@@ -56,6 +59,7 @@ create table if not exists entity(id integer primary key, name text not null, ty
 create table if not exists alias(norm text not null, entity integer not null, primary key(norm, entity));
 create table if not exists mention(entity integer not null, fact integer not null, primary key(entity, fact));
 create table if not exists edge(src integer not null, rel text, dst integer not null, fact integer);
+create table if not exists trace(id integer primary key, ts real not null, data text not null);
 """
 
 IMPORTANCE = {"action": 2, "medication": 5, "person": 4, "doctor": 4, "condition": 4, "relation": 4, "routine": 4, "preference": 3,
@@ -556,6 +560,9 @@ class Engine:
         out.ids = pack.ids  # (owner, fact id), parallel to items
         out.ms = (time.perf_counter() - t0) * 1000
         out.trace = trace
+        if log:  # Context X-ray: hand the record to the trace thread (~10 us here)
+            TRACE_POOL.submit(_record_trace, own, user, query, budget_tokens, out, getattr(pack, "whys", None),
+                              getattr(pack, "skipped", 0), trace.get("intent"))
         if log and self.log:
             mark(session or f"{tenant}/{user}", "context", out.ms, provider="local", items=len(out.items),
                  tokens=out.tokens, memo=trace["memo"], intent=trace.get("intent"))
@@ -573,7 +580,7 @@ class Engine:
         if route and intent == "howto":
             trace["intent"] = "howto"
             pack = ContextPack()
-            pack.ids, pack.trace = [], dict(trace)
+            pack.ids, pack.trace, pack.whys, pack.skipped = [], dict(trace), [], 0
             return pack
         need_vec = bool({"dense", "graph", "entity"} & set(channels)) or (route and intent is None)
         fut = READ_POOL.submit(embedder().query, query) if need_vec else None
@@ -606,6 +613,7 @@ class Engine:
         trace |= {"intent": intent, "time": rng is not None, "episodic": episodic, "sources": [o for _, o, *_ in per]}
         cands = []  # (score, label, owner, ns, row)
         ent_names = []
+        found_by: dict[str, dict] = {}
         for label, owner, ns, ranked, ents in per:
             if q is not None:
                 sim = ns.E @ q
@@ -617,10 +625,15 @@ class Engine:
                     ranked["graph"] = ns.ppr(ents, ns.top(sim, 5))
             ent_names += [ns.ent_name[e] for e in ents]
             score: dict[int, float] = defaultdict(float)
+            best: dict[int, tuple[float, str]] = {}
             for ch, rows in ranked.items():
                 w = weights.get(ch, 2.0 if ch == "time" and rng else 1.0)  # an explicit "dopahar"/"kal" is a strong cue
                 for r, f in enumerate(rows):
-                    score[f] += w / (rrf_k + r + 1)
+                    c = w / (rrf_k + r + 1)
+                    score[f] += c
+                    if c > best.get(f, (0, ""))[0]:
+                        best[f] = (c, ch)
+            found_by[owner] = best
             for f in score if priors else ():
                 kind = ns.kind[f]
                 if kind in TAU:
@@ -637,12 +650,15 @@ class Engine:
         trace["search_ms"] = (t() - a) * 1000
         items, used, ids, taken = [], 0, [], set()
 
-        def add(it: ContextItem, owner: str, f: int | None, cap: int) -> bool:
+        whys = []
+
+        def add(it: ContextItem, owner: str, f: int | None, cap: int, why: str = "profile") -> bool:
             nonlocal used
             n = _tokens(it.text)
             if used + n > cap:
                 return False
             items.append(it)
+            whys.append(why)
             ids.append((owner, None if f is None else int(f)))
             used += n
             if f is not None:
@@ -652,13 +668,13 @@ class Engine:
         if route and spec.get("now"):  # "Now: Saturday 7:05 AM. Usual around now: Morning bhajans (6 am)."
             it = self._now_item(sources, now)
             if it:
-                add(it, user, None, budget)
+                add(it, user, None, budget, "now")
         if route and spec.get("actions"):  # the exact past action, with its ref (video id/url, contact, link)
             for it, owner, f in self._past_actions(per, toks, rng, q, now):
-                add(it, owner, f, budget)
+                add(it, owner, f, budget, "recent")
         if route and intent == "call":  # the person she means, phrased from her side: "Amma is your wife. Phone: ..."
             for it, owner, f in self._contact_cards(per, user, now):
-                add(it, owner, f, budget)
+                add(it, owner, f, budget, "graph")
         if profile and not (route and intent == "call" and ent_names):  # always-on block, intent-specific kinds
             # (a call to a named person gets that person first, not the whole address book)
             pk = set(spec["profile"] if route else ("medication", "person", "routine"))
@@ -683,7 +699,7 @@ class Engine:
                 if got >= recent:
                     break
                 if ns.when[f] <= now:
-                    if not add(self._item(ns, f, 1.0, compact=True), user, ns.ids[f], cap):
+                    if not add(self._item(ns, f, 1.0, compact=True), user, ns.ids[f], cap, "recent"):
                         break
                     got += 1
             trace["recent"] = got
@@ -696,14 +712,21 @@ class Engine:
                 break
             if k is None and sc < cut * top:
                 break
-            if add(self._item(ns, f, sc), owner, ns.ids[f], budget):
+            if add(self._item(ns, f, sc), owner, ns.ids[f], budget, WHY.get(found_by[owner].get(f, (0, "dense"))[1], "vector")):
                 nret += 1
             elif k is None:
                 break
         trace["pack_ms"] = (t() - a) * 1000
         pack = ContextPack(items=items, tokens=used)
-        pack.ids, pack.trace = ids, dict(trace)
+        pack.ids, pack.trace, pack.whys, pack.skipped = ids, dict(trace), whys, max(0, len(cands) - nret)
         return pack
+
+    def traces(self, tenant: str, user: str, limit: int = 20) -> list[dict]:
+        """Context X-ray: the last retrieve() packs served for this user, newest first (contracts, Round-6)."""
+        TRACE_POOL.submit(lambda: None).result()  # flush what's queued
+        ns = self.ns(tenant, user)
+        rows = ns.db.execute("select id, data from trace order by id desc limit ?", (int(limit),)).fetchall()
+        return [json.loads(d) | {"id": i} for i, d in rows]
 
     def _past_actions(self, per, toks: list[str], rng, q, now: float, k: int = 3):
         """Rank her recent actions: recency, topic (query similarity + keyword hit + named entity), the time window
@@ -1165,6 +1188,26 @@ def _action_text(user: str, meta: dict) -> str:
     refs = " ".join(f"{k}={ref[k]}" for k in ("type", "id", "url", "query", "contact_id") if ref.get(k))
     res = meta.get("result")
     return text + (f" [ref {refs}]" if refs else "") + (f" -> {res}" if isinstance(res, str) and res else "") + "."
+
+
+def _record_trace(ns: NS, user: str, query: str, budget: int, pack: ContextPack, whys, skipped: int, intent) -> None:
+    """Runs on the trace thread. It writes through the namespace's own connection under its lock: a second
+    connection's commit would bump `pragma data_version` and force a full RAM reload on the next read."""
+    try:
+        items = []
+        for k, ((owner, fid), it) in enumerate(zip(pack.ids, pack.items)):
+            scope = "personal" if owner == user else ("household" if owner.startswith("household-") else f"member:{owner}")
+            items.append({"id": f"{scope}:{fid}" if fid is not None else it.kind, "kind": it.kind, "text": it.text,
+                          "score": it.score, "scope": scope, "why": (whys or [])[k] if whys and k < len(whys) else "profile"})
+        rec = {"ts": time.time(), "query": query, "intent": intent or "general", "budget": budget,
+               "used_tokens": pack.tokens, "latency_ms": round(pack.ms, 3), "items": items, "skipped": int(skipped or 0)}
+        data = json.dumps(rec, ensure_ascii=False)
+        with ns.lock:
+            cur = ns.db.execute("insert into trace(ts, data) values(?, ?)", (rec["ts"], data))
+            if cur.lastrowid % 50 == 0:
+                ns.db.execute("delete from trace where id <= ?", (cur.lastrowid - TRACE_KEEP,))
+    except Exception as e:  # never break a turn for the X-ray
+        mark("trace", "context_trace_error", 0, error=repr(e)[:200])
 
 
 def _compact(text: str, limit: int = 300) -> str:

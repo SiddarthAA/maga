@@ -239,3 +239,19 @@ def test_dose_events_dedupe_and_read_well(tmp_path):
     apply_events(eng, "t", "amma", [{"type": "dose_taken", "medication": "Metformin", "text": "x"}], at(22, 30),
                  "extract:11")
     assert len(eng.list("t", "amma", kind="dose_event")) == 3
+
+
+def test_context_xray_traces(tmp_path):
+    eng = seeded(tmp_path)
+    eng.retrieve_sync("t1", "amma", "When do I take my sugar tablet?", 800)
+    eng.retrieve_sync("t1", "amma", "call my son", 800)
+    eng.retrieve_sync("t1", "amma", "How do I turn on WiFi?", 800)
+    eng.retrieve_sync("t1", "amma", "ignored", 800, log=False)  # internal lookups aren't recorded
+    tr = eng.traces("t1", "amma", limit=10)
+    assert [t["query"] for t in tr] == ["How do I turn on WiFi?", "call my son", "When do I take my sugar tablet?"]
+    assert tr[2]["intent"] == "medicine" and tr[2]["used_tokens"] > 0 and tr[2]["latency_ms"] > 0
+    assert {"id", "kind", "text", "score", "scope", "why"} <= set(tr[2]["items"][0])
+    assert all(i["why"] in {"bm25", "vector", "graph", "recent", "profile", "now"} for t in tr for i in t["items"])
+    assert tr[1]["items"][0]["why"] == "graph" and "Ravi" in tr[1]["items"][0]["text"]  # the contact card
+    assert tr[0]["intent"] == "howto" and tr[0]["items"] == []
+    assert not eng.traces("t2", "amma")  # per user, per tenant
