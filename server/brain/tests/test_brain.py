@@ -822,7 +822,7 @@ def test_ride_unknown_place_asks_and_night_tells_the_son(monkeypatch):
     where = FakeRide({**TEMPLE, "drop": None, "place": None, "steps": ["ask her where"]}, risk="caution", spoken="माँ, कहाँ जाना है?")
     out = _ride_run(monkeypatch, where, lambda c: ToolResult(c.id, True), text="Call a cab", native="गाड़ी बुला दो")
     assert out == ["माँ, कहाँ जाना है?"]
-    night = FakeRide({**TEMPLE, "vehicle": "mini", "vehicle_label": "Uber Go", "est_fare": "₹160",
+    night = FakeRide({**TEMPLE, "night": True, "vehicle": "mini", "vehicle_label": "Uber Go", "est_fare": "₹160",
                       "steps": ["after 8 PM: cab, tell Siddarth first", "Stop before Book"]}, risk="caution", spoken="")
     seen = iter([CHOOSE, CHOOSE])
     out = _ride_run(monkeypatch, night, lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": False}))
@@ -985,7 +985,8 @@ def test_family_task_ride_son_approves(monkeypatch):
     out, steps, _ = _task_run(monkeypatch, {"expert": "ride", "request": "x"}, dev, False, FakeRide(TEMPLE), speaker="daughter")
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
     assert "ui_action" not in seq and seq[-1] == "माँ, रवि ने अभी मना कर दिया है। कोई बात नहीं, बाद में देखेंगे।"
-    assert seq[0] == "माँ, मंदिर के लिए उबर ऑटो देख रही हूँ, लगभग ₹80 लगेंगे।"  # the expert's spoken, in the daughter's voice
+    assert seq[0] == "माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करवाई है। मैं कर देती हूँ।"  # the son's intro first (daughter voice)
+    assert seq[1] == "माँ, मंदिर के लिए उबर ऑटो देख रही हूँ, लगभग ₹80 लगेंगे।"  # then the expert's spoken
     assert "रवि से पूछ रही हूँ, माँ, एक मिनट।" in seq
 
 
@@ -1051,7 +1052,7 @@ def test_family_alerts_are_plain_english(monkeypatch):
     booked = alerts(_ride_run(monkeypatch, FakeRide(TEMPLE), dev))
     assert booked == ["Amma's Uber Auto to Temple is booked (about ₹80). Driver Ramesh Kumar car KA 01 AB 1234."] or \
         (len(booked) == 1 and booked[0].startswith("Amma's Uber Auto to Temple is booked") and "KA 01 AB 1234" in booked[0]), booked
-    night = FakeRide({**TEMPLE, "vehicle_label": "Uber Go", "steps": ["late: tell Siddarth first", "Stop before Book"]}, risk="caution", spoken="")
+    night = FakeRide({**TEMPLE, "night": True, "vehicle_label": "Uber Go", "steps": ["late: tell Siddarth first", "Stop before Book"]}, risk="caution", spoken="")
     seen = iter([CHOOSE, CHOOSE])
     n = alerts(_ride_run(monkeypatch, night, lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": False})))
     assert re.fullmatch(r"Amma asked for an Uber Go to Temple at \d{1,2}:\d\d [AP]M\. It's late, so Maga will check with her before booking\.", n[0]), n
@@ -1233,7 +1234,7 @@ PIXEL_UBER = {"app": "com.ubercab", "h": 2400, "windows": [STATUS_BAR, NAV_BAR, 
               "nodes": [{"id": 0, "text": "Where to?", "editable": True, "bounds": [40, 300, 1040, 420]}, {"id": 1, "text": "Ride"}, {"id": 2, "text": "Account"}]}]}
 PIXEL_HEADSUP = {**PIXEL_UBER, "windows": [STATUS_BAR, NAV_BAR, PIXEL_UBER["windows"][2],
                  {"type": "system", "title": "", "app": "com.android.systemui",  # untitled, like the Pixel's heads-up
-                  "nodes": [{"id": 94, "text": "Priya: Dadi call me", "bounds": [20, 90, 1060, 300]}]}]}
+                  "nodes": [{"id": 94, "text": "Priya: Dadi call me", "bounds": [20, 170, 1060, 380]}]}]}
 
 
 def test_status_and_nav_bars_are_not_heads_up(monkeypatch):
@@ -1252,3 +1253,36 @@ def test_trace_has_texts_and_labels(monkeypatch, tmp_path):
     assert "Something went wrong" in rec["texts"] and [32, "Try again"] in rec["clickable"] and rec["windows"]
     step = next(r for r in trace if "action" in r and r.get("texts"))
     assert "Where to?" in step["texts"]
+
+
+def test_pixel_privacy_chip_is_not_heads_up():
+    from brain import screen as scr_
+    chip = {"type": "system", "title": "", "app": "com.android.systemui",
+            "nodes": [{"id": 95, "text": "microphone and location in use.", "bounds": [1010, 0, 1080, 152]}]}
+    pixel = {**PIXEL_UBER, "h": 2424, "w": 1080, "windows": [STATUS_BAR, chip, NAV_BAR, PIXEL_UBER["windows"][2]]}
+    assert not scr_.headsup(pixel) and scr_.blocker(scr_.flat(pixel)) is None  # every Pixel ride got stuck on this chip
+    card = {"type": "system", "title": "", "app": "com.android.systemui",
+            "nodes": [{"id": 96, "text": "Priya: Dadi call me", "bounds": [24, 170, 1056, 380]}]}
+    assert scr_.headsup({**pixel, "windows": pixel["windows"] + [card]})
+
+
+def test_listening_after_a_where_question_and_family_ride_order(monkeypatch):
+    import sys
+    class Where:
+        async def ask(self, name, question, tenant=None, user=None):
+            return {"answer": "x", "risk": "caution", "spoken": "आपको कहाँ जाना है? जगह का नाम बता दीजिए, फिर मैं गाड़ी देखता हूँ।",
+                    "plan": {"drop": None}}
+    monkeypatch.setitem(sys.modules, "experts", Where())
+    scripted(monkeypatch, lambda *a: iter(()))
+    b = brain()
+    _go(b, "Call an auto", "ऑटो बुला दो", "auto", RIDE_ON, lambda c: ToolResult(c.id, True))
+    assert b.expects_reply("s1") is True  # the question isn't the last sentence, but a slot is pending
+    # family ride at night: the son's intro first, then the expert's line; no night line, no 'Amma asked for' alert
+    seen = iter([CHOOSE, TRIP, TRIP])
+    night_plan = FakeRide({**TEMPLE, "night": True}, risk="caution", spoken="माँ, मंदिर के लिए उबर कैब देख रहा हूँ।")
+    out, steps, asked = _task_run(monkeypatch, {"expert": "ride", "request": "book Amma a cab"},
+                                  lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {}), True, night_plan)
+    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    assert seq[0].startswith("माँ, रवि ने आपके लिए") and seq[1] == "माँ, मंदिर के लिए उबर कैब देख रहा हूँ।", seq
+    assert not any("रात हो गई" in x for x in seq if isinstance(x, str))
+    assert not any(isinstance(x, ToolCall) and x.name == "alert_family" and "asked for" in x.args["summary"] for x in out)

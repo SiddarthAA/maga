@@ -931,9 +931,12 @@ class LLMBrain:
         self._cancel.discard(turn.session)
         if task.get("id"):
             self._task_of[turn.session] = str(task["id"])
+        prev = ""
         async for x in self._mark_hindi(self._task(t, expert, task, p, lines, on_step, ask_family), p, t, {}):
             if isinstance(x, ToolCall) and x.name in ACTION_TOOLS:
                 self._pending_actions[x.id] = ((t.tenant, t.user), x)
+            if isinstance(x, str):
+                x = prev = _spaced(prev, x)  # backend joins say chunks as-is
             yield x
         if self._cancelled(turn.session):
             self._cancel.discard(turn.session)
@@ -956,8 +959,8 @@ class LLMBrain:
             if not r or not plan.get("drop"):
                 await _call(on_step, "Couldn't work out the place: please name one of her saved places")
                 return
-            yield (r.get("spoken") or lines["task_ride"].format(place=plan.get("place") or plan.get("drop")))
-            async for x in self._ride(t, r, p, lines, approve=ask_family, on_step=on_step, intro=False):
+            yield lines["task_ride"].format(place=plan.get("place") or plan.get("drop"))  # 'सिद्धार्थ ने आपके लिए…' first
+            async for x in self._ride(t, r, p, lines, approve=ask_family, on_step=on_step, intro=True):  # then the expert's line
                 yield x
         elif expert == "youtube":
             r = await ask("youtube")
@@ -1061,7 +1064,8 @@ class LLMBrain:
             if (out := ANYTAG.sub("", buf)).strip():
                 yield (last := (prev := _spaced(prev, out)))
         finally:
-            self._expect[turn.session] = _expects(last, Verdict("emergency") if em else verdict)
+            self._expect[turn.session] = _expects(last, Verdict("emergency") if em else verdict) or turn.session in self.pending \
+                or (isinstance(last, str) and "?" in last)
 
     def _user_text(self, turn: Turn, context: ContextPack, verdict: Verdict, p: dict) -> str:
         items = context.items if context else []
@@ -1465,8 +1469,14 @@ class LLMBrain:
         fare = plan.get("est_fare") or ""
         place = plan.get("place") or plan.get("drop")
         app_label = str(plan.get("app") or "Uber").capitalize()
-        night = r["risk"] == "caution" and any(re.search(r"siddarth|guardian|son|tell", st, re.I) for st in plan.get("steps") or [])
-        if intro:
+        night = bool(plan.get("night")) and not approve  # the son asked for a family task: no 'it's late, telling him' line
+        if plan.get("free_text") and not approve:  # not a saved place: say it back once and WAIT for her yes
+            q = ToolCall(_id(), "confirm", {"question": r.get("spoken") or lines["ride_guess"].format(place=place)})
+            yield q
+            if not ((a := await self._wait(q)).ok and a.data.get("confirmed")):
+                yield lines["cancelled"]
+                return
+        elif intro:
             yield r.get("spoken") or lines["ride_plan"].format(place=place, vehicle=vehicle, fare=fare)
         await _call(on_step, f"Looking for {plain_vehicle(vehicle, app_label)} to {place}" + (f", about {fare}" if fare else ""))
         if night:  # late: the guardian hears before anything is booked

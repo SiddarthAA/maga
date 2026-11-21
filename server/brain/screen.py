@@ -110,7 +110,8 @@ def headsup(screen: dict) -> bool:
     com.android.systemui windows (counting the package looped forever on the Pixel, 2026-11-22 03:09), so a system
     window counts only if its title says heads-up/notification, or it carries a text card below the status bar in the
     top half of the screen (a heads-up is ~100+ px tall; status-bar icons are short, the nav bar sits at the bottom)."""
-    h = screen.get("h") or 2400
+    h, w_ = screen.get("h") or 2400, screen.get("w") or 1080
+    top_min = max(0.06 * h, 0)  # the status bar (152 px of 2424 on the Pixel) and its privacy chip live above this
     for w in screen.get("windows") or []:
         if str(w.get("type", "")).lower() in ("app", "application") or w.get("pip"):
             continue
@@ -118,7 +119,9 @@ def headsup(screen: dict) -> bool:
             return True
         for n in (w.get("nodes") or []) if "systemui" in str(w.get("app") or "") else []:  # only the system's own cards
             b = n.get("bounds") or []
-            if n.get("text") and len(b) == 4 and b[3] - b[1] >= 100 and b[3] > 120 and b[1] < h * 0.5:
+            # a heads-up card starts BELOW the status bar, is at least half the screen wide, holds text and sits in the top
+            # half; never the 'microphone and location in use' chip [1010,0,1080,152], the clock or icons
+            if n.get("text") and len(b) == 4 and b[1] >= top_min and b[2] - b[0] >= 0.5 * w_ and b[3] - b[1] >= 80 and b[1] < h * 0.5:
                 return True
     return False
 
