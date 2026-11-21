@@ -226,3 +226,40 @@ def test_expects_reply(monkeypatch):
     assert b.expects_reply("s1") is True
     run(b, "auto", says_yes(True), text="fact", verdict=Verdict("emergency", "x"))   # on the call now
     assert b.expects_reply("s1") is False
+
+
+def test_howto_goes_straight_to_guide(monkeypatch):
+    def fn(model, tools, force, msgs):
+        assert "guide" not in tools and "ui_task" not in tools, "the conversational LLM must not decide this"
+        if force == "act":
+            yield ToolCall("a", "act", {"action": "done", "risk": "none", "say": "Wi-Fi बंद हो गया।"})
+        elif not tools:
+            yield "[POINT:1:यहाँ] Network & internet दबाइए।"
+    scripted(monkeypatch, fn)
+    seen = iter([MAGA_HOME, HOME, {**HOME, "nodes": HOME["nodes"] + [{"id": 5, "text": "Internet"}]}] + [HOME] * 20)
+    dev = lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"tapped": True})
+    t = Turn("maga", "amma", "s1", "How do I turn off WiFi in Settings?", "hi-IN", 0, "सेटिंग्स में वाईफाई कैसे बंद करूँ?")
+    b = brain()
+
+    async def go(mode):
+        return [x async for x in b.respond(t, ContextPack(), mode, Verdict("safe")) if not isinstance(x, ToolCall) or
+                b.tool_result("s1", dev(x)) or True]
+    out = asyncio.run(go("instruct"))
+    assert [x.name for x in out if isinstance(x, ToolCall)][:3] == ["read_screen", "open_app", "read_screen"], out
+    assert any(isinstance(x, ToolCall) and x.name == "highlight" for x in out)
+    out = asyncio.run(go("auto"))  # auto: the same rule goes to ui_task, which acts instead of pointing
+    assert "Wi-Fi बंद हो गया।" in out
+    assert B.phone_task(Turn("maga", "amma", "s", "Hi Maga, how are you?", "hi-IN", 0)) is None
+    assert B.phone_task(Turn("maga", "amma", "s", "Play bhajans", "hi-IN", 0, "भजन लगा दो")) is None
+    assert B.phone_task(Turn("maga", "amma", "s", "Open WhatsApp", "hi-IN", 0)) == ("com.whatsapp",)
+
+
+def test_silent_action_gets_one_line_first(monkeypatch):
+    def fn(model, tools, force, msgs):
+        if model == "fast" and len(msgs) == 1:
+            yield ToolCall("y", "play_youtube", {"query": "morning bhajan"})  # no words from the model
+        elif model == "fast":
+            yield "WRONG: nothing after the action"
+    scripted(monkeypatch, fn)
+    out = run(brain(), "auto", says_yes(True), text="Play bhajans")
+    assert out == ["भजन लगा रहा हूँ, अम्मा।", ToolCall("y", "play_youtube", {"query": "morning bhajan"})], out

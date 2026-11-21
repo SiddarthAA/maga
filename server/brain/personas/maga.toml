@@ -46,6 +46,10 @@ stuck = "कोई बात नहीं अम्मा, बाद में �
 call_confirm = "क्या मैं {name} को फ़ोन लगाऊँ, अम्मा?"
 call_declined = "ठीक है अम्मा, अभी फ़ोन नहीं लगाता।"
 opening = "चलिए {app} खोलते हैं, अम्मा।"
+play_bhajan = "भजन लगा रहा हूँ, अम्मा।"
+play_video = "अभी लगा रहा हूँ, अम्मा।"
+calling = "{name} को फ़ोन लगा रहा हूँ, अम्मा।"
+photos = "अभी photos दिखाता हूँ, अम्मा।"
 
 [lines.en-IN]
 handover = "Amma, this part is about money or a PIN, so please do it yourself. I've shown you the button."
@@ -57,3 +61,7 @@ stuck = "No problem Amma, we'll try again later."
 call_confirm = "Shall I call {name}, Amma?"
 call_declined = "Okay Amma, I won't call now."
 opening = "Let's open {app}, Amma."
+play_bhajan = "Putting on the bhajans, Amma."
+play_video = "Putting it on now, Amma."
+calling = "Calling {name}, Amma."
+photos = "Here are the photos, Amma."

@@ -158,6 +158,7 @@ APPS = [
     (r"settings?|font|\btext\b.{0,15}(bigger|larger|smaller|size)|(bigger|larger) (text|letters)|letters|brightness|wi-?fi|"
      r"bluetooth|volume|ringtone|display|dark (mode|theme)|"
      r"battery|storage|language|mobile data|airplane|torch|flashlight", "com.android.settings", "Settings"),
+    (r"\bcall\b|\bdial|phone app|कॉल", "com.google.android.dialer", "Phone"),  # last: only when nothing above matched
 ]
 
 
@@ -176,6 +177,24 @@ ASKED_CALL = re.compile(r"\b(call|ring|dial)\b|\bphone (him|her|them|[A-Z]\w+)|\
 
 def asked_to_call(turn: Turn) -> bool:
     return bool(ASKED_CALL.search(f"{turn.text}\n{turn.native}"))
+
+
+# A how-to about using the phone goes straight to the screen loop (guide / ui_task), no LLM routing: the fast model
+# answered "how do I turn off WiFi" in words 7/8 times on e2e instead of calling guide.
+HOWTO = re.compile(r"\bhow (do|can|should|would) (i|we)\b|\bhow to\b|\bshow me (how|where)\b|\bteach me\b|"
+                   r"कैसे|kaise|kese|सिखा|दिखा(ओ|इए|दो) .{0,20}(कहाँ|कैसे)", re.I)
+DO_ON_PHONE = re.compile(r"\b(open|close|turn (on|off)|switch (on|off)|enable|disable|increase|decrease|change)\b|"
+                         r"\bmake .{0,25}(bigger|larger|smaller|louder|brighter)|खोल|बंद|बड़ा|बड़े|चालू|कम कर|तेज़ कर", re.I)
+PHONE_WORDS = re.compile(r"\b(phone|mobile|screen|app|button|setting)s?\b|फ़ोन|फोन|मोबाइल|स्क्रीन", re.I)
+
+
+def phone_task(turn: Turn) -> tuple[str | None] | None:
+    """(target package or None,) if this is a how-to / do-it about the phone itself, else None."""
+    text = f"{turn.text}\n{turn.native}"
+    app = target_app(None, text)
+    if (HOWTO.search(text) and (app or PHONE_WORDS.search(text))) or (app and DO_ON_PHONE.search(text)):
+        return (app[0] if app else None,)
+    return None
 
 
 def jpeg_size(b64: str) -> tuple[int, int] | None:
@@ -213,6 +232,17 @@ def _cut(buf: str) -> int:
             continue
         cut = m.end()
     return cut
+
+
+def _doing_line(c: ToolCall, lines: dict) -> str | None:
+    if c.name == "play_youtube":
+        bhajan = re.search(r"bhajan|chalisa|aarti|kirtan|mantra|भजन|आरती", str(c.args), re.I)
+        return lines["play_bhajan" if bhajan else "play_video"]
+    if c.name == "call_contact":
+        return lines["calling"].format(name=c.args.get("name") or c.args.get("number") or "")
+    if c.name == "open_photos":
+        return lines["photos"]
+    return None
 
 
 def _expects(last, verdict: Verdict) -> bool:
@@ -359,6 +389,13 @@ class LLMBrain:
                 call = ToolCall(_id(), "alert_family", {"severity": "critical", "summary": f"Emergency: she said \"{turn.native or turn.text}\" ({verdict.reason})"})
                 yield call
                 await self._wait(call)
+            if mode in ("instruct", "auto") and verdict.risk == "safe" and (task := phone_task(turn)):
+                did.append("guide" if mode == "instruct" else "ui_task")  # rule route, like the call gate: no LLM decides
+                loop = self._instruct if mode == "instruct" else self._auto
+                async for x in loop(turn, turn.text, p, {}, task[0]):
+                    said += x if isinstance(x, str) else ""
+                    yield x
+                return
             for rnd in range(6):
                 text, calls = "", []
                 if strong:
@@ -408,6 +445,10 @@ class LLMBrain:
                             parts.append({"tool_result": (c.id, json.dumps({"ok": False, "error": "not called (she said no, or a call is already on)"}))})
                             continue
                         called = True
+                    if not text.strip() and (line := _doing_line(c, lines)):  # never a silent action: one line, then act
+                        text = line
+                        said += line
+                        yield line
                     yield c
                     r = await self._wait(c)
                     data = dict(r.data)
