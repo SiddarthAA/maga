@@ -26,6 +26,10 @@ vehicles:   # fare estimate = base + per_km x km (Bengaluru, rough, shown as a +
   auto: {words: [auto, ऑटो, rickshaw, रिक्शा], base: 30, per_km: 15, hi: ऑटो}
   mini: {words: [cab, कैब, taxi, टैक्सी, car, कार, gaadi, गाड़ी, mini, ac], base: 60, per_km: 18, hi: कैब}
 night: [20, 6]   # after 8 PM or before 6 AM: a cab (not an auto), and Siddarth hears before booking
+# any of these in her request -> a cab even if she said auto (comfort / weather / luggage)
+comfort: [knee, knees, back pain, backache, tired, weak, rain, raining, luggage, bags, suitcase, wheelchair, walker,
+          stick, घुटने, घुटना, घुटनों, कमर, पीठ, थक, कमज़ोरी, कमजोरी, बारिश, बरसात, सामान, बैग, ghutna, ghutne, kamar,
+          thak, thaki, thaka, baarish, barish, saman, samaan]
 
 # safety knowledge Maga repeats (DECISIONS 41-style inform, never act without her yes)
 safety:

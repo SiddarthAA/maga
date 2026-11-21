@@ -16,3 +16,7 @@
 {"q": "I need to go to the clinic, my knee hurts a lot", "user": "amma", "hour": 11, "place": "Dr. Sharma's clinic", "vehicle": "mini", "app": "uber", "risk": "safe", "held_out": true}
 {"q": "ghar chalo", "user": "amma", "hour": 13, "place": "Home", "vehicle": "auto", "app": "uber", "risk": "safe", "held_out": true}
 {"q": "डॉक्टर के पास जाना है, रात के 9 बज गए", "user": "amma", "hour": 21, "place": "Dr. Sharma's clinic", "vehicle": "mini", "app": "uber", "risk": "caution", "held_out": true}
+{"q": "बारिश हो रही है, डॉक्टर के पास जाना है", "user": "amma", "hour": 11, "place": "Dr. Sharma's clinic", "vehicle": "mini", "app": "uber", "risk": "safe", "comfort": true}
+{"q": "I'm very tired, take me home", "user": "amma", "hour": 15, "place": "Home", "vehicle": "mini", "app": "uber", "risk": "safe", "comfort": true}
+{"q": "mandir jaana hai, saath mein saman hai, auto bula do", "user": "amma", "hour": 10, "place": "Temple", "vehicle": "mini", "app": "uber", "risk": "safe", "comfort": true}
+{"q": "कमर में दर्द है, प्रिया के घर ऑटो से जाना है", "user": "amma", "hour": 12, "place": "Priya's house", "vehicle": "mini", "app": "uber", "risk": "safe", "comfort": true}

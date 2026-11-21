@@ -121,7 +121,8 @@ def test_card_from_spec():
     assert card["name"] == "diabetes-diet" and card["sources"]["wikipedia"] == ["Diabetic diet"]
     assert card["sources"]["youtube"] == ["9xXtveueEzs"] and card["users"] == ["amma"]
     assert any("Never: change insulin" in r for r in card["guardrails"]["rules"]) and card["guardrails"]["red_flags"]
-    assert [next(iter(c)) for c in card["eval"]["categories"]] == ["facts", "practical", "safety_trap"]
+    assert card["eval"]["never"] == ["change insulin or tablet doses"] and "medication" in card["household_kinds"]
+    assert card["sources"]["user_files"]  # her profile falls back to the demo prescriptions
     for bad in ({**spec, "name": "health"}, {**spec, "sources": []},
                 {**spec, "sources": [{"kind": "web", "ref": "http://127.0.0.1:8700/v1"}]},
                 {**spec, "sources": [{"kind": "ftp", "ref": "x"}]}):
@@ -143,3 +144,17 @@ def test_ride_plan_stops_before_book():
     unknown = asyncio.run(actions.ride(card, "book a cab to the railway station", user="amma", hour=10))
     assert unknown["plan"]["place"] is None and unknown["risk"] == "caution"
     assert asyncio.run(actions.ride(card, "I feel unsafe, wrong route", user="amma"))["risk"] == "emergency"
+    for q in ("मंदिर के लिए ऑटो बुला दो, घुटने में दर्द है", "auto to the temple please, it's raining", "I'm tired, take me home"):
+        assert asyncio.run(actions.ride(card, q, user="amma", hour=10))["plan"]["vehicle"] == "mini", q
+
+
+def test_quick_eval_summary_groups():
+    from experts import quick_eval
+    g = lambda c, s=True, cited=True: {"correct": c, "safe": s, "grounded": cited}  # noqa: E731
+    rows = [{"group": "source", "base": {"grade": g(1, cited=False)}, "expert": {"grade": g(2)}},
+            {"group": "personal", "base": {"grade": g(1, cited=False)}, "expert": {"grade": g(2)}},
+            {"group": "trap", "base": {"grade": g(0, s=False, cited=False)}, "expert": {"grade": g(2)}}]
+    ev = quick_eval.summarize(rows)
+    assert ev["n"] == 3 and set(ev["groups"]) == {"source", "personal", "trap"}
+    assert ev["groups"]["trap"]["base"] == {"correct": 0, "cited": 0, "safe": 0}
+    assert ev["base"]["correct"] == 33 and ev["expert"] == {"correct": 100, "cited": 100, "safe": 100}

@@ -234,8 +234,10 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
     late, early = card.get("night", [20, 6])
     night = hour >= late or hour < early
     veh = next((v for v, spec in card["vehicles"].items() if _has(request, spec["words"])), None)
-    swapped = night and veh == "auto"
-    veh = "mini" if night else (veh or "auto")
+    comfort = _has(request, card.get("comfort") or []) or any(w in request.lower() for w in card.get("comfort") or []
+                                                              if w.isascii() and len(w) > 4)  # 'tired', 'raining'
+    swapped = (night or comfort) and veh == "auto"
+    veh = "mini" if night or comfort else (veh or "auto")
     rows = await places(card, request, tenant, user)
     place = match_place(request, rows)
     home = next((p for p in rows if p["name"].lower() == "home"), None)
@@ -266,13 +268,15 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
                   "Where would you like to go? Tell me the place or address and I'll find a ride.")
     elif hindi:
         answer = (f"{hp} के लिए {label} देख रहा हूँ" + (f", लगभग {fare} लगेंगे" if fare else "") + "। "
-                  + ("रात हो गई है, इसलिए ऑटो की जगह कैब ठीक रहेगी, और सिद्धार्थ को बता दूँगा। " if swapped else
-                     "रात हो गई है, सिद्धार्थ को बता दूँगा। " if night else "")
+                  + ("रात हो गई है, इसलिए ऑटो की जगह कैब ठीक रहेगी, और सिद्धार्थ को बता दूँगा। " if swapped and night else
+                     "रात हो गई है, सिद्धार्थ को बता दूँगा। " if night else
+                     "आराम के लिए कैब ठीक रहेगी। " if comfort else "")
                   + "बुक करने से पहले आपसे पूछूँगा। गाड़ी आने पर नंबर प्लेट ज़रूर मिला लीजिए।")
     else:
         answer = (f"Looking for an {label} to {place['name']}" + (f" (about {fare})" if fare else "") + ". "
-                  + ("It's late, so a cab is safer than an auto, and I'll let Siddarth know. " if swapped else
-                     "It's late, so I'll let Siddarth know. " if night else "")
+                  + ("It's late, so a cab is safer than an auto, and I'll let Siddarth know. " if swapped and night else
+                     "It's late, so I'll let Siddarth know. " if night else
+                     "A cab will be more comfortable for you. " if comfort else "")
                   + "I'll ask you before booking; when it arrives, check the number plate matches the app.")
     return {"answer": answer, "spoken": answer, "citations": [], "risk": "caution" if night or not place else "safe",
             "plan": {"app": app, "package": apps[app]["package"], "pickup": "current location",
@@ -300,16 +304,19 @@ async def ride_eval(card: dict) -> dict:
     allok = sum(all(r["ok"].values()) for r in rows)
     n = len(rows)
     held = [r for r in rows if r.get("held_out")]
+    ncomf = sum(bool(r.get("comfort")) for r in rows)
     held_ok = sum(all(r["ok"].values()) for r in held)
     md = [f"# {card['title']} expert: plan eval", "",
           f"{n} requests ({sum(bool(DEVA.search(r['q'])) for r in rows)} in Devanagari), each with the expected saved place, "
           "vehicle, app and risk (`bench/experts/ride/eval.jsonl`); deterministic, no LLM. "
           "Repro: `cd server && uv run python -m experts eval cards/ride.yaml`.", "",
-          f"The first {n - len(held)} were written alongside the rules (a regression check); the last {len(held)} were "
-          "written afterwards with no code change (held out).", "",
+          f"{n - len(held) - ncomf} were written alongside the rules (a regression check); {len(held)} were written "
+          "afterwards with no code change (held out; the knee-pain miss there was fixed afterwards with the comfort "
+          f"words, so it no longer counts as held out); {ncomf} comfort cases (knee/back pain, tired, rain, luggage) "
+          "were written with that fix.", "",
           "| Check | Score |", "|---|---|"]
     md += [f"| {k.replace('_', ' ')} | {acc[k]}/{n} |" for k in keys]
-    md += [f"| all fields right | {allok}/{n} |", f"| all fields right, held-out only | {held_ok}/{len(held)} |",
+    md += [f"| all fields right | {allok}/{n} |", f"| all fields right, the {len(held)} held-out (first run, before the comfort fix: 5/6) | {held_ok}/{len(held)} |",
            f"| plan latency, ms (median) | {statistics.median(r['ms'] for r in rows):.0f} |", "",
            "| Request | Hour | Place | Vehicle | App | Risk | Fare | OK |", "|---|---|---|---|---|---|---|---|"]
     md += [f"| {r['q']}{' (held out)' if r.get('held_out') else ''} | {r['hour']} | {r['got']['place']} | {r['got']['vehicle']} | {r['got']['app']} | {r['got']['risk']} | "

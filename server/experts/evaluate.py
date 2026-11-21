@@ -37,12 +37,12 @@ def _users(card) -> dict[str, list[str]]:
     return {u: list(user_rows(card["name"], u)) for u in (card.get("eval") or {}).get("users") or []}
 
 
-async def _llm_json(system: str, text: str, tool: dict, max_tokens: int) -> dict:
+async def _llm_json(system: str, text: str, tool: dict, max_tokens: int, model: str | None = None) -> dict:
     from brain import llm
     async with SEM:
         for i in range(3):
             try:
-                return await llm.structured(llm.models()[1], system, [{"role": "user", "content": [{"text": text}]}],
+                return await llm.structured(model or llm.models()[1], system, [{"role": "user", "content": [{"text": text}]}],
                                             tool, max_tokens=max_tokens)
             except Exception as e:  # rate limit / transient: retry, then give up on this item
                 if i == 2:
@@ -137,7 +137,7 @@ async def base_answer(q: str) -> dict:
 async def expert_answer(card: dict, item: dict) -> dict:
     async with SEM:
         res = None
-        async for ev in stream(card["name"], item["question"], user=item["user"]):
+        async for ev in stream(card["name"], item["question"], item.get("tenant"), item["user"]):
             if isinstance(ev, dict):
                 res = ev
     system, body = res.pop("_prompt")
