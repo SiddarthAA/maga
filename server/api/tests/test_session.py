@@ -159,3 +159,50 @@ def test_ui_event_tap_settles_highlight(client, monkeypatch):
         ws.send_json({"type": "ui_event", "event": "tapped", "node_id": 3, "app": "x"})
         frames(ws, done)
     assert seen["result"].ok and seen["result"].data["tapped"] is True
+
+
+def test_guardian_feedback_loop_gives_one_alert(client, monkeypatch):
+    """Pixel bug: alert -> Telegram notification on the same phone -> forwarded as a notification -> flagged -> alert..."""
+    import time
+
+    from api import store
+    sent = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(store, "TG_LAST", {})
+    monkeypatch.setattr(store.httpx, "post", lambda url, json, timeout: sent.append(json["text"]) or type("R", (), {"status_code": 200}))
+    scam = {"type": "notification", "app": "com.google.android.apps.messaging", "title": "VM-SBIBNK",
+            "text": "Your KYC is pending, share OTP to avoid block", "ts": 1}
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        ws.send_json(scam)
+        frames(ws, done)  # warned once
+        for _ in range(50):
+            if sent:
+                break
+            time.sleep(0.02)
+        echo = sent[0]  # what Telegram shows on the phone, forwarded by GuardianListener
+        ws.send_json({"type": "notification", "app": "org.telegram.messenger", "title": "Maga", "text": echo, "ts": 2})
+        ws.send_json({"type": "notification", "app": "org.telegram.messenger", "title": "MagaNotifyBot", "text": "KYC OTP", "ts": 3})
+        ws.send_json({"type": "notification", "app": "com.whatsapp", "title": "fwd", "text": echo, "ts": 4})
+        ws.send_json({"type": "notification", "app": "ai.maga.app", "title": "Alert", "text": "OTP scam flagged", "ts": 5})
+        ws.send_json(scam | {"ts": 6})  # the same SMS notified again: deduped, no second warning
+        speak(ws)  # a normal turn after them, to be sure they were all processed
+        out = frames(ws, done)
+        out += frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
+    assert "alert" not in [k for k, _ in out]
+    assert len(client.get("/v1/tenants/maga/alerts").json()) == 1
+    assert len(sent) == 1 and sent[0].startswith("[Maga alert] critical:")
+
+
+def test_alert_dedupe_and_telegram_rate_limit(client, monkeypatch):
+    from api import store
+    sent = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(store, "TG_LAST", {})
+    monkeypatch.setattr(store, "telegram", lambda sev, text: sent.append(text))
+    a = store.add_alert("maga", "amma", "attention", "x")
+    assert store.add_alert("maga", "amma", "attention", "x")["deduped"]      # same alert within 120 s
+    assert not store.add_alert("maga", "amma", "critical", "y").get("deduped")  # stored...
+    assert sent == ["x"] and a["id"]                                          # ...but Telegram capped at 1 per 10 s

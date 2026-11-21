@@ -101,10 +101,27 @@ def delete(table: str, **where) -> int:
         return c.execute(f"delete from {table} where {' and '.join(f'{k}=?' for k in where)}", list(where.values())).rowcount
 
 
+MARKER = "[Maga alert]"  # every alert we send out carries this; notifications containing it are our own echo
+DEDUPE_S = 120             # same user + severity + text inside this window = the same alert
+TG_MIN_GAP_S = 10          # at most one Telegram message per user per this many seconds
+TG_LAST: dict[tuple[str, str], float] = {}
+
+
 def add_alert(tenant: str, user: str, severity: str, text: str) -> dict:
-    """Every alert (REST or session) lands here: stored for the app's poll, and pushed to Telegram if configured."""
-    i = insert("alerts", tenant=tenant, user=user, severity=severity, text=text, ts=time.time())
-    telegram(severity, text)
+    """Every alert (REST or session) lands here: stored for the app's poll, and pushed to Telegram if configured.
+    A repeat of the same alert within DEDUPE_S is not stored or sent again; the earlier row comes back with deduped=True."""
+    now = time.time()
+    dup = one("select * from alerts where tenant=? and user=? and severity=? and text=? and ts>? order by ts desc limit 1",
+              tenant, user, severity, text, now - DEDUPE_S)
+    if dup:
+        log.warning("alert deduped (same as #%s within %ss): %.80s", dup["id"], DEDUPE_S, text)
+        return dup | {"deduped": True}
+    i = insert("alerts", tenant=tenant, user=user, severity=severity, text=text, ts=now)
+    if now - TG_LAST.get((tenant, user), 0) < TG_MIN_GAP_S:
+        log.warning("telegram dropped (rate limit %ss per user): %.80s", TG_MIN_GAP_S, text)
+    else:
+        TG_LAST[(tenant, user)] = now
+        telegram(severity, text)
     return one("select * from alerts where id=?", i)
 
 
@@ -191,7 +208,7 @@ def telegram(severity: str, text: str) -> None:
     def go():
         try:
             r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage",
-                           json={"chat_id": chat, "text": f"Maga alert ({severity}): {text}"}, timeout=10)
+                           json={"chat_id": chat, "text": f"{MARKER} {severity}: {text}"}, timeout=10)
             if r.status_code != 200:
                 log.warning("telegram sendMessage -> HTTP %s", r.status_code)
         except Exception as e:  # never log the URL: it carries the token

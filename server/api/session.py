@@ -89,6 +89,15 @@ async def keep_warm(v):
             await warm(v, engine=False)
 
 
+def own_echo(n: dict) -> bool:
+    """A notification that is one of our own alerts coming back (Telegram on the same phone, or our app's own)."""
+    app, title, text = str(n.get("app", "")), str(n.get("title", "")), str(n.get("text", ""))
+    body = f"{title} {text}".lower()
+    if app == "ai.maga.app" or store.MARKER.lower() in body:
+        return True
+    return app == "org.telegram.messenger" and ("maga alert" in body or title.strip().lower() in ("maga", "maganotifybot"))
+
+
 def peak(pcm: bytes) -> int:
     a = array.array("h", pcm[: len(pcm) & ~1])
     return max(max(a), -min(a)) if a else 0
@@ -439,18 +448,24 @@ class Session:
 
     async def alert(self, severity: str, text: str) -> dict:
         a = store.add_alert(self.tenant, self.user, severity, text)
-        await self.send(type="alert", severity=severity, text=text)
+        if not a.get("deduped"):
+            await self.send(type="alert", severity=severity, text=text)
         return a
 
     # --- guardian ------------------------------------------------------------
 
     async def on_notification(self, n: dict):
         text = f"{n.get('title', '')}: {n.get('text', '')}".strip(": ")
+        if own_echo(n):
+            log.info("ignored our own alert echoing back via %s", n.get("app"))
+            return
         v = await self.check(text, "notification")
         if v.risk not in ("scam", "suspicious"):
             return
         sev = "critical" if v.risk == "scam" else "attention"
-        await self.alert(sev, f"Possible scam message to {self.user} via {n.get('app', 'unknown app')}: \"{text}\" {v.reason}".strip())
+        a = await self.alert(sev, f"Possible scam message to {self.user} via {n.get('app', 'unknown app')}: \"{text}\" {v.reason}".strip())
+        if a.get("deduped"):  # same message flagged moments ago: she has already been warned
+            return
         if self.turn_task and not self.turn_task.done():
             await asyncio.wait({self.turn_task})  # don't talk over her current answer
         self.history.append(f"Maga warned {self.user} about a scam message: {text}")

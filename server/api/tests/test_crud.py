@@ -66,6 +66,7 @@ def test_local_seed_and_telegram(tmp_path, monkeypatch):
     sent = []
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(store, "TG_LAST", {})
     monkeypatch.setattr(store.httpx, "post", lambda url, json, timeout: sent.append(json) or type("R", (), {"status_code": 200}))
     with TestClient(appmod.app) as c:
         assert [p["name"] for p in c.get(f"{B}/users/amma/people").json()] == ["Kavya"]
@@ -75,4 +76,4 @@ def test_local_seed_and_telegram(tmp_path, monkeypatch):
             if sent:
                 break
             time.sleep(0.02)
-    assert sent == [{"chat_id": "42", "text": "Maga alert (critical): chest pain"}]
+    assert sent == [{"chat_id": "42", "text": "[Maga alert] critical: chest pain"}]
