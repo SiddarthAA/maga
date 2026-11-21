@@ -2,11 +2,11 @@
 
 ## Live status (updated by lead at every check-in)
 
-**Last update:** 2026-11-21 ~8:15 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
+**Last update:** 2026-11-21 ~8:30 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
 
 | Vertical | Worktree | State | Next |
 |---|---|---|---|
-| lead | `builders-26-sidd` (main) | **Round 4: critical build (from ~8:10 PM).** Context: household (Siddarth + Amma + Appa), structured profile, intent-routed retrieval, event extraction. Proactive: medicine reminders (re-remind +10 min, guardian at +30 min) + 8 PM summary. Language auto-detect. ElevenLabs live TTS for the demo. **Experts:** card + build CLI, Health & Medicine expert inside Maga + the son's view, base-vs-expert eval; ride/finance teaser cards (DECISIONS 35-42) | Integrate, restart :8700, Pixel window 3 |
+| lead | `builders-26-sidd` (main) | **Round 4 landed (except experts):** household live on :8700 (guardian Siddarth, elders Amma + Appa with real meds/doctor/habits via gitignored seed.local.json; MAGA_GUARDIAN=Siddarth); context household + intent routing (34c0f74); reminders (remind-now trigger, +10 min re-remind, +30 min missed + Telegram) and 8 PM summary (summary-now?send=false previews it) (f68b50c); language per turn; ElevenLabs live TTS (TTS_PROVIDER=elevenlabs, 188-208 ms); brain expert routing + dose by voice; family side shows Amma/Appa meds + health & habits (4d5ca6d). Pending: experts (Health expert + eval), the doses route, rich set_household. **Before the demo: clear test alerts (they pollute the summary)** | Experts lands → restart → Pixel window 3 |
 | backend | `builders-26-sidd-backend` | **Real voice turn works server-side:** Sarvam STT, OpenAI brain, context engine, Sarvam TTS. 'रवि को फ़ोन लगाओ' gets 'रवि को phone लगा रहा हूँ, अम्मा' plus `call_contact` with the number from context. **ttfa 1.92 s warm** (STT 849 + context 2 + brain 745 + TTS 257 ms), 4.39 s cold. Cached 'हाँ माँ' plays at 800 ms; 11 tests | Warm the connections (kill the cold start), deletes into context, a 5-turn ttfa table in `bench/results/ttfa.md` |
 | experts | `builders-26-sidd-experts` | **Started 8:10 PM:** expert cards + `experts build`, Health & Medicine expert (Wikipedia/web/YouTube + prescriptions), `experts.ask`, base-vs-expert eval | Teaser cards ride/finance |
 | voice | `builders-26-sidd-voice` | **Done.** Sarvam realtime STT (English pivot plus native captions, keyterms, pause-tolerant endpointing), bulbul TTS `shubh_enhi_companion` with clause streaming and a cache; fallbacks: Polly for TTS, OpenAI gpt-transcribe + gpt-5.4-mini for STT (recovers mid-turn socket drops). STT final 0.38-0.43 s with end_of_speech (1.42 s on VAD); TTS first byte ~245 ms; ~₹4 of 500 Sarvam used | Sid picks the voice by ear (`server/data/voice_samples/*.wav`, one line in `.env`) |
@@ -35,7 +35,9 @@ This supersedes `brief.md` wherever they differ. `brief.md` still holds the prin
 2. Write `server/data/seed.local.json` with the real `users`, `people`, `routines` and `settings` (people/routine rows may carry `"user"`; settings is `{user: {k: v}}`). Changing it wipes and reseeds the maga tenant on the next backend start; alerts and consent are kept.
 3. **Delete `server/data/context/maga/`** at the same time, so the fake family leaves the context engine, then restart the backend.
 4. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` so alerts buzz the son's phone.
-5. Switch the app to the Pixel and run every demo beat 3 times.
+5. Clear test alerts (`DELETE FROM alerts` in server/data/maga.db, or reseed) so the 8 PM summary only reflects the demo day.
+6. Set `TTS_PROVIDER=elevenlabs` (+ `ELEVENLABS_VOICE_ID`) for the live demo; Sarvam stays the fallback.
+7. Switch the app to the Pixel and run every demo beat 3 times.
 
 ## The problem
 
