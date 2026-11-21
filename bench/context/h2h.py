@@ -163,6 +163,18 @@ def run():
     full = prev["locomo"]["full"]
     res["locomo"]["full context"] = full | {"p50": 0.0, "p95": 0.0, "leaks": 0, "reused": "qa_e5.json (same 100 "
                                             "questions, reader and judge; the full history doesn't depend on the engine)"}
+    household_qa(res)
+    res["ingest"] = json.load(open(LOG)) if LOG.exists() else {}
+    json.dump(res, open(OUT / "h2h.json", "w"), ensure_ascii=False, indent=1)
+    write_md(res)
+
+
+def household_qa(res=None):
+    """The Maga household set for every system (also `h2h.py household`, which updates results/h2h.json in place)."""
+    standalone = res is None
+    if standalone:
+        res = json.load(open(OUT / "h2h.json"))
+    res["household"] = {}
     # --- household (Maga's own set): asked as each member
     d = json.load(open(HERE / "data/household.json"))
     texts = {w["key"]: w.get("text") or _describe(w["user"], w["kind"], dict(w.get("meta") or {})) for w in d["writes"]}
@@ -207,9 +219,9 @@ def run():
     for name, js in hjobs.items():
         r = qa_run("household " + name, js, workers=6)
         res["household"][name] = r | {"p50": pct(hlat[name], 50), "p95": pct(hlat[name], 95), "leaks": hleak[name]}
-    res["ingest"] = json.load(open(LOG)) if LOG.exists() else {}
-    json.dump(res, open(OUT / "h2h.json", "w"), ensure_ascii=False, indent=1)
-    write_md(res)
+    if standalone:
+        json.dump(res, open(OUT / "h2h.json", "w"), ensure_ascii=False, indent=1)
+        write_md(res)
 
 
 def extract_locomo():
@@ -266,7 +278,8 @@ def run_extract():
     """Answer accuracy for our engine on the extracted LoCoMo store; merged into results/h2h.json.
     `run-extract hybrid` scores the plain hybrid ranking (no Maga intent routing/priors, top-15) instead."""
     data, pick = locomo_pick()
-    eng = Engine(WORK / f"locomox_{bench.EMB}")
+    r7 = "r7" in sys.argv  # the round-7 production engine on the richer-extraction store
+    eng = Engine(WORK / (f"locomox2_{bench.EMB}" if r7 else f"locomox_{bench.EMB}"))
     eng.extract = False
     eng.log = False
     hybrid = "hybrid" in sys.argv
@@ -279,7 +292,8 @@ def run_extract():
                               now=last.timestamp() + DAY_S, log=False, **kw)
         lat.append(p.ms)
         jobs.append((q["question"], str(q["answer"]), p.render(), p.tokens, last.strftime("%d %b %Y")))
-    name = "maga + extraction, hybrid top-15 (no routing)" if hybrid else "maga + write-time extraction"
+    name = ("maga + extraction, hybrid top-15 (no routing)" if hybrid else
+            "maga after round 7 (production retrieve, richer extraction)" if r7 else "maga + write-time extraction")
     r = qa_run("locomo " + name, jobs, workers=6)
     res = json.load(open(OUT / "h2h.json"))
     res["locomo"][name] = r | {"p50": pct(lat, 50), "p95": pct(lat, 95), "leaks": 0}
@@ -373,6 +387,61 @@ def heldout():
     print(json.dumps({k: (round(v["accuracy"], 3), round(v["tokens"]), round(v["p50"], 1)) for k, v in S.items()}))
 
 
+def round7_section() -> list[str]:
+    """Round 7: try to beat Mem0 on LoCoMo honestly (dev conversations 0-3 for tuning, 4-9 held out)."""
+    H = json.load(open(OUT / "h2h_heldout.json"))
+    D = json.load(open(OUT / "h2h_dev.json"))
+    S = H["systems"]
+    cats = ["single-hop", "multi-hop", "temporal", "open-domain"]
+    L = ["", "## Round 7: can we beat Mem0 on LoCoMo? (held-out protocol)", "",
+         f"Tuning used only LoCoMo conversations 0-3 (160 stratified dev questions). The report below is "
+         f"**{H['n']} stratified questions from conversations 4-9**, which were never looked at while tuning. Mem0 was "
+         "re-run on exactly these questions. Reader gpt-5.4-mini, judge gpt-5.5, for every system. 'maga' is the "
+         "engine's **production** `retrieve()` (what Maga calls, default arguments, budget 800) over the store our "
+         "production write path builds (raw turns + the background gpt-5.4-mini extraction, one call per 12 turns: "
+         "625 calls for LoCoMo-10, the same as Mem0's 625 add calls).", "",
+         "### Held-out result", "",
+         "| system | accuracy | " + " | ".join(cats) + " | tokens / query | retrieval p50 ms | network at read time |",
+         "|---|---|" + "---|" * len(cats) + "---|---|---|"]
+    for name, r in S.items():
+        L.append(f"| {name} | **{r['accuracy']:.1%}** | " + " | ".join(f"{r['by_cat'].get(c, 0):.2f}" for c in cats)
+                 + f" | {r['tokens']:.0f} | {r['p50']:.1f} | {'yes (embedding API)' if 'mem0' in name else 'no'} |")
+    m, o = S["mem0@10"], S["maga (production retrieve)"]
+    L += ["", f"**Result: we did not beat Mem0.** On the held-out set Mem0 leads by {100 * (m['accuracy'] - o['accuracy']):.0f} "
+          f"points ({m['accuracy']:.1%} vs {o['accuracy']:.1%}). It is ahead in every category, most on temporal and "
+          f"multi-hop. We are {o['p50']:.0f} ms vs {m['p50']:.0f} ms at read time with no network call, and beat plain "
+          f"vector search by {100 * (o['accuracy'] - S['vector@10']['accuracy']):.0f} points. On the original 100-question "
+          "set the production engine went from 38% to 49% (Mem0 57%, full context 52%).", "",
+          "Targets: LoCoMo held-out > Mem0 **missed**; household >= 92% with 0 leaks **met** (see the household "
+          "table); retrieval p50 <= 50 ms with no network at read time **met**; write-time LLM calls <= Mem0's **met** "
+          "(625 vs Mem0's 625 add calls, each at least one LLM call).", "",
+          "### What changed (dev accuracy, one step at a time; n=160, noise about +-4 points)", "",
+          "| step | dev accuracy | " + " | ".join(cats) + " | tokens |", "|---|---|" + "---|" * len(cats) + "---|"]
+    steps = [("A0 production (routed)", "before: the round-6 production pack"),
+             ("B5 + past events not penalized", "open questions use hybrid top-k; recency only on recency cues; past events not penalised"),
+             ("C5 C4 + profile = curated rows only", "+ year-aware dates ('in July 2022'), the year on dated items, the always-on profile from curated rows only"),
+             ("E1 C5 + richer extraction (up to 10 facts per call)", "+ richer write-time extraction (up to 10 facts per call, same call count)"),
+             ("F1 production defaults (E6 baked in)", "+ top 35 by fused rank, entity/graph expansion x1.5, extracted facts x1.3 (production defaults)"),
+             ("mem0", "Mem0 on the same dev questions")]
+    for key, label in steps:
+        if key in D:
+            r = D[key]
+            L.append(f"| {label} | {r['accuracy']:.1%} | " + " | ".join(f"{r['by_cat'].get(c, 0):.2f}" for c in cats)
+                     + f" | {r['tokens']:.0f} |")
+    L += ["", "Tried and dropped on dev: turning all priors off (-7), a date boost for 'when' questions (no gain), "
+          "channel re-weighting beyond entity/graph (within noise). A local cross-encoder reranker (ms-marco-MiniLM-L-6 "
+          "int8) took 58 ms for 30 pairs on this CPU, over the 50 ms read budget, so it was not added.", "",
+          "Why Mem0 still leads (our reading, not measured): its extraction rewrites every exchange into memories with "
+          "resolved absolute dates and consolidates updates across sessions, so temporal and multi-hop questions "
+          "find one clean sentence. Our store keeps raw turns plus extracted facts, and the reader has to do more "
+          "of the joining. Dev (53%) and held-out (45%) also differ by more than the noise, so some of the dev gains "
+          "did not transfer.", "",
+          "Production impact on Maga (all unchanged or better): household 92% answer accuracy with 0 leaks, "
+          "relations 12/12, adversarial 23/23, Maga-CM recall 0.99 at budget 800 (now ~560 tokens, up from ~430), "
+          "episodic 1.00.", "", "---", "", "## Earlier rounds (100-question LoCoMo sample, all conversations)"]
+    return L
+
+
 PRICE_IN = float(os.environ.get("H2H_PRICE_IN", "0.40"))  # $/1M input tokens for the answer model (assumption, see md)
 PRICE_OUT = float(os.environ.get("H2H_PRICE_OUT", "1.60"))  # $/1M output tokens (assumption)
 CALL_IN, CALL_OUT = 1000, 300  # rough tokens per write-time extraction call (12 turns + instructions in, facts out)
@@ -458,6 +527,9 @@ def write_md(res):
           "mention of the other elder's medicines when the question doesn't name them.",
           "- LoCoMo memories for our engine are raw turns (no extraction); Mem0 extracts facts with an LLM at write "
           "time, which is its design."]
+    L = round7_section() + L[1:] if (OUT / "h2h_heldout.json").exists() else L
+    if (OUT / "h2h_heldout.json").exists():
+        L = ["# Head-to-head: Maga's context engine vs Mem0, vector RAG and full context", ""] + L
     (HERE / "HEAD2HEAD.md").write_text("\n".join(L) + "\n")
     print("\n".join(L))
     lo, hh = res["locomo"], res["household"]
@@ -476,6 +548,13 @@ def write_md(res):
             f"full context {hh['full context']['accuracy']:.0%} ({hh['full context']['tokens']:.0f} tokens). "
             "Graphiti/Zep was not run (it needs a graph database plus several LLM calls per episode; it didn't fit the "
             "time box on a shared 16 GB machine).")
+    if (OUT / "h2h_heldout.json").exists():
+        HS = json.load(open(OUT / "h2h_heldout.json"))["systems"]
+        para += (f" **Round 7 (held-out protocol: tuned on conversations 0-3, reported on 320 questions from 4-9):** the "
+                 f"production retrieve reaches {HS['maga (production retrieve)']['accuracy']:.0%} vs Mem0 "
+                 f"{HS['mem0@10']['accuracy']:.0%} and vector {HS['vector@10']['accuracy']:.0%}, so Mem0 still leads by "
+                 "about 10 points on LoCoMo; we keep the household lead (92%, 0 leaks), 12 ms local reads, and the same "
+                 "write-time call budget.")
     cp = HERE.parents[1] / "context/research/context.md"
     txt = cp.read_text()
     start, end = "<!-- h2h -->", "<!-- /h2h -->"
@@ -489,5 +568,5 @@ def write_md(res):
 
 if __name__ == "__main__":
     {"ingest": ingest, "run": run, "extract": extract_locomo, "run-extract": run_extract, "dev": dev,
-     "heldout": heldout,
+     "heldout": heldout, "household": lambda: household_qa(),
      "md": lambda: write_md(json.load(open(OUT / "h2h.json")))}[sys.argv[1]]()

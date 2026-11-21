@@ -697,7 +697,7 @@ class Engine:
         kinds = spec.get("kinds") if route else None
         if kinds:  # orient, don't filter: "call the person who has my spare key" needs the fact that names her
             cands = [(sc * (1.6 if ns.kind[f] in kinds else 1.0), lb, o, ns, f) for sc, lb, o, ns, f in cands]
-        xb = float(os.environ.get("CONTEXT_EXTRACTED_BOOST", spec.get("extracted_boost", 1.0))) if route else 1.0
+        xb = float(spec.get("extracted_boost", 1.0)) if route else 1.0
         if xb != 1.0:  # a clean extracted fact beats the raw line it came from
             cands = [(sc * (xb if str(ns.src[f] or "").startswith("extract") else 1.0), lb, o, ns, f)
                      for sc, lb, o, ns, f in cands]
