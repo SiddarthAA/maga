@@ -3,6 +3,7 @@
     uv run python ../bench/context/bench.py keywords   # once: Haiku multi-script keywords for the seed (cached, committed)
     uv run python ../bench/context/bench.py maga       # Maga-CM set: ours vs vector/keyword top-k vs full context + ablations
     uv run python ../bench/context/bench.py locomo     # LoCoMo retrieval recall (downloads locomo10.json to server/data/bench)
+    uv run --env-file ../.env python ../bench/context/bench.py qa   # answer accuracy, OpenAI reader + judge
     CONTEXT_EMBEDDER=gemma uv run python ../bench/context/bench.py maga   # same with embeddinggemma-300m
 
 Writes bench/context/results/<set>_<embedder>.json; charts.py turns them into PNGs and RESULTS.md.
@@ -268,5 +269,108 @@ def locomo():
     print(f"ingest {res['n_turns']} turns in {ingest_s:.1f}s; full context {st.mean(toks):.0f} tokens per conversation")
 
 
+# --- answer accuracy: a reader LLM answers from each system's context, a judge LLM grades it ---------------
+READER, JUDGE = os.environ.get("QA_READER", "gpt-5.4-mini"), os.environ.get("QA_JUDGE", "gpt-5.5")
+
+
+def chat(model, system, user, max_tokens=200):
+    import openai
+    global _OA
+    _OA = globals().get("_OA") or openai.OpenAI(timeout=60)
+    kw = dict(model=model, max_completion_tokens=max_tokens,
+              messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
+    for _ in range(3):
+        try:
+            try:
+                r = _OA.chat.completions.create(reasoning_effort="none", **kw)
+            except openai.BadRequestError:
+                r = _OA.chat.completions.create(**kw)
+            return (r.choices[0].message.content or "").strip()
+        except openai.RateLimitError:
+            time.sleep(5)
+    return ""
+
+
+def answer_and_judge(q, gold_text, context, today):
+    ans = chat(READER, "You are a voice assistant for an elderly person. Answer the question in one or two short "
+               "sentences using only the memory below. If the memory does not contain the answer, say you don't know.",
+               f"Today is {today}.\n<memory>\n{context}\n</memory>\nQuestion: {q}")
+    verdict = chat(JUDGE, "You grade answers. Reply with exactly one word: CORRECT or WRONG. An answer is CORRECT if it "
+                   "states the key information of the reference answer (wording, extra detail and date format may "
+                   "differ). Saying it doesn't know is WRONG.",
+                   f"Question: {q}\nReference answer: {gold_text}\nAnswer to grade: {ans}", 10)
+    return ans, verdict.upper().startswith("CORRECT")
+
+
+def qa_run(name, jobs, workers=8):
+    """jobs: list of (q, gold_text, context, tokens, today). Returns accuracy summary."""
+    with ThreadPoolExecutor(workers) as ex:
+        out = list(ex.map(lambda j: answer_and_judge(j[0], j[1], j[2], j[4]), jobs))
+    acc = st.mean(ok for _, ok in out)
+    toks = st.mean(j[3] for j in jobs)
+    print(f"{name:14s} accuracy {acc:.3f} tokens {toks:7.0f} (n={len(jobs)})", flush=True)
+    return {"accuracy": acc, "tokens": toks, "n": len(jobs),
+            "rows": [{"q": j[0], "answer": a, "correct": ok} for j, (a, ok) in zip(jobs, out)]}
+
+
+def qa():
+    """Answer accuracy (LLM judge) on Maga-CM and a stratified LoCoMo subset."""
+    res = {"reader": READER, "judge": JUDGE}
+    eng, d = seed(WORK / f"maga_{EMB}")
+    now = datetime.fromisoformat(d["now"]).timestamp()
+    today = datetime.fromtimestamp(now).strftime("%a %d %b %Y")
+    text = {it["key"]: it["text"] for it in d["items"]}
+    qs = [q for q in d["questions"] if q["gold"]]
+    ns = eng.ns("bench", "amma")
+    ns.fresh()
+    full = "\n".join(f"- [{ns.kind[f]}] {eng._item(ns, f, 0).text}" for f in range(len(ns.ids)))
+    full_t = max(1, len(full) // 4)
+    systems = {"ours@800": dict(), "vector@5": dict(channels=("dense",), profile=False, priors=False, k=5),
+               "keyword@5": dict(channels=("bm25",), profile=False, priors=False, k=5)}
+    res["maga"] = {}
+    for name, kw in systems.items():
+        jobs = []
+        for q in qs:
+            p = eng.retrieve_sync("bench", "amma", q["q"], 800 if not kw else 10**6, now=now, **kw)
+            jobs.append((q["q"], " ".join(text[g] for g in q["gold"]), p.render(), p.tokens, today))
+        res["maga"][name] = qa_run("maga " + name, jobs)
+    res["maga"]["full"] = qa_run("maga full", [(q["q"], " ".join(text[g] for g in q["gold"]), full, full_t, today)
+                                               for q in qs])
+    # LoCoMo: 25 questions per category (seeded sample) from all conversations
+    import random
+    data = locomo_data()
+    eng = Engine(WORK / f"locomo_{EMB}")
+    eng.extract = False
+    eng.log = False
+    pool = []
+    for ci, sample in enumerate(data):
+        c = sample["conversation"]
+        dates = [c[k] for k in c if k.endswith("_date_time")]
+        last = max(datetime.strptime(x, "%I:%M %p on %d %B, %Y") for x in dates)
+        for q in sample["qa"]:
+            if q.get("category") in CATS and "answer" in q:
+                pool.append((ci, q, last))
+    rnd = random.Random(0)
+    pick = [x for cat in CATS for x in rnd.sample([p for p in pool if p[1]["category"] == cat], 25)]
+    res["locomo"] = {}
+    systems = {"ours@800": dict(), "ours-k@10": dict(profile=False, k=10),
+               "vector@10": dict(channels=("dense",), profile=False, priors=False, k=10)}
+    for name, kw in systems.items():
+        jobs = []
+        for ci, q, last in pick:
+            p = eng.retrieve_sync("locomo", f"c{ci}", q["question"], 800 if "k" not in kw else 10**6,
+                                  now=last.timestamp() + DAY_S, **kw)
+            jobs.append((q["question"], str(q["answer"]), p.render(), p.tokens, last.strftime("%d %b %Y")))
+        res["locomo"][name] = qa_run("locomo " + name, jobs)
+    jobs = []
+    for ci, q, last in pick:
+        ns = eng.ns("locomo", f"c{ci}")
+        ns.fresh()
+        ctx = "\n".join(eng._item(ns, f, 0).text for f in range(len(ns.ids)))  # chronological, all sessions
+        jobs.append((q["question"], str(q["answer"]), ctx, max(1, len(ctx) // 4), last.strftime("%d %b %Y")))
+    res["locomo"]["full"] = qa_run("locomo full", jobs, workers=4)
+    json.dump(res, open(OUT / f"qa_{EMB}.json", "w"), ensure_ascii=False, indent=1)
+
+
 if __name__ == "__main__":
-    {"keywords": gen_keywords, "maga": maga, "locomo": locomo}[sys.argv[1]]()
+    {"keywords": gen_keywords, "maga": maga, "locomo": locomo, "qa": qa}[sys.argv[1]]()
