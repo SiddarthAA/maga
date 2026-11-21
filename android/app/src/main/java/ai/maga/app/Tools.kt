@@ -45,7 +45,10 @@ object Tools {
                     ?: bhajans.values.first().takeIf { q.isBlank() }
                 val i = if (vid != null) Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$vid"))
                         else Intent(Intent.ACTION_SEARCH).putExtra("query", q)
-                if (Maga.launch(i.setPackage(YT))) ok(JSONObject().put("video_id", vid ?: "").put("search", vid == null)) else fail("youtube missing")
+                if (Maga.launch(i.setPackage(YT))) {
+                    MagaA11yService.instance?.skipAds()
+                    ok(JSONObject().put("video_id", vid ?: "").put("search", vid == null))
+                } else fail("youtube missing")
             }
             "open_photos" -> {
                 Maga.screen.value = Screen.Photos(args.optString("person").ifBlank { args.optString("album") }.ifBlank { null })

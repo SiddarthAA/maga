@@ -229,6 +229,31 @@ class MagaA11yService : AccessibilityService() {
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
     }
 
+    // ---- YouTube: skip pre-roll ads and the player's accessibility prompt ----
+
+    private var adsUntil = 0L
+    private val adWatch = object : Runnable {
+        override fun run() {
+            if (SystemClock.uptimeMillis() > adsUntil) { android.util.Log.i("Maga", "ad watch off"); return }
+            var tapped = false
+            windows.mapNotNull { it.root }.filter { it.packageName == "com.google.android.youtube" }.forEach { root ->
+                (root.findAccessibilityNodeInfosByText("Skip") + root.findAccessibilityNodeInfosByText("विज्ञापन छोड़ें"))
+                    .firstOrNull { n -> n.isVisibleToUser && listOf(n.text, n.contentDescription).any { it != null && SKIP_LABEL.matches(it) } }
+                    ?.let { tapped = tap(it); android.util.Log.i("Maga", "skip ad: $tapped") }
+                if (root.findAccessibilityNodeInfosByText("accessibility controls").isNotEmpty())
+                    root.findAccessibilityNodeInfosByText("Dismiss").firstOrNull { it.isVisibleToUser }?.let { tap(it) }
+            }
+            pointer.postDelayed(this, if (tapped) 1500 else 400)   // ads come in pods: keep watching
+        }
+    }
+
+    /** Called after play_youtube opens the video: watch ~20 s for a Skip button and tap it. */
+    fun skipAds(ms: Long = 20_000) {
+        adsUntil = SystemClock.uptimeMillis() + ms
+        pointer.removeCallbacks(adWatch)
+        pointer.postDelayed(adWatch, 800)
+    }
+
     // ---- highlight (the Clicky pointer) ------------------------------------------------------
 
     /** Draws the pointer; the tool_result for `call` goes out when she taps (contracts.md), via clearHighlight. */
@@ -331,6 +356,9 @@ class MagaA11yService : AccessibilityService() {
         b.postDelayed(hideBubble, 9000)
     }
 }
+
+/** YouTube's skip-ad button, in English or Hindi (not "Skip intro" or a video title that starts with Skip). */
+val SKIP_LABEL = Regex("^\\s*(skip( ads?)?|विज्ञापन छोड़ें)\\s*$", RegexOption.IGNORE_CASE)
 
 /** Status colours shared by the in-app button and the floating orb. */
 fun statusColor(s: String): Int = when (s) {

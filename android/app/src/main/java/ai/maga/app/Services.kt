@@ -46,6 +46,7 @@ class GuardianListener : NotificationListenerService() {
         val text = (e.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: e.getCharSequence(Notification.EXTRA_TEXT)
             ?: e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n"))?.toString() ?: ""
         if (title.isBlank() && text.isBlank()) return
+        if (ownAlert(sbn.packageName, title, text)) return   // our own family alert echoed back by Telegram
         // SMS: SmsReceiver already sent the full text and sender (Android 15 may also redact it here)
         if (sbn.packageName == "com.google.android.apps.messaging" &&
             checkSelfPermission(android.Manifest.permission.RECEIVE_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
@@ -58,6 +59,10 @@ class GuardianListener : NotificationListenerService() {
             .put("title", title).put("text", text).put("ts", sbn.postTime / 1000.0))
     }
 }
+
+/** Maga's family alerts arrive on the family's phone through Telegram; never treat them as incoming messages. */
+fun ownAlert(pkg: String, title: String, text: String): Boolean =
+    pkg.startsWith("org.telegram") && (title.trim() in setOf("Maga", "MagaNotifyBot") || text.contains("Maga alert", ignoreCase = true))
 
 /** Guardian for SMS: full text and the raw sender ID (VM-HDFCBK vs a 10-digit number), which notifications hide on 15+. */
 class SmsReceiver : BroadcastReceiver() {
