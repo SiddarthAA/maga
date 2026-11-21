@@ -92,7 +92,7 @@ def ends_with_filler(text: str) -> bool:
 class ClauseTTS:
     """Shared TTS behaviour: clause-by-clause streaming, disk cache, acks, per-clause failover.
     Providers set name/model/voice/pace and implement `_api(text, lang, voice)` -> raw 16 kHz s16le chunks."""
-    name, model, voice, pace, fallback = "?", "", "", 1.0, None
+    name, model, voice, pace, temperature, fallback = "?", "", "", 1.0, None, None
 
     async def stream(self, text: AsyncIterator[str], lang: str, voice: str | None = None,
                      session: str = "voice") -> AsyncIterator[bytes]:
@@ -126,7 +126,7 @@ class ClauseTTS:
 
     async def _synth(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
         text = normalize_for_tts(text, lang)
-        path = cache_path(self.name, self.model, voice, lang, self.pace, text)
+        path = cache_path(self.name, self.model, voice, lang, self.pace, self.temperature, text)
         if path.exists():
             yield path.read_bytes()
             return

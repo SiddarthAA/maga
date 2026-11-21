@@ -141,6 +141,11 @@ def sweep_el():
 
 
 BATCHES.update({"sarvam-sweep": sweep_sarvam, "el-full": el_full, "el-sweep": sweep_el})
+# the sweep winners on every line, so Sid hears the recommended settings everywhere
+PICKS = [("bulbul:v4-flash", "rahul_hi_conversational", {"pace": 0.9, "temperature": 0.3}),
+         ("bulbul:v4-flash", "kavya_hi_conversational", {"pace": 1.0}),
+         ("bulbul:v4-flash", "shubh_hi_customer", {"pace": 1.0})]
+BATCHES["picks"] = lambda: [job("sarvam", m, v, sid, **st) for m, v, st in PICKS for sid in ALL]
 
 
 def slug(j) -> str:

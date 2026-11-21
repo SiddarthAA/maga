@@ -231,6 +231,75 @@ async def compare(rounds=2, final=True):
     return scores
 
 
+async def final_round():
+    """Cross-provider final per persona on the same three lines: the top 3 Sarvam, the top 2 ElevenLabs and
+    2 Gemini voices, judged together 3 times per line. Then each swept voice against its own variants."""
+    import random
+    import openai
+    client, rng = openai.AsyncOpenAI(), random.Random(11)
+    entries, rows = load(), json.loads((LAB / "ranking.json").read_text())
+    base = lambda r: "--" not in r["voice"].split("/", 1)[1].split("--", 1)[1]  # noqa: E731
+    out = {"final": {}, "sweeps": {}}
+    for persona in ("son", "daughter"):
+        pick = []
+        for prov, n in (("sarvam", 3), ("elevenlabs", 2)):
+            names = set()
+            for r in rows:
+                if r["provider"] == prov and r["persona"] == persona and base(r) and "library" not in r["voice"] \
+                        and r["voice_name"] not in names and all(f"{r['voice']}/{x}" in entries for x in ("s1", "s2", "s5")):
+                    names.add(r["voice_name"])
+                    pick.append(r["voice"])
+                if len(names) == n:
+                    break
+        pick += sorted({e["id"].rsplit("/", 1)[0] for e in entries.values()
+                        if e["provider"] == "gemini" and e.get("persona") == persona})[:2]
+        tally: dict[str, list] = {v: [] for v in pick}
+        for sid in ("s1", "s2", "s5"):
+            group = [entries[f"{v}/{sid}"] for v in pick]
+            for _ in range(3):
+                rng.shuffle(group)
+                try:
+                    for v, r in (await compare_group(client, group, persona)).items():
+                        tally[v].append(r)
+                except Exception as ex:
+                    print("final retry", str(ex)[:100], flush=True)
+        standings = sorted(((round(statistics.mean(x["fit"] for x in rs if x["fit"] is not None), 3),
+                             round(statistics.mean(x["breathy"] for x in rs if x["breathy"] is not None), 3), v,
+                             [x["note"] for x in rs][:3]) for v, rs in tally.items() if rs), reverse=True)
+        out["final"][persona] = standings
+        print(f"\n== final {persona}")
+        for fit, br, v, notes in standings:
+            print(f"  fit {fit:.2f} breathy {br:.2f} {v} {notes}")
+    # sweeps: each swept voice, base vs its variants
+    variants: dict[str, list] = {}
+    for e in entries.values():
+        if e["sentence_id"] != "s1" or e["provider"] not in ("sarvam", "elevenlabs"):
+            continue
+        slug = e["id"].split("/")[1]
+        variants.setdefault(slug.split("--")[0] + "--" + slug.split("--")[1], []).append(e)
+    for key, es in variants.items():
+        if len(es) < 3:
+            continue
+        tally = {}
+        for sid in ("s1", "s5"):
+            group = [entries.get(e["id"][:-2] + sid) for e in es]
+            group = [g for g in group if g]
+            if len(group) < 3:
+                continue
+            for _ in range(2):
+                rng.shuffle(group)
+                try:
+                    for v, r in (await compare_group(client, group, es[0].get("persona", "son"))).items():
+                        tally.setdefault(v, []).append(r)
+                except Exception as ex:
+                    print("sweep retry", str(ex)[:100], flush=True)
+        best = sorted(((round(statistics.mean(x["fit"] for x in rs if x["fit"] is not None), 3), v)
+                       for v, rs in tally.items() if rs), reverse=True)
+        out["sweeps"][key] = best
+        print(f"sweep {key}: " + ", ".join(f"{v.split('--', 2)[-1] if v.count('--') > 1 else 'base'} {f}" for f, v in best))
+    (LAB / "final.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
+
+
 if __name__ == "__main__":
     steps = sys.argv[1:] or ["acoustics", "stt", "compare", "rank"]
     if set(steps) & {"acoustics", "stt", "judge"}:
@@ -239,3 +308,5 @@ if __name__ == "__main__":
         asyncio.run(compare())
     if "rank" in steps:
         rank()
+    if "final" in steps:
+        asyncio.run(final_round())

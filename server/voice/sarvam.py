@@ -249,8 +249,11 @@ class SarvamTTS(ClauseTTS):
     def __init__(self):
         self.client = _client()
         self.model = os.environ.get("TTS_MODEL", "bulbul:v4-flash")
-        self.voice = os.environ.get("TTS_VOICE", "shubh_enhi_companion")
-        self.pace = float(os.environ.get("TTS_PACE", "1.0"))  # calibration knob: slower can help elderly ears
+        # voice lab (context/research/voice-lab.md): shubh_enhi_companion sounded breathy to Sid; rahul_hi_conversational
+        # at temperature 0.3 won the side-by-side son final. TTS_VOICE=kavya_hi_conversational TTS_PACE=1.0 for the daughter.
+        self.voice = os.environ.get("TTS_VOICE", "rahul_hi_conversational")
+        self.pace = float(os.environ.get("TTS_PACE", "0.9"))  # calibration knob: slower can help elderly ears
+        self.temperature = float(os.environ.get("TTS_TEMPERATURE", "0.3"))
         if os.environ.get("TTS_FALLBACK", "aws") == "aws":   # a failed Sarvam clause is spoken by Polly instead
             from .aws import PollyTTS
             self.fallback = PollyTTS()
@@ -259,7 +262,7 @@ class SarvamTTS(ClauseTTS):
         carry = b""
         async with aclosing(self.client.text_to_speech.convert_stream(
             text=text, language_code=lang, speaker=voice, model=self.model, pace=self.pace,
-            speech_sample_rate=16000, output_audio_codec="linear16",
+            temperature=self.temperature, speech_sample_rate=16000, output_audio_codec="linear16",
         )) as chunks:
             async for b in chunks:
                 b, carry = _even(carry + b)
