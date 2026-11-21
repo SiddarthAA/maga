@@ -109,6 +109,7 @@ fun FamilyScreen() {
     var guardian by remember { mutableStateOf("ravi") }      // whose voice the consent is about
     var people by remember { mutableStateOf(listOf<JSONObject>()) }
     var routines by remember { mutableStateOf(listOf<JSONObject>()) }
+    var profile by remember { mutableStateOf(mapOf<String, List<JSONObject>>()) }   // section -> rows' data
     var doses by remember { mutableStateOf<List<JSONObject>?>(null) }
     var settings by remember { mutableStateOf(JSONObject()) }
     var consent by remember { mutableStateOf(listOf<JSONObject>()) }
@@ -130,6 +131,9 @@ fun FamilyScreen() {
     }
     LaunchedEffect(tick, who) {
         go {
+            profile = listOf("medications", "conditions", "doctors", "preferences", "relations").associateWith { sec ->
+                runCatching { Api.list("$u/profile/$sec").map { it.optJSONObject("data") ?: JSONObject() } }.getOrDefault(emptyList())
+            }
             people = Api.list("$u/people")
             routines = Api.list("$u/routines")
             settings = JSONObject(Api.call("GET", "$u/settings"))
@@ -151,16 +155,18 @@ fun FamilyScreen() {
         if (err.isNotBlank()) Text(err, color = Color(0xFFC62828))
 
         Section("Medicines today") {
-            val meds = routines.filter { it.optString("kind") == "medicine" }
+            val meds = profile["medications"].orEmpty()
             if (meds.isEmpty()) Text("No medicines set up.", color = Muted)
             meds.forEach { m ->
-                val title = m.optString("title")
-                val log = doses.orEmpty().filter { d -> d.optString("medication").let { it.isNotBlank() && (title.contains(it, true) || it.contains(title.substringBefore(' '), true)) } }
+                val name = m.optString("name")
+                val times = m.optJSONArray("times")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+                val log = doses.orEmpty().filter { d -> d.optString("medication").let { it.isNotBlank() && (it.contains(name, true) || name.contains(it, true)) } }
                 Column {
-                    Text("$title · ${m.optString("schedule")}", color = Ink, fontWeight = FontWeight.Bold)
-                    if (m.optString("details").isNotBlank()) Text(m.optString("details"), color = Muted, fontSize = 14.sp)
+                    Text("$name ${m.optString("dose")} · ${times.joinToString(", ")} · ${m.optString("food")}".trim(), color = Ink, fontWeight = FontWeight.Bold)
+                    Text(listOf(m.optString("purpose"), m.optString("prescribed_by").takeIf { it.isNotBlank() }?.let { "by $it" } ?: "")
+                        .filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 14.sp)
                     log.forEach { d ->
-                        val taken = d.optString("status") == "taken" || d.optBoolean("taken")
+                        val taken = d.optString("status") == "taken"
                         Text((if (taken) "Taken at " else "Missed, due ") + hhmm(d.optDouble("ts")),
                             color = if (taken) Color(0xFF2E7D32) else Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
                     }
@@ -170,12 +176,29 @@ fun FamilyScreen() {
             if (doses == null) Text("Dose log not available yet.", color = Muted, fontSize = 14.sp)
         }
 
+        Section("Health and habits") {
+            fun line(d: JSONObject) = d.optString("text").ifBlank {
+                listOf("name", "specialty", "phone", "clinic", "since", "notes").map { d.optString(it) }.filter { it.isNotBlank() }.joinToString(" · ")
+            }
+            listOf("conditions" to "Conditions", "doctors" to "Doctors", "preferences" to "Likes and habits").forEach { (k, title) ->
+                Text(title, color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                val rows = profile[k].orEmpty()
+                if (rows.isEmpty()) Text("None noted.", color = Muted, fontSize = 14.sp)
+                rows.forEach { Text(line(it), color = Ink) }
+            }
+            profile["relations"].orEmpty().takeIf { it.isNotEmpty() }?.let { rel ->
+                Text("Family", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                rel.forEach { Text("${it.optString("src")} ${it.optString("rel")} ${it.optString("dst")}", color = Ink) }
+            }
+        }
+
         Section("Ask the Health expert") {
             var q by remember { mutableStateOf("") }
             var answer by remember(who) { mutableStateOf<JSONObject?>(null) }
             var busy by remember { mutableStateOf(false) }
             Text("About ${name(elders.firstOrNull { it.optString("id") == who } ?: JSONObject().put("id", who))}'s medicines. It informs, never prescribes.", color = Muted, fontSize = 14.sp)
-            Field(q, "e.g. Can Metformin be taken after dinner?", Modifier.fillMaxWidth()) { q = it }
+            val med = profile["medications"]?.firstOrNull()?.optString("name")?.ifBlank { null } ?: "this medicine"
+            Field(q, "e.g. Can $med be taken with tea?", Modifier.fillMaxWidth()) { q = it }
             TextButton({ if (q.isNotBlank() && !busy) { busy = true; scope.launch {
                 answer = runCatching { JSONObject(Api.call("POST", "/v1/experts/health/ask",
                     JSONObject().put("question", q).put("tenant", Maga.TENANT).put("user", who))) }
@@ -183,6 +206,7 @@ fun FamilyScreen() {
                 busy = false } } }) { Text(if (busy) "Asking…" else "Ask") }
             answer?.let { a ->
                 Text(a.optString("answer"), color = Ink)
+                a.optString("risk").takeIf { it.isNotBlank() && it != "none" && it != "low" }?.let { Text("Risk: $it", color = Color(0xFFC62828), fontWeight = FontWeight.Bold) }
                 val cites = a.optJSONArray("citations") ?: a.optJSONArray("sources")
                 if (cites != null) for (i in 0 until cites.length()) {
                     val c = cites.opt(i)
@@ -214,7 +238,7 @@ fun FamilyScreen() {
             val mode = settings.optString("mode", Maga.mode)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("instruct" to "Instruct: she taps, Maga points", "auto" to "Auto: Maga does it").forEach { (m, l) ->
-                    FilterChip(mode == m, { Maga.mode = m; patchSettings(JSONObject().put("mode", m)) }, { Text(l) })
+                    FilterChip(mode == m, { if (who == Maga.USER) Maga.mode = m; patchSettings(JSONObject().put("mode", m)) }, { Text(l) })
                 }
             }
         }
@@ -239,20 +263,20 @@ fun FamilyScreen() {
             }
         }
 
-        Section("Routines, medicines and preferences") {
+        Section("Routines") {
             routines.forEach { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${r.optString("title")} · ${r.optString("kind")} · ${r.optString("schedule")}", Modifier.weight(1f), color = Ink)
                     TextButton({ go { Api.call("DELETE", "$u/routines/${r.optInt("id")}"); tick++ } }) { Text("Remove") }
                 }
             }
-            var title by remember { mutableStateOf("") }; var sched by remember { mutableStateOf("") }; var kind by remember { mutableStateOf("medicine") }
+            var title by remember { mutableStateOf("") }; var sched by remember { mutableStateOf("") }; var kind by remember { mutableStateOf("habit") }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Field(title, "What", Modifier.weight(1f)) { title = it }
                 Field(sched, "When", Modifier.weight(1f)) { sched = it }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf("medicine" to "Medicine", "habit" to "Habit", "preference" to "Preference").forEach { (k, l) -> FilterChip(kind == k, { kind = k }, { Text(l) }) }
+                listOf("habit" to "Habit", "event" to "Event", "medicine" to "Medicine").forEach { (k, l) -> FilterChip(kind == k, { kind = k }, { Text(l) }) }
                 TextButton({ if (title.isNotBlank()) go {
                     Api.call("POST", "$u/routines", JSONObject().put("title", title).put("schedule", sched).put("kind", kind))
                     title = ""; sched = ""; tick++ } }) { Text("Add") }
