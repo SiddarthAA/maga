@@ -6,6 +6,8 @@ import math
 
 from voice.common import cut, ends_with_filler, peak, split_clauses
 from voice.openai_stt import turns
+from types import SimpleNamespace as NS
+from contextlib import asynccontextmanager
 
 
 def _tone(ms, amp=3000):
@@ -24,6 +26,62 @@ async def _clauses(chunks):
         for c in chunks:
             yield c
     return [c async for c in split_clauses(gen())]
+
+
+class FakeWS:
+    """Replays a scripted Sarvam realtime event list; session.end only after the client sent `end`."""
+    def __init__(self, events):
+        self.events, self.ended = events, asyncio.Event()
+
+    async def send_realtime_audio_input(self, m): pass
+    async def send_realtime_ping(self, m): pass
+    async def send_realtime_end(self, m): self.ended.set()
+
+    async def __aiter__(self):
+        for e in self.events:
+            await asyncio.sleep(0.01)
+            yield NS(**e)
+        await self.ended.wait()
+        yield NS(event="session.end")
+
+
+def _fake_stt(script):
+    import voice.sarvam as sv
+    @asynccontextmanager
+    async def connect(mode, **kw):
+        yield FakeWS(script[mode])
+    stt = sv.SarvamSTT.__new__(sv.SarvamSTT)
+    stt.client = NS(speech_to_text_realtime_streaming=NS(connect=connect))
+    stt.silence_ms, stt.hold_ms, stt.stream_type, stt.fallback = 1000, 1500, "fast", None
+    return stt
+
+
+async def _run_fake(script):
+    async def audio():
+        yield bytes(3200)
+        await asyncio.sleep(0.3)
+    return [(t.final, t.text, t.english) async for t in _fake_stt(script).stream(audio(), "hi-IN", session="test")]
+
+
+def _ev(event, idx=0, text=None):
+    return {"event": event, "utterance_idx": idx, **({"text": text} if text is not None else {})}
+
+
+def test_caption():
+    import voice.sarvam as sv
+    sv.PAIR_WAIT = 0.2
+    hi = [_ev("transcript.partial", 0, "रवि"), _ev("transcript.partial", 0, "रवि को फ़ोन लगाओ"), _ev("vad.speech_end"),
+          _ev("transcript.partial", 0, "को फ़ोन लगाओ लगाओ"), _ev("transcript.final", 0, "रवि को फ़ोन लगाओ।")]
+    en = [_ev("vad.speech_end"), _ev("transcript.final", 0, "Call Ravi.")]
+    out = asyncio.run(_run_fake({"transcribe": hi, "translate": en}))
+    # the post-speech-end re-decode (first word dropped, last doubled) is never shown; the final is the clean one
+    assert out == [(False, "रवि", None), (False, "रवि को फ़ोन लगाओ", None), (True, "रवि को फ़ोन लगाओ।", "Call Ravi.")], out
+    # caption socket never finalizes: the English stands in, never a partial
+    out = asyncio.run(_run_fake({"transcribe": hi[:4], "translate": en}))
+    assert out[-1] == (True, "Call Ravi.", "Call Ravi.") and sum(f for f, *_ in out) == 1, out
+    # a final that shows up again for an emitted utterance doesn't make a second turn
+    out = asyncio.run(_run_fake({"transcribe": hi + [_ev("transcript.final", 0, "रवि को फ़ोन लगाओ")], "translate": en}))
+    assert sum(f for f, *_ in out) == 1, out
 
 
 def test():
@@ -50,3 +108,5 @@ def test():
 
 if __name__ == "__main__":
     test()
+    test_caption()
+    print("caption checks ok")

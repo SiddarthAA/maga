@@ -31,7 +31,8 @@ from .common import LOUD, ClauseTTS, ends_with_filler, peak
 
 log = logging.getLogger("voice.sarvam")
 CHUNK = 3200       # 100 ms at 16 kHz s16le: Sarvam's recommended frame
-PAIR_GRACE = 0.4   # s to wait for the second socket's final before using what we have
+PAIR_WAIT = 1.5    # s to wait for the other socket's final; a partial is never used as the final text
+CONNECT_TIMEOUT = 3.0  # s for both handshakes; a hung Sarvam fails over to OpenAI instead of stalling 10 s
 
 
 def _client() -> AsyncSarvamAI:
@@ -43,7 +44,9 @@ def _client() -> AsyncSarvamAI:
 class SarvamSTT:
     """Two realtime sockets get the same audio: mode=translate gives the English pivot, mode=transcribe gives her own
     words (partials for live captions, a clean final for the caption). Translate-mode partials are always native
-    script, but its last partial is rough ("फोन लगाओ फोन लगाओ"), hence the second socket (STT is ₹0.49/min each)."""
+    script, but its last partial is rough ("फोन लगाओ फोन लगाओ"), hence the second socket (STT is ₹0.49/min each).
+    Partials are a sliding-window re-decode: once VAD hears the end of speech they drop the first words and repeat the
+    last ("को फ़ोन लगाओ लगाओ"), so those late partials are not forwarded and never become the final text."""
 
     def __init__(self):
         self.client = _client()
@@ -94,23 +97,26 @@ class SarvamSTT:
             except Exception as e:
                 if not self.fallback:
                     raise
-                log.warning("sarvam stt failed (%s); OpenAI takes over", str(e)[-160:])
-                mark(session, "stt_failover", 0, provider="sarvam", to="openai", error=str(e)[-160:])
+                err = f"{type(e).__name__}: {e}"[-200:]
+                log.warning("sarvam stt failed (%s); OpenAI takes over", err)
+                mark(session, "stt_failover", 0, provider="sarvam", to="openai", error=err)
                 async for tr in self.fallback.stream(chunks(True), lang, session, keyterms):
                     yield tr
         finally:
             task.cancel()
 
     async def _stream(self, audio, lang, session, keyterms, turn) -> AsyncIterator[Transcript]:
-        t = {"voice": None, "last_voice": None, "end": None, "partial": False, "sent": time.monotonic(), "turn": turn}
+        t = {"voice": None, "last_voice": None, "end": None, "partial": False, "sent": time.monotonic(), "turn": turn,
+             "eos": False}
         q: asyncio.Queue = asyncio.Queue()
         kw = dict(language_code=lang, model="saaras:v4", stream_type=self.stream_type, encoding="linear16",
                   sample_rate="16000", silence_duration_ms=str(self.silence_ms),
                   keyterms=json.dumps(keyterms[:50], ensure_ascii=False) if keyterms else None)
         connect = self.client.speech_to_text_realtime_streaming.connect
         async with AsyncExitStack() as stack:  # open both sockets in parallel (~300 ms handshake each)
-            en, hi = both = await asyncio.gather(*(stack.enter_async_context(connect(mode=m, **kw))
-                                                   for m in ("translate", "transcribe")))
+            async with asyncio.timeout(CONNECT_TIMEOUT):
+                en, hi = both = await asyncio.gather(*(stack.enter_async_context(connect(mode=m, **kw))
+                                                       for m in ("translate", "transcribe")))
 
             async def push(pcm: bytes):
                 now = time.perf_counter()
@@ -131,6 +137,7 @@ class SarvamSTT:
                             buf = buf[CHUNK:]
                     if buf:
                         await push(buf)
+                    t["eos"] = True
                     await asyncio.gather(*(ws.send_realtime_end(RealtimeEnd()) for ws in both))
                 except Exception as e:     # socket died under us: fail the stream (-> failover)
                     await q.put(("send", e))
@@ -157,12 +164,14 @@ class SarvamSTT:
             tasks = [asyncio.create_task(c) for c in (send(), recv("en", en), recv("hi", hi), keepalive())]
             finals: dict[str, dict[int, str]] = {"en": {}, "hi": {}}
             seen: dict[int, float] = {}            # utterance_idx -> when its first final arrived
+            done: set[int] = set()                 # utterances already emitted (a late final must not re-emit)
+            settled: set[int] = set()              # utterances whose speech ended on the caption socket
             held, held_until, merging = None, 0.0, False   # a turn that ended on a filler ("aur...")
             partial, live = "", 2
             try:
                 while True:
                     now = time.perf_counter()
-                    due = [s + PAIR_GRACE for s in seen.values()] + ([held_until] if held and not merging else [])
+                    due = [s + PAIR_WAIT for s in seen.values()] + ([held_until] if held and not merging else [])
                     try:
                         tag, m = await asyncio.wait_for(q.get(), max(0, min(due) - now) if due else None)
                     except TimeoutError:
@@ -172,30 +181,36 @@ class SarvamSTT:
                         raise m
                     if tag and m is None:
                         live -= 1
-                    elif ev == "transcript.partial" and tag == "hi" and m.text:
+                    elif ev == "transcript.partial" and tag == "hi" and m.text and not t["eos"] \
+                            and m.utterance_idx not in settled and m.utterance_idx not in done:
                         if not t["partial"] and t["voice"]:
                             mark(session, "stt_first_partial", (time.perf_counter() - t["voice"]) * 1000, provider="sarvam")
                         t["partial"], partial, merging = True, m.text, held is not None
                         yield Transcript(text=_join(held and held[0], partial), final=False, lang=lang)
+                    elif ev == "vad.speech_end" and tag == "hi":
+                        settled.add(m.utterance_idx)
                     elif ev == "vad.speech_end" and tag == "en":
                         t["end"] = time.perf_counter()
                         if t["last_voice"]:
                             mark(session, "endpoint", (t["end"] - t["last_voice"]) * 1000, provider="sarvam",
                                  silence_ms=self.silence_ms)
-                    elif ev == "transcript.final":
-                        finals[tag][m.utterance_idx] = m.text
+                    elif ev == "transcript.final" and m.utterance_idx not in done:
+                        finals[tag][m.utterance_idx] = m.text.strip()
                         seen.setdefault(m.utterance_idx, time.perf_counter())
                     elif ev == "error":
                         log.warning("sarvam stt %s: %s", m.code, m.message)
                         if m.is_fatal:
                             raise RuntimeError(f"sarvam stt {m.code}: {m.message}")
                     now = time.perf_counter()
-                    for idx in sorted(seen):       # a turn is done when both sockets finalized it (or grace ran out)
-                        if not (idx in finals["en"] and idx in finals["hi"]) and now < seen[idx] + PAIR_GRACE and live:
+                    for idx in sorted(seen):       # a turn is done when both sockets finalized it (or the wait ran out)
+                        if not (idx in finals["en"] and idx in finals["hi"]) and now < seen[idx] + PAIR_WAIT and live:
                             continue
                         del seen[idx]
-                        nat = finals["hi"].pop(idx, None) or partial
-                        eng = finals["en"].pop(idx, None) or nat
+                        done.add(idx)
+                        nat, eng = finals["hi"].pop(idx, ""), finals["en"].pop(idx, "")
+                        if not nat:                # no caption final: English beats a garbled partial
+                            log.warning("sarvam stt: no transcribe final for utterance %s", idx)
+                        nat, eng = nat or eng, eng or nat
                         nat, eng = _join(held and held[0], nat), _join(held and held[1], eng)
                         held, merging, partial = None, False, ""
                         if ends_with_filler(nat) and self.hold_ms:
