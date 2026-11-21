@@ -68,6 +68,7 @@ object Maga {
     @Volatile private var deferred: String? = null
     @Volatile private var lastFrame = 0L
     @Volatile private var quietUntil = 0L     // mic closes after this unless she keeps talking
+    private var askWindow = false             // the confirm's voice window is open; its closing idle keeps the card
     private var windowMs = 0L                 // a server listening window, started once Maga stops speaking
 
     private val main = Handler(Looper.getMainLooper())
@@ -89,6 +90,7 @@ object Maga {
         ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 connected.value = true
+                main.post { clearAsk() }   // a new session: any old question is dead
                 webSocket.send(JSONObject().put("type", "start").put("mode", mode).put("lang", LANG).toString())
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -110,7 +112,7 @@ object Maga {
     private fun dropped(w: WebSocket) {
         if (ws !== w) return
         ws = null; connected.value = false
-        main.post { player.stop(); talking = false; deferred = null; setStatus("idle") }
+        main.post { player.stop(); talking = false; deferred = null; clearAsk(); setStatus("idle") }
         main.postDelayed(::connect, 2000)
     }
 
@@ -149,7 +151,8 @@ object Maga {
      */
     private fun onState(o: JSONObject) {
         val s = o.optString("status")
-        if (s == "idle") talking = false
+        if (s == "idle") { talking = false; if (ask.value != null) { if (askWindow) askWindow = false else clearAsk() } }
+        if (s == "listening" && ask.value != null && o.has("window_ms")) askWindow = true
         if (s == "listening" && !talking && o.has("window_ms")) { talking = true; windowMs = o.optLong("window_ms", 6000) }
         setStatus(s)
     }
@@ -196,15 +199,23 @@ object Maga {
     }
 
     fun showAsk(id: String, question: String) {
-        ask.value = Ask(id, question)
+        val a = Ask(id, question)
+        ask.value = a; askWindow = false
         said.value = question
-        if (!foreground) MagaA11yService.instance?.showAsk(Ask(id, question)) ?: bringToFront()
+        if (!foreground) MagaA11yService.instance?.showAsk(a) ?: bringToFront()
+        main.postDelayed({ if (ask.value === a) clearAsk() }, 60_000)   // the server gives up at 60 s too
     }
 
     fun answer(a: Ask, yes: Boolean) {
-        ask.value = null
-        MagaA11yService.instance?.hideAsk()
+        clearAsk()
         toolResult(a.id, true, JSONObject().put("confirmed", yes))
+    }
+
+    /** A card must never outlive its question: a tap on it would answer a dead call id. */
+    private fun clearAsk() {
+        if (ask.value == null) return
+        ask.value = null; askWindow = false
+        MagaA11yService.instance?.hideAsk()
     }
 
     /** Start an activity even when we're in the background (a11y service context is BAL-exempt). */
