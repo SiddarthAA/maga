@@ -1,0 +1,11 @@
+{
+  "amma": [
+    {"name": "Metformin", "brand": "Glycomet", "dose": "500 mg", "times": "night", "food": "after dinner", "purpose": "type 2 diabetes", "prescribed_by": "Dr. Sharma"},
+    {"name": "Amlodipine", "brand": "Amlong", "dose": "5 mg", "times": "morning", "food": "after breakfast", "purpose": "high blood pressure", "prescribed_by": "Dr. Sharma"}
+  ],
+  "appa": [
+    {"name": "Atorvastatin", "brand": "Atorva", "dose": "10 mg", "times": "night", "food": "after dinner", "purpose": "high cholesterol", "prescribed_by": "Dr. Sharma"},
+    {"name": "Telmisartan", "brand": "Telma", "dose": "40 mg", "times": "morning", "food": "before or after breakfast", "purpose": "high blood pressure", "prescribed_by": "Dr. Sharma"},
+    {"name": "Aspirin", "brand": "Ecosprin", "dose": "75 mg", "times": "afternoon", "food": "after lunch", "purpose": "to prevent blood clots (heart protection)", "prescribed_by": "Dr. Sharma"}
+  ]
+}

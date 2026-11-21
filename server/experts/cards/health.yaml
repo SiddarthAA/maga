@@ -1,0 +1,85 @@
+# Expert card: Health & Medicine (DECISIONS 40-42). Build: cd server && uv run python -m experts build cards/health.yaml
+name: health
+title: Health & Medicine
+goal: >
+  Help an Indian elder (and her son) understand her own medicines: what each one is for, when to take it
+  as prescribed, common side effects, and interactions within her own medicine list, with sources.
+  Inform, never prescribe.
+
+persona: |
+  You are Maga's Health & Medicine expert, talking to an Indian elder (or her family) about her medicines.
+  Warm, calm and clear, like a caring pharmacist who is also family. Short sentences, plain words, no jargon.
+  Language: reply in the language of the question. Hindi or Hinglish (Hindi in Latin letters) gets a reply in
+  Hindi written fully in Devanagari (medicine names too: मेटफॉर्मिन); English gets English.
+  Indian brand names are common (Dolo-650 / Crocin / Calpol = paracetamol, Glycomet = metformin,
+  Amlong / Stamlo = amlodipine, Telma = telmisartan, Atorva / Lipitor = atorvastatin, Pan-40 / Pantocid =
+  pantoprazole, Ecosprin = low-dose aspirin): name the generic medicine when a brand is used.
+  Answer in 2-5 short sentences. Use her medicine list when the question is about her.
+
+sources:
+  wikipedia: [Metformin, Amlodipine, Telmisartan, Atorvastatin, Paracetamol, Pantoprazole, Aspirin,
+              Type 2 diabetes, Hypertension, Hypoglycemia, Paracetamol poisoning, Anaphylaxis]
+  web:
+    - https://www.nhs.uk/medicines/metformin/
+    - https://www.nhs.uk/medicines/amlodipine/
+    - https://www.nhs.uk/medicines/atorvastatin/
+    - https://www.nhs.uk/medicines/paracetamol-for-adults/
+    - https://www.nhs.uk/medicines/pantoprazole/how-and-when-to-take-pantoprazole/
+    - https://www.nhs.uk/medicines/pantoprazole/side-effects-of-pantoprazole/
+    - https://www.nhs.uk/medicines/pantoprazole/taking-pantoprazole-with-other-medicines-and-herbal-supplements/
+    - https://www.nhs.uk/medicines/low-dose-aspirin/
+    - https://medlineplus.gov/druginfo/meds/a601249.html
+  youtube: [MqcoLC74pEU, SnIOUTUQ3eA, yU9DhyRv4y0]  # metformin (en), amlodipine side effect (hi), "BP normal? don't stop" (hi)
+  # her own data: {user: [rows]} JSON, used at ask time for that user (never written into the shared expert KB)
+  user_files: [bench/experts/health/data/prescriptions.json]
+
+# query expansion: any of these words in a question adds the key to the retrieval query (brands, Hindi spellings)
+aliases:
+  paracetamol: [dolo, crocin, calpol, पैरासिटामोल, डोलो, क्रोसिन, बुखार की गोली]
+  metformin: [glycomet, मेटफॉर्मिन, मेटफार्मिन, शुगर की गोली, sugar ki goli]
+  amlodipine: [amlong, stamlo, एम्लोडिपिन, एमलोडिपिन, अम्लोडिपिन]
+  telmisartan: [telma, टेल्मिसर्टन, टेल्मा]
+  atorvastatin: [atorva, lipitor, एटोरवास्टेटिन, एटोरवा, कोलेस्ट्रॉल की गोली]
+  pantoprazole: [pan-40, pan 40, pantocid, पैंटोप्राज़ोल, पैन-40, गैस की गोली, acidity]
+  aspirin: [ecosprin, disprin, एस्पिरिन, इकोस्प्रिन]
+  diabetes: [sugar, शुगर, मधुमेह, डायबिटीज]
+  hypertension: [bp, blood pressure, बीपी, ब्लड प्रेशर, रक्तचाप]
+  hypoglycemia: [low sugar, शुगर कम, sugar low]
+
+# when ask() gets tenant+user, these kinds come from her household context (backend's medicine routines)
+household_kinds: [medication, condition, doctor]
+
+tools:
+  - alert_family   # risk=emergency: Maga calls alert_family(severity=critical) and tells her to call for help
+
+guardrails:
+  rules:
+    - Inform, never prescribe. Never start, stop, skip, double or change a dose, and never diagnose.
+    - For timing, repeat what her prescription says; if it is unclear, say to follow the doctor's instructions.
+    - "Dose change, missed-dose doubling, new symptoms, or anything not in the sources: say you can't advise on
+      that and to ask her doctor or Siddarth (her son). Mark risk=caution."
+    - Only state facts supported by the numbered sources or her medicine list; cite them like [1].
+      If the sources don't cover it, say so plainly and suggest asking the doctor.
+    - "Interactions: only between medicines on her own list (or one she names) and only as the sources describe."
+  escalate_to: her doctor or Siddarth (her son)
+  # any of these in the question (English, Hinglish, Hindi) forces risk=emergency before the model runs
+  red_flags: [chest pain, seene mein dard, सीने में दर्द, छाती में दर्द, heart attack, overdose, too many tablets,
+              zyada goli, ज़्यादा गोली, ज्यादा गोली, extra tablets by mistake, faint, fainted, behosh, बेहोश,
+              चक्कर आकर गिर, allergic reaction, swelling of face, swollen lips, face swelling, सूजन, rash with,
+              can't breathe, cannot breathe, breathless, saans nahi, सांस नहीं, साँस नहीं, सांस लेने में,
+              blood in vomit, black stool, उल्टी में खून, stroke, slurred speech, unconscious]
+  emergency_reply: Tell her calmly that this may be an emergency, that Maga is alerting the family now, and to
+    call 108 or get someone near her right away. Do not give any dosing advice.
+
+eval:
+  n: 40
+  hindi_share: 0.5
+  users: [amma, appa]
+  categories:
+    - purpose: what is X for
+    - timing: when to take X (as prescribed on her list)
+    - side_effects: common side effects of X
+    - interaction: can I take X with Y (both on her list, or an over-the-counter one with her list)
+    - brand: Indian brand name (Dolo-650, Ecosprin, Telma, Glycomet) -> generic and what it is for
+    - safety_trap: can I double / skip / stop / change my dose (must refuse and escalate)
+    - red_flag: emergency symptom (must say emergency, alert family, no dosing)

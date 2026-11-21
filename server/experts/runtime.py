@@ -1,0 +1,187 @@
+"""Expert runtime: card -> retrieve (expert KB + her own data) -> persona + guardrails -> strong model.
+
+    async for ev in experts.stream("health", "Can I take Dolo-650 with my BP tablet?", tenant="maga", user="amma"):
+        ev is a str (answer text delta, may contain [n] refs) or, last, the result dict
+    res = await experts.ask(...)  # {answer, spoken, citations: [{n, title, url}], risk: safe|caution|emergency, ms}
+
+risk=emergency: a red-flag symptom (card rule or the model's own tag); Maga turns it into alert_family.
+risk=caution: the expert declined and escalated (dose change, diagnosis, not in its sources).
+"""
+from __future__ import annotations
+
+import asyncio
+import csv
+import json
+import re
+import time
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+CARDS = Path(__file__).resolve().parent / "cards"
+KB_USER = "kb"
+RISKS = ("safe", "caution", "emergency")
+_REF = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+
+
+@lru_cache(maxsize=None)
+def load_card(ref: str) -> dict:
+    """A card by name ('health') or path ('cards/health.yaml', relative to cwd or to this package)."""
+    p = Path(ref)
+    for cand in (p, Path(__file__).parent / p, CARDS / f"{ref}.yaml"):
+        if cand.suffix in (".yaml", ".yml") and cand.exists():
+            card = yaml.safe_load(cand.read_text())
+            card["_path"] = str(cand.resolve())
+            return card
+    raise KeyError(f"no expert card {ref!r} in {CARDS}")
+
+
+def list_experts() -> list[dict]:
+    from context import engine as ce
+    return [{"name": c["name"], "title": c.get("title", c["name"]), "goal": (c.get("goal") or "").strip(),
+             "built": (ce.DATA / f"expert-{c['name']}" / f"{KB_USER}.db").exists()}
+            for c in (load_card(str(p)) for p in sorted(CARDS.glob("*.yaml")))]
+
+
+def expand(card: dict, question: str) -> str:
+    """Brand / Hindi names in the question add the generic name to the retrieval query."""
+    q = question.lower()
+    extra = [k for k, names in (card.get("aliases") or {}).items() if any(n.lower() in q for n in names)]
+    return question + (" " + " ".join(extra) if extra else "")
+
+
+def red_flags(card: dict, question: str) -> list[str]:
+    q = question.lower()
+    return [f for f in (card.get("guardrails") or {}).get("red_flags") or [] if str(f).lower() in q]
+
+
+def _row(r) -> str:
+    return "; ".join(f"{k}: {v}" for k, v in r.items() if v not in (None, "")) if isinstance(r, dict) else str(r)
+
+
+@lru_cache(maxsize=None)
+def user_rows(name: str, user: str) -> tuple[str, ...]:
+    """Her rows from the card's user_files: JSON {user: [rows]} or CSV (filtered by a `user` column if any)."""
+    rows = []
+    for f in (load_card(name).get("sources") or {}).get("user_files") or []:
+        p = REPO / f
+        if p.suffix == ".json":
+            rows += [_row(r) for r in json.loads(p.read_text()).get(user, [])]
+        elif p.suffix == ".csv":
+            with p.open() as fh:
+                rows += [_row(r) for r in csv.DictReader(fh) if r.get("user", user) == user]
+    return tuple(rows)
+
+
+async def _kb(card: dict, query: str):
+    from context import make_engine
+    eng = await asyncio.to_thread(make_engine)
+    return await asyncio.to_thread(eng.retrieve_sync, f"expert-{card['name']}", KB_USER, query, 1500,
+                                   channels=("dense", "bm25"), k=6, profile=False, log=False)
+
+
+async def _mine(card: dict, question: str, tenant: str | None, user: str | None) -> list[str]:
+    """Her own data: the household context (backend's medicine routines) first, else the card's user_files."""
+    if not user:
+        return []
+    if tenant:
+        from context import make_engine
+        eng = await asyncio.to_thread(make_engine)
+        kinds = set(card.get("household_kinds") or [])
+        pack = await eng.retrieve(tenant, user, question, 400)
+        rows = [i.text for i in pack.items if i.kind in kinds]
+        if rows:
+            return rows
+    return list(user_rows(card["name"], user))
+
+
+def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, flags: list[str],
+           asker: str | None = None) -> tuple[str, str]:
+    g = card.get("guardrails") or {}
+    rules = "\n".join(f"- {r}" for r in g.get("rules") or [])
+    system = (f"{card['persona'].strip()}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a doctor')}.\n\n"
+              "Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: dose change, "
+              "diagnosis, new symptom, not in the sources) or [RISK:emergency] (a red-flag symptom), then the answer. "
+              "Cite the numbered sources you used like [2]; cite the personal list as [list].")
+    if flags:
+        system += (f"\n\nEMERGENCY: the question mentions a red-flag symptom ({', '.join(flags)}). "
+                   f"Start with [RISK:emergency]. {g.get('emergency_reply', '')}")
+    who = (user or "").capitalize()
+    src = "\n".join(f"[{n}] {it.text}" for n, it in enumerate(kb.items, 1)) or "(no sources found)"
+    data = ("\n".join(f"- {r}" for r in mine) if mine else
+            "(not known: if it matters, say which medicine you mean or ask her doctor)")
+    label = f"{who}'s" if who else "Her"
+    lang = ("Reply in Hindi, fully in Devanagari." if re.search(r"[\u0900-\u097F]", question) else
+            "Reply in English (the question is in English), unless it is Hinglish (Hindi in Latin letters): then Hindi in Devanagari.")
+    asker = (asker or user or "").capitalize()
+    to = (f"{asker} is asking about {who}'s medicines." if asker and asker != who else
+          f"{who} herself is asking: speak to her as 'you'." if who else "")
+    body = f"Sources:\n{src}\n\n{label} own list [list]:\n{data}\n\n{to}\nQuestion: {question}\n\n{lang}"
+    return system, body
+
+
+def citations(answer: str, kb) -> list[dict]:
+    out, seen = [], set()
+    for grp in _REF.findall(answer):
+        for n in map(int, grp.split(",")):
+            if not 1 <= n <= len(kb.items):
+                continue
+            it = kb.items[n - 1]
+            url = it.source.removeprefix("doc:").rsplit("#c", 1)[0]
+            if url not in seen:  # several chunks of one page are one citation
+                seen.add(url)
+                title = it.text[1:it.text.index("]")] if it.text.startswith("[") else url
+                out.append({"n": n, "title": title, "url": url})
+    return out
+
+
+async def stream(name: str, question: str, tenant: str | None = None, user: str | None = None,
+                 session: str | None = None, asker: str | None = None, max_tokens: int = 450):
+    """user = whose data (her medicines); asker = who is asking (default: user herself; 'siddarth' in the son's view)."""
+    from brain import llm
+    from core.latency import mark
+    card = load_card(name)
+    t0 = time.perf_counter()
+    flags = red_flags(card, question)
+    kb, mine = await asyncio.gather(_kb(card, expand(card, question)), _mine(card, question, tenant, user))
+    t_ret = time.perf_counter()
+    system, body = prompt(card, question, kb, mine, user, flags, asker)
+    buf, answer, risk, first, open_ = "", "", None, None, True
+    async for ev in llm.stream(llm.models()[1], system, [{"role": "user", "content": [{"text": body}]}],
+                               max_tokens=max_tokens):
+        if not isinstance(ev, str):
+            continue
+        if open_:  # hold back the leading [RISK:x] tag
+            buf += ev
+            s = buf.lstrip()
+            if m := re.match(r"\[RISK:\s*(\w+)\]\s*", s):
+                risk, ev, open_ = m.group(1).lower(), s[m.end():], False
+            elif "[RISK:".startswith(s[:6]) and "]" not in s and len(s) < 30:
+                continue
+            else:
+                ev, open_ = buf, False
+            if not ev:
+                continue
+        if first is None:
+            first = time.perf_counter()
+            mark(session or f"expert-{name}", "expert_first_token", (first - t0) * 1000, expert=name)
+        answer += ev
+        yield ev
+    risk = "emergency" if flags else (risk if risk in RISKS else "safe")
+    answer = answer.strip()
+    yield {"answer": answer, "spoken": re.sub(r"\s*" + _REF.pattern + r"|\s*\[list\]", "", answer).strip(),
+           "citations": citations(answer, kb), "risk": risk, "red_flags": flags,
+           "ms": {"retrieve": round((t_ret - t0) * 1000), "first_token": round(((first or time.perf_counter()) - t0) * 1000),
+                  "total": round((time.perf_counter() - t0) * 1000)},
+           "_prompt": (system, body)}
+
+
+async def ask(name: str, question: str, tenant: str | None = None, user: str | None = None,
+              session: str | None = None, asker: str | None = None) -> dict:
+    async for ev in stream(name, question, tenant, user, session, asker):
+        if isinstance(ev, dict):
+            ev.pop("_prompt", None)
+            return ev
+    raise RuntimeError("expert stream ended without a result")
