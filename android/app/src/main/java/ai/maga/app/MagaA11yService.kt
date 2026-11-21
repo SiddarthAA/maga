@@ -539,6 +539,7 @@ class MagaA11yService : AccessibilityService() {
     fun onStatus(s: String) {
         orb?.let { (it as? OrbView)?.status = s }
         if (s == "listening" && Maga.talking) caption(Maga.listeningTag(), unsolicited = true)
+        if (s == "thinking") caption(Maga.thinkingLine(), unsolicited = true)
     }
 }
 
@@ -583,14 +584,15 @@ private class OrbView(ctx: Context) : View(ctx) {
                 c.drawCircle(half, half, r * (1.18f + lvl * 0.45f), p); p.style = Paint.Style.FILL
             }
             "speaking" -> { p.color = 0xFFE39B2D.toInt(); p.alpha = (70 + out * 120).toInt(); c.drawCircle(half, half, r * (1.15f + out * 0.5f), p) }
-            "thinking", "acting" -> {   // a slow arc in paper white on a marigold halo: reads on dark and light apps
-                p.color = 0xFFE39B2D.toInt(); p.alpha = 70; c.drawCircle(half, half, r * 1.32f, p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.07f; p.strokeCap = Paint.Cap.ROUND
-                val a = (t * 140f) % 360f
-                p.color = 0xFF1F2547.toInt(); p.alpha = 160
-                c.drawArc(half - r * 1.25f, half - r * 1.25f, half + r * 1.25f, half + r * 1.25f, a, 110f, false, p)
-                p.color = Color.WHITE; p.alpha = 255; p.strokeWidth = half * 0.045f
-                c.drawArc(half - r * 1.25f, half - r * 1.25f, half + r * 1.25f, half + r * 1.25f, a, 110f, false, p); p.style = Paint.Style.FILL
+            "thinking", "acting" -> {   // a full marigold halo and a thick two-tone arc turning round it: nothing like listening
+                p.color = 0xFFE39B2D.toInt(); p.alpha = 110; c.drawCircle(half, half, r * 1.42f, p)
+                val o = r * 1.3f
+                p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = half * 0.11f
+                val a = (t * 150f) % 360f
+                p.color = 0xFF1F2547.toInt(); p.alpha = 140; c.drawArc(half - o, half - o, half + o, half + o, a, 130f, false, p)
+                p.color = 0xFFE39B2D.toInt(); p.alpha = 255; p.strokeWidth = half * 0.08f; c.drawArc(half - o, half - o, half + o, half + o, a, 130f, false, p)
+                p.color = Color.WHITE; p.strokeWidth = half * 0.04f; c.drawArc(half - o, half - o, half + o, half + o, a + 70f, 60f, false, p)
+                p.style = Paint.Style.FILL
             }
             else -> { p.color = 0xFFE39B2D.toInt(); p.alpha = (45 + 25 * (sin(t * 1.6f) + 1) / 2).toInt(); c.drawCircle(half, half, r * 1.3f, p) }
         }
@@ -603,7 +605,7 @@ private class OrbView(ctx: Context) : View(ctx) {
                 val x = half + i * r * 0.32f
                 c.drawRoundRect(x - r * 0.09f, half - h, x + r * 0.09f, half + h, r * 0.09f, r * 0.09f, p)
             }
-        } else drawMic(c, half, half, r * 0.75f, p, 0xFF1F2547.toInt())
+        } else drawMic(c, half, half, r * 0.75f, p, if (status == "thinking" || status == "acting") 0x661F2547 else 0xFF1F2547.toInt())
         postInvalidateOnAnimation()
     }
 }

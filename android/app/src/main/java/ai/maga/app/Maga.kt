@@ -135,6 +135,8 @@ object Maga {
         }, 1500)
     }
     fun listeningTag() = if (lang.value.startsWith("en")) "Listening…" else "सुन ${rh()} हूँ…"
+    /** While Maga works out the answer, the bubble says so instead of still showing her words. */
+    fun thinkingLine() = if (lang.value.startsWith("en")) "One moment…" else "एक सेकंड, $address… देख${if (female) "ती" else "ता"} हूँ"
     val connected = MutableStateFlow(false)
     val modeFlow = MutableStateFlow("instruct")
     val lang = MutableStateFlow("hi-IN")        // language of the latest transcript/say: labels follow it

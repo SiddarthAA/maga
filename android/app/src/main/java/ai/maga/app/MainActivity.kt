@@ -304,8 +304,11 @@ fun TalkButton(status: String) {
                     drawCircle(Marigold.copy(alpha = (1 - p) * 0.5f), r * (1.08f + p * 0.3f), c, style = Stroke(r * 0.05f))
                 }
             }
-            "thinking" -> drawArc(Indigo, t * 360f, 110f, false, Offset(c.x - r * 1.16f, c.y - r * 1.16f),
-                androidx.compose.ui.geometry.Size(r * 2.32f, r * 2.32f), style = Stroke(r * 0.06f))
+            "thinking" -> {   // full halo + a thick turning arc, mic dimmed: clearly "working on it"
+                drawCircle(Marigold.copy(alpha = 0.28f), r * 1.3f, c)
+                drawArc(Indigo.copy(alpha = 0.85f), t * 360f, 130f, false, Offset(c.x - r * 1.18f, c.y - r * 1.18f),
+                    androidx.compose.ui.geometry.Size(r * 2.36f, r * 2.36f), style = Stroke(r * 0.11f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            }
             "acting" -> for (i in 0..2) {
                 val a = (t + i / 3f) * 2 * PI
                 drawCircle(Indigo, r * 0.08f, Offset(c.x + cos(a).toFloat() * r * 1.2f, c.y + sin(a).toFloat() * r * 1.2f))
@@ -314,7 +317,8 @@ fun TalkButton(status: String) {
         }
         drawCircle(Marigold, r, c)
         drawCircle(Paper, r, c, style = Stroke(r * 0.05f))
-        drawIntoCanvas { drawMic(it.nativeCanvas, c.x, c.y, r * 0.95f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG), Indigo.toArgb()) }
+        drawIntoCanvas { drawMic(it.nativeCanvas, c.x, c.y, r * 0.95f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG),
+            if (status == "thinking" || status == "acting") Indigo.copy(alpha = 0.4f).toArgb() else Indigo.toArgb()) }
     }
 }
 
