@@ -285,8 +285,10 @@ def test_confirm_answered_by_voice(client, monkeypatch):
         speak(ws)
         frames(ws, lambda k, m: k == "state" and m.get("window_ms"))  # asked: mic open for her answer
         speak(ws)  # she says "haan, book karo"
-        frames(ws, idle)
+        out = frames(ws, idle)
     assert seen["r"].data == {"confirmed": True, "via": "voice"}
+    done_ = [m for k, m in out if k == "confirm_done"]
+    assert done_ == [{"type": "confirm_done", "id": "c1", "confirmed": True}]  # the app closes the card
 
 
 def test_situation_reaches_the_pack_and_media_frames_update_it(client, monkeypatch):
@@ -351,3 +353,52 @@ def test_guardian_policy_only_scam_speaks(client, monkeypatch):
     assert seen[0][1:] == ("Ravi", "com.whatsapp", ["Ravi", "Priya", "Dr. Sharma", "Lakshmi"])
     alerts = client.get("/v1/tenants/maga/alerts").json()
     assert [a["severity"] for a in alerts] == ["info", "critical", "critical", "critical"]
+
+
+def test_confirm_done_on_timeout_and_when_a_new_turn_replaces_it(client, monkeypatch):
+    from api import session
+
+    async def respond(self, turn, context, mode, verdict):
+        if "book" in turn.text.lower():
+            yield stubs.ToolCall(id=f"c{len(self.results)}-{turn.ts}", name="confirm", args={"question": "Book it?"})
+        yield "ok"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    monkeypatch.setattr(stubs.StubSTT, "english", "book a cab")
+    monkeypatch.setitem(session.TIMEOUT_S, "confirm", 0.2)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        speak(ws)
+        cid = frames(ws, lambda k, m: k == "confirm")[-1][1]["id"]
+        done_ = frames(ws, lambda k, m: k == "confirm_done")[-1][1]
+        assert done_ == {"type": "confirm_done", "id": cid, "confirmed": False}  # timed out
+        frames(ws, idle)
+    monkeypatch.setitem(session.TIMEOUT_S, "confirm", 30)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        speak(ws)
+        cid = frames(ws, lambda k, m: k == "confirm")[-1][1]["id"]
+        monkeypatch.setattr(stubs.StubSTT, "english", "what time is it")  # she says something else: a new turn
+        speak(ws)
+        done_ = frames(ws, lambda k, m: k == "confirm_done")[-1][1]
+        assert done_ == {"type": "confirm_done", "id": cid, "confirmed": False}
+
+
+def test_keyterms_say_maga_whatever_the_tenant_is_called(client):
+    from api import store
+    from api.session import Session
+    store.update("tenants", {"id": "maga"}, name="E2E test (bench/e2e)")
+    assert Session(None, client.app.state.v, "maga", "amma").keyterms()[:4] == ["Maga", "Hey Maga", "Hi Maga", "मगा"]
+
+
+def test_telegram_only_for_listed_tenants(client, monkeypatch):
+    from api import store
+    sent = []
+    monkeypatch.setattr(store, "TG_LAST", {})
+    monkeypatch.setattr(store, "telegram", lambda sev, text, raw=False: sent.append(text))
+    monkeypatch.delenv("TELEGRAM_TENANTS", raising=False)
+    store.add_alert("e2e", "amma", "critical", "test chest pain")
+    store.add_alert("maga", "amma", "critical", "real chest pain")
+    assert sent == ["real chest pain"] and len(store.rows("select * from alerts where tenant='e2e'")) == 1
+    monkeypatch.setenv("TELEGRAM_TENANTS", "maga,e2e")
+    store.add_alert("e2e", "appa", "critical", "now it goes")
+    assert sent[-1] == "now it goes"

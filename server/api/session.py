@@ -56,6 +56,14 @@ SORRY = {"hi-IN": "माफ़ कीजिए अम्मा, एक बा�
 NAME_SCRIPT = {"Maga": ["मगा", "मागा", "हे मगा", "नमस्ते मगा"]}
 
 
+def assistant_name(tenant: str) -> str:
+    try:
+        from brain.brain import persona  # the persona pack names the assistant
+        return persona(tenant).get("name") or "Maga"
+    except Exception:
+        return "Maga"
+
+
 def line(table: dict, lang: str) -> str:
     return table.get(lang, table["en-IN"])
 
@@ -486,7 +494,7 @@ class Session:
 
     def keyterms(self) -> list[str]:
         """The assistant's own name first, then people's names, aliases and medicines to bias STT ("Maga", "Ravi")."""
-        name = (store.one("select name from tenants where id=?", self.tenant) or {}).get("name") or self.tenant
+        name = assistant_name(self.tenant)  # the assistant is Maga whatever the tenant is called (e.g. the e2e tenant)
         terms = [name, f"Hey {name}", f"Hi {name}", *NAME_SCRIPT.get(name, [])]
         for p in store.rows("select name, aliases from people where tenant=? and user=?", self.tenant, self.user):
             terms += [p["name"], *p["aliases"]]
@@ -675,6 +683,9 @@ class Session:
             self.pending[call.id] = (call.name, fut)
             try:
                 if call.name == "confirm":  # ask out loud, then on screen; she may answer on the card or by voice
+                    for cid, (name, old) in list(self.pending.items()):
+                        if name == "confirm" and cid != call.id and not old.done():  # a newer question replaces it
+                            old.set_result(ToolResult(cid, False, {"confirmed": False, "error": "replaced"}))
                     await self.say(a.get("question", ""))
                     await self.send(type="confirm", id=call.id, question=a.get("question", ""))
                     await self.open_mic(WINDOW_MS)
@@ -687,6 +698,10 @@ class Session:
                 return ToolResult(call.id, False, {"error": "timeout"})
             finally:
                 self.pending.pop(call.id, None)
+                if call.name == "confirm":  # answered any way but a tap on its card: tell the app to close the card
+                    r = fut.result() if fut.done() and not fut.cancelled() else None
+                    if r is None or r.data.get("via") == "voice" or r.data.get("error") == "replaced":
+                        self.spawn(self.send(type="confirm_done", id=call.id, confirmed=bool(r and r.data.get("confirmed"))))
         if call.name == "alert_family":
             if self.alerted:
                 return ToolResult(call.id, True, {"already_alerted": True})

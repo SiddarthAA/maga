@@ -268,7 +268,8 @@ async def summary(v, tenant: str, send: bool = True) -> dict[str, str]:
         for g in (u for u in users if u["role"] == "guardian"):
             out[g["id"]] = text
             if send:
-                store.telegram("", text, raw=True)
+                if store.telegram_on(tenant):
+                    store.telegram("", text, raw=True)
                 store.insert("summaries", tenant=tenant, guardian=g["id"], text=text, ts=time.time())  # the web's letters  # ponytail: one TELEGRAM_CHAT_ID for all guardians; per-guardian chat ids when there are two sons
     return out
 
