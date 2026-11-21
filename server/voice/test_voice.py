@@ -53,6 +53,7 @@ def _fake_stt(script):
     stt = sv.SarvamSTT.__new__(sv.SarvamSTT)
     stt.client = NS(speech_to_text_realtime_streaming=NS(connect=connect))
     stt.silence_ms, stt.hold_ms, stt.stream_type, stt.fallback = 1000, 1500, "fast", None
+    stt._spares, stt._users, stt._fails, stt._breaker_until = {}, {}, 0, 0.0
     return stt
 
 
@@ -83,6 +84,60 @@ def test_caption():
     # a final that shows up again for an emitted utterance doesn't make a second turn
     out = asyncio.run(_run_fake({"codemix": hi + [_ev("transcript.final", 0, "रवि को फ़ोन लगाओ")], "translate": en}))
     assert sum(f for f, *_ in out) == 1, out
+
+
+def _pool_stt(pairs: list[tuple[list, list]], fallback=True):
+    """A SarvamSTT whose n-th opened pair replays pairs[n] = (translate events, codemix events)."""
+    import voice.sarvam as sv
+    from core.contracts import Transcript
+    opened = {"translate": 0, "codemix": 0}
+
+    @asynccontextmanager
+    async def connect(mode, **kw):
+        i = opened[mode]
+        opened[mode] += 1
+        en, hi = pairs[min(i, len(pairs) - 1)]
+        yield FakeWS(en if mode == "translate" else hi)
+
+    class FakeOpenAI:
+        async def stream(self, audio, lang, session="", keyterms=None):
+            async for _ in audio:
+                yield Transcript(text="openai", final=True, lang="hi-IN", english="openai")
+
+    stt = _fake_stt({})
+    stt.client = NS(speech_to_text_realtime_streaming=NS(connect=connect))
+    stt.fallback = FakeOpenAI() if fallback else None
+    return stt, opened
+
+
+async def _utterances(stt, n, gap=0.3):
+    async def audio():
+        for _ in range(n):
+            yield bytes(3200)
+            await asyncio.sleep(gap)
+    return [(t.text, t.english) async for t in stt.stream(audio(), "hi-IN", session="test") if t.final]
+
+
+def test_sessions():
+    import voice.sarvam as sv
+    sv.PAIR_WAIT = 0.2
+    ok = ([_ev("transcript.final", 0, "Call Ravi.")], [_ev("transcript.final", 0, "रवि को फ़ोन लगाओ।")])
+    cap = {"event": "error", "code": "session_time_limit_exceeded", "is_fatal": True, "message": "1800s", "utterance_idx": 0}
+    boom = {"event": "error", "code": "internal", "is_fatal": True, "message": "boom", "utterance_idx": 0}
+    # one session per utterance: 3 utterances open 3 pairs (+1 spare kept ready)
+    stt, opened = _pool_stt([ok])
+    assert asyncio.run(_utterances(stt, 3)) == [("रवि को फ़ोन लगाओ।", "Call Ravi.")] * 3
+    assert opened["translate"] >= 3, opened
+    # Sarvam's 1800 s cap mid-utterance: reconnect and replay, no failover
+    stt, _ = _pool_stt([([cap], [cap]), ok])
+    assert asyncio.run(_utterances(stt, 1)) == [("रवि को फ़ोन लगाओ।", "Call Ravi.")]
+    # a failure moves only that utterance to OpenAI; the next one is Sarvam again
+    stt, _ = _pool_stt([([boom], [boom]), ok])
+    assert asyncio.run(_utterances(stt, 2)) == [("openai", "openai"), ("रवि को फ़ोन लगाओ।", "Call Ravi.")]
+    # breaker: after 3 failures in a row, OpenAI is used without trying Sarvam (pair count stops growing)
+    stt, opened = _pool_stt([([boom], [boom])])
+    out = asyncio.run(_utterances(stt, 5))
+    assert out == [("openai", "openai")] * 5 and stt._breaker_until > 0 and opened["translate"] <= 5, (out, opened)
 
 
 def test():
@@ -124,3 +179,5 @@ if __name__ == "__main__":
     test()
     test_caption()
     print("caption checks ok")
+    test_sessions()
+    print("session checks ok")
