@@ -260,6 +260,37 @@ class MagaA11yService : AccessibilityService() {
         }
     }
 
+    /** After a YouTube search: tap the first real video result (not an ad or a Short) once results load (~12 s max). */
+    private var resultsUntil = 0L
+    private val firstResult = object : Runnable {
+        override fun run() {
+            if (SystemClock.uptimeMillis() > resultsUntil) { android.util.Log.i("Maga", "no video result found"); return }
+            val pick = windows.mapNotNull { it.root }.firstOrNull { it.packageName == "com.google.android.youtube" }?.let(::videoResults)?.firstOrNull()
+            if (pick == null) { pointer.postDelayed(this, 500); return }
+            android.util.Log.i("Maga", "play first result: ${pick.contentDescription?.take(60)} -> ${tap(pick)}")
+            skipAds()
+        }
+    }
+
+    fun playFirstResult() {
+        resultsUntil = SystemClock.uptimeMillis() + 12_000
+        pointer.removeCallbacks(firstResult); pointer.postDelayed(firstResult, 1200)
+    }
+
+    private fun videoResults(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val out = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        val r = Rect()
+        fun walk(n: AccessibilityNodeInfo) {
+            if (!n.isVisibleToUser) return
+            val d = n.contentDescription?.toString().orEmpty()
+            n.getBoundsInScreen(r)
+            if (n.isClickable && r.height() > 150 && VIDEO_RESULT.containsMatchIn(d) && !NOT_VIDEO.containsMatchIn(d)) out += r.top to n
+            for (i in 0 until n.childCount) n.getChild(i)?.let(::walk)
+        }
+        walk(root)
+        return out.sortedBy { it.first }.map { it.second }
+    }
+
     /** Called after play_youtube opens the video: watch ~20 s for a Skip button and tap it. */
     fun skipAds(ms: Long = 20_000) {
         hideBubble.run()
@@ -376,6 +407,11 @@ class MagaA11yService : AccessibilityService() {
 
 /** YouTube's skip-ad button, in English or Hindi (not "Skip intro" or a video title that starts with Skip). */
 val SKIP_LABEL = Regex("^\\s*(skip( ads?)?|विज्ञापन छोड़ें)\\s*$", RegexOption.IGNORE_CASE)
+
+/** A YouTube search result that is a real video (its description carries a duration or "play video"). */
+val VIDEO_RESULT = Regex("play video|वीडियो चलाएं|\\d+\\s*(minutes?|seconds?|hours?|मिनट|सेकंड|घंटे)", RegexOption.IGNORE_CASE)
+/** Ads and Shorts, which aren't what she asked for. */
+val NOT_VIDEO = Regex("shorts|sponsored|\\bad\\b|विज्ञापन|प्रायोजित", RegexOption.IGNORE_CASE)
 
 /** Status colours shared by the in-app button and the floating orb. */
 fun statusColor(s: String): Int = when (s) {

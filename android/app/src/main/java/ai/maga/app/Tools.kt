@@ -58,8 +58,9 @@ object Tools {
                     ?: bhajans.values.first().takeIf { q.isBlank() }
                 val i = if (vid != null) Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$vid"))
                         else Intent(Intent.ACTION_SEARCH).putExtra("query", q)
-                if (Maga.launch(i.setPackage(YT))) {
-                    MagaA11yService.instance?.skipAds()
+                // a fresh YouTube task: otherwise the old video's player comes back and the new one never loads
+                if (Maga.launch(i.setPackage(YT).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) {
+                    MagaA11yService.instance?.let { if (vid == null) it.playFirstResult() else it.skipAds() }
                     ok(JSONObject().put("video_id", vid ?: "").put("search", vid == null))
                 } else fail("youtube missing")
             }

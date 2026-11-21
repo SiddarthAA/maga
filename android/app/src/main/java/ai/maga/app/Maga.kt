@@ -14,7 +14,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -32,6 +34,8 @@ sealed interface Screen {
     data class Photos(val person: String?) : Screen
     data class Camera(val id: String, val purpose: String) : Screen
     data object Family : Screen
+    data object Pair : Screen        // first run: scan the son's QR
+    data object Onboard : Screen     // permissions walkthrough
 }
 
 /** A question on screen. `reminder` = the medicine reminder (warm card, "हाँ, ले ली" / "अभी नहीं", a chime). */
@@ -51,7 +55,37 @@ const val WARM = 0xFFFFF1D0.toInt()   // reminder card
 @SuppressLint("StaticFieldLeak")
 object Maga {
     private const val TAG = "Maga"
-    const val TENANT = "maga"
+    val TENANT: String get() = prefs.getString("tenant", "maga")!!
+    /** Her name as the son entered it (from pairing), e.g. "Amma". */
+    val name: String get() = prefs.getString("name", null) ?: USER.replaceFirstChar { it.uppercase() }
+    /** Paired by QR, or set up by hand (--es host) before pairing existed: never show pairing to those phones. */
+    val paired: Boolean get() = prefs.contains("paired") || prefs.contains("host")
+
+    /**
+     * maga://pair?host=…&tenant=…&user=…&code=… (DECISIONS #44): claim the code, store who this phone belongs to.
+     * If the claim route isn't reachable, the QR's own tenant/user are used so the phone still works.
+     */
+    fun pair(uri: android.net.Uri, done: (String) -> Unit) {
+        val host = uri.getQueryParameter("host")?.removePrefix("http://")?.removePrefix("https://")?.trimEnd('/')
+        val code = uri.getQueryParameter("code").orEmpty()
+        Thread {
+            val base = "http://${host ?: this.host}"
+            val claim = runCatching {
+                val body = JSONObject().put("code", code).toString().toRequestBody("application/json".toMediaType())
+                http.newCall(Request.Builder().url("$base/v1/pair/claim").post(body).build()).execute()
+                    .use { r -> if (r.isSuccessful) JSONObject(r.body!!.string()) else null }
+            }.getOrNull()
+            val e = prefs.edit()
+            host?.let { e.putString("host", it) }
+            e.putString("tenant", claim?.optString("tenant")?.ifBlank { null } ?: uri.getQueryParameter("tenant") ?: "maga")
+            e.putString("user", claim?.optString("user")?.ifBlank { null } ?: uri.getQueryParameter("user") ?: "amma")
+            claim?.optString("name")?.ifBlank { null }?.let { e.putString("name", it) }
+            claim?.optString("mode")?.ifBlank { null }?.let { e.putString("mode", it) }
+            e.putBoolean("paired", true).commit()
+            Log.i(TAG, "paired: claim=${claim != null} user=$USER host=${this.host}")
+            main.post { modeFlow.value = mode; reconnect(); done(name) }
+        }.start()
+    }
     /** The elder on this phone (household: amma, appa); `--es user appa` switches it. */
     var USER: String
         get() = prefs.getString("user", "amma")!!

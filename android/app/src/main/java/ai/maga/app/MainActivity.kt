@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Maga.init(this)
+        if (!Maga.paired) Maga.screen.value = Screen.Pair   // fresh install: the son's QR first
         debugIntent(intent)
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(arrayOf(
             Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
@@ -127,6 +128,7 @@ class MainActivity : ComponentActivity() {
      * | --es pcm ravi.pcm (16 kHz s16le in /sdcard/Android/data/ai.maga.app/files/, spoken as if into the mic)
      */
     private fun debugIntent(i: Intent) {
+        i.data?.takeIf { it.scheme == "maga" && it.host == "pair" }?.let { startPairing(it); return }   // QR link opened directly
         i.getStringExtra("host")?.let { Maga.host = it }
         i.getStringExtra("user")?.let { Maga.USER = it }
         if (i.getBooleanExtra("fakemedia", false)) fakeMedia()
@@ -163,13 +165,15 @@ class MainActivity : ComponentActivity() {
 fun App() {
     val screen by Maga.screen.collectAsState()
     val ask by Maga.ask.collectAsState()
-    BackHandler(screen != Screen.Home) { Maga.screen.value = Screen.Home }
+    BackHandler(screen != Screen.Home && screen != Screen.Pair) { Maga.screen.value = Screen.Home }
     Box(Modifier.fillMaxSize().background(Cream).safeDrawingPadding()) {
         when (val s = screen) {
             Screen.Home -> ElderScreen()
             is Screen.Photos -> PhotosScreen(s.person)
             is Screen.Camera -> CameraScreen(s)
             Screen.Family -> FamilyScreen()
+            Screen.Pair -> PairScreen()
+            Screen.Onboard -> OnboardScreen()
         }
         ask?.let { AskCard(it) }
     }
@@ -210,7 +214,8 @@ fun ElderScreen() {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (heard.isNotBlank()) Text("“$heard”", fontSize = 26.sp, color = Muted, lineHeight = 34.sp)
-            val greet = if (Maga.lang.collectAsState().value.startsWith("en")) "Hello Amma! I'm Maga.\nAsk me anything." else "नमस्ते अम्मा! मैं मगा हूँ।\nकुछ भी पूछिए।"
+            val greet = if (Maga.lang.collectAsState().value.startsWith("en")) "Hello ${Maga.name}! I'm Maga.\nTap the button and ask me anything."
+                else "नमस्ते ${hindiName(Maga.name)}!\nमैं मगा हूँ। नीचे का बटन दबाकर कुछ भी पूछिए।"
             Text(if (said.isBlank() && heard.isBlank()) greet else said, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
                 color = Ink, lineHeight = 44.sp)
         }
