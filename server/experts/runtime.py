@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 CARDS = Path(__file__).resolve().parent / "cards"
 USER_CARDS = Path(__file__).resolve().parents[1] / "data/experts/cards"  # made from the web app (gitignored)
 KB_USER = "kb"
+DEMO_TENANT = "maga"  # the cards' user_files are this tenant's demo data; never shown to another tenant
 RISKS = ("safe", "caution", "emergency")
 # False while an eval runs: its reads of her profile stay out of her Context X-ray (engine retrieve log=False)
 TRACE = contextvars.ContextVar("experts_trace", default=True)
@@ -171,15 +172,71 @@ async def _mine(card: dict, question: str, tenant: str | None, user: str | None)
         rows = [i.text for i in pack.items if i.kind in kinds]
         if rows:
             return rows
-    return list(user_rows(card["name"], user))
+    return list(user_rows(card["name"], user)) if demo_ok(card, tenant) else []
+
+
+def demo_ok(card: dict, tenant: str | None) -> bool:
+    """A card's user_files belong to one tenant (card user_files_tenant, default maga); None = CLI / eval runs."""
+    return tenant is None or tenant == card.get("user_files_tenant", DEMO_TENANT)
+
+
+async def profile_meta(tenant: str, user: str, kind: str) -> list[dict]:
+    """The structured meta of her live profile facts of one kind (her file + her household's), newest first."""
+    from context import make_engine
+    eng = await asyncio.to_thread(make_engine)
+
+    def read():
+        rows = eng.list(tenant, user, kind=kind, limit=100)
+        if rows and "meta" in rows[0]:
+            return [r["meta"] for r in rows if r.get("meta")]
+        # ponytail: engine.list() returns no meta yet, so read the fact rows' meta column (asked #context for it)
+        out = []
+        files = eng._files(tenant, user) if hasattr(eng, "_files") else [(user, "personal")]
+        for owner, _ in files:
+            for (raw,) in eng.ns(tenant, owner).db.execute(
+                    "select meta from fact where kind=? and superseded_by is null and meta is not null order by id desc",
+                    (kind,)):
+                if m := json.loads(raw or "{}"):
+                    out.append(m)
+        return out
+    return await asyncio.to_thread(read)
+
+
+MASCULINE = ("You are Maga and speak as a man (her son's voice): in Hindi always use masculine forms for yourself "
+             "(मैं बता सकता हूँ, देख रहा हूँ, पूछूँगा; never सकती / रही / पूछूँगी for yourself).")
+_SENT = re.compile(r"[^।.!?\n]+")
+_FEM_SELF = re.compile(r"(सकती|रही|करती|बताती|देती|चाहती|पाती|लेती|समझती)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)")
+_FEM_FUT = re.compile(r"(ूँगी|ूंगी)(?=[\s।,.!?]|$)")
+
+
+def feminine_self(text: str) -> bool:
+    """Maga talking about itself in the feminine: a first-person feminine future (करूँगी), a feminine participle with
+    हूँ, or one in a sentence with मैं ('मैं सलाह नहीं दे सकती'). 'आप ले सकती हैं' (to her) is fine."""
+    if _FEM_FUT.search(text):
+        return True
+    for sent in _SENT.findall(text):
+        for m in _FEM_SELF.finditer(sent):
+            if m.group(2) or ("मैं" in sent and not re.match(r"\s*(है|हैं)", sent[m.end():])):
+                return True
+    return False
+
+
+@lru_cache(maxsize=None)
+def voice_note(tenant: str | None) -> str:
+    """How Maga speaks about itself, from brain's persona pack when it says so; else the son's (masculine) voice."""
+    try:
+        from brain.brain import persona
+        return persona(tenant or "maga").get("voice_note") or MASCULINE
+    except Exception:
+        return MASCULINE
 
 
 def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, flags: list[str],
-           asker: str | None = None) -> tuple[str, str]:
+           asker: str | None = None, tenant: str | None = None) -> tuple[str, str]:
     g = card.get("guardrails") or {}
     rules = "\n".join(f"- {r}" for r in g.get("rules") or [])
     ud = card.get("user_data") or {}
-    system = (f"{card['persona'].strip()}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
+    system = (f"{card['persona'].strip()}\n{voice_note(tenant)}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
               f"Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: "
               f"{g.get('caution_when', 'not in the sources')}) or [RISK:emergency] ({g.get('emergency_when', 'a red flag')}), "
               "then the answer. Cite the numbered sources you used like [2]. Never put a marker on the personal list; "
@@ -237,7 +294,7 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     queries = [expand(card, question)] + ([expand(card, question + " " + " ".join(mine)[:300])] if mine else [])
     kb = await _kb(card, *queries, k=7 if mine else 6)
     t_ret = time.perf_counter()
-    system, body = prompt(card, question, kb, mine, user, flags, asker)
+    system, body = prompt(card, question, kb, mine, user, flags, asker, tenant)
     buf, raw, pend, risk, first, open_ = "", "", "", None, None, True
     async for ev in llm.stream(llm.models()[1], system, [{"role": "user", "content": [{"text": body}]}],
                                max_tokens=max_tokens):

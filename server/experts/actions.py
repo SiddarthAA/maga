@@ -14,7 +14,7 @@ import statistics
 import time
 from functools import lru_cache
 
-from .runtime import REPO, _mine, household
+from .runtime import REPO, _mine, demo_ok, household, profile_meta
 
 DEVA = re.compile(r"[ऀ-ॿ]")
 WORD = re.compile(r"[\wऀ-ॿ]+")
@@ -128,8 +128,11 @@ async def youtube(card: dict, request: str, tenant=None, user=None, lang=None) -
 
 # --- groceries -----------------------------------------------------------------
 
-def usual(card: dict, user: str | None) -> list[dict]:
+def usual(card: dict, tenant: str | None, user: str | None) -> list[dict]:
+    """The card's file rows for this user, only for the tenant that file belongs to."""
     out = []
+    if not demo_ok(card, tenant):
+        return out
     for f in (card.get("sources") or {}).get("user_files") or []:
         if f.endswith(".json"):
             out += json.loads((REPO / f).read_text()).get(user or "", [])
@@ -142,7 +145,7 @@ async def groceries(card: dict, request: str, tenant=None, user=None, lang=None)
     (an LLM pass could turn those into items if the household data grows past a demo list)."""
     t0 = time.perf_counter()
     req = request.lower()
-    items = usual(card, user)
+    items = usual(card, tenant, user)
     # the items she named, or her whole usual list ('the usual', 'रोज़ का सामान')
     named = [i for i in items if any(a in req for a in i.get("aliases", []) + [i["item"].lower()])] or items
     apps = card.get("apps") or {}
@@ -159,7 +162,9 @@ async def groceries(card: dict, request: str, tenant=None, user=None, lang=None)
              {"tool": "confirm", "args": {"question": "Order these? Payment needs your yes.", "kind": "payment"}}]
     hindi = _hindi(request, lang)
     lst = ", ".join(f"{i.get('qty', 1)} x {i['item']}" for i in named)
-    answer = (f"{app.capitalize()} पर ये मँगवा रहा हूँ: {lst}। पेमेंट से पहले आपसे पूछूँगा।" if hindi else
+    answer = (("क्या-क्या मँगवाना है? बता दीजिए, फिर मैं ऑर्डर तैयार करता हूँ।" if hindi else
+               "What would you like me to order? Tell me the items and I'll get the cart ready.") if not named else
+              f"{app.capitalize()} पर ये मँगवा रहा हूँ: {lst}। पेमेंट से पहले आपसे पूछूँगा।" if hindi else
               f"Ordering on {app.capitalize()}: {lst}. I'll stop before payment so you can confirm.")
     return {"app": app, "package": pkg, "items": [{"item": i["item"], "qty": i.get("qty", 1)} for i in named],
             "plan": plan, "stop_at": "payment", "notes": notes, "answer": answer, "spoken": answer, "citations": [],
@@ -179,20 +184,16 @@ def _has(text: str, words) -> bool:
 
 
 async def places(card: dict, request: str, tenant=None, user=None) -> list[dict]:
-    """Her saved places: profile kind 'place' from the household context, else the card's file."""
+    """Her saved places: her profile's kind 'place' ({name, address, aliases, lat?, lng?}), else the card's file,
+    which only the demo tenant sees. No places -> [] and the plan asks her where."""
     if tenant and user:
-        pack = await household(tenant, user, request, 400)
-        rows = []
-        for it in pack.items:
-            if it.kind != "place":
-                continue
-            name = re.search(r"name:\s*([^;]+)", it.text)
-            addr = re.search(r"address:\s*([^;]+)", it.text)
-            nm = (name.group(1) if name else it.text).strip()
-            rows.append({"name": nm, "address": (addr.group(1).strip() if addr else ""), "aliases": list(_words(nm))})
+        rows = [{"name": str(m["name"]), "address": str(m.get("address") or ""), "hi": m.get("hi"),
+                 "aliases": [str(a) for a in m.get("aliases") or []],
+                 **{k: float(m[k]) for k in ("lat", "lng") if m.get(k) not in (None, "")}}
+                for m in await profile_meta(tenant, user, "place") if m.get("name")]
         if rows:
             return rows
-    return usual(card, user)  # same {user: [rows]} JSON shape
+    return usual(card, tenant, user)
 
 
 def match_place(request: str, rows: list[dict]) -> dict | None:
@@ -238,7 +239,7 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
     veh = "mini" if night or comfort else (veh or "auto")
     rows = await places(card, request, tenant, user)
     place = match_place(request, rows)
-    home = next((p for p in rows if p["name"].lower() == "home"), None)
+    home = next((p for p in rows if p["name"].lower() == "home" or "घर" in (p.get("aliases") or [])), None)
     label = apps[app][veh]
     fare = None
     if place:

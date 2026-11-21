@@ -201,3 +201,35 @@ def test_eval_profile_reads_are_not_traced(monkeypatch):
     asyncio.run(go(True))
     asyncio.run(go(False))
     assert seen == [True, False]
+
+
+def test_no_demo_data_across_tenants(monkeypatch):
+    from experts import actions
+
+    async def no_rows(*a, **k):
+        return ContextPack()
+
+    async def no_meta(*a, **k):
+        return []
+    monkeypatch.setattr(runtime, "household", no_rows)
+    monkeypatch.setattr(actions, "household", no_rows)
+    monkeypatch.setattr(actions, "profile_meta", no_meta)
+    health, ride, groc = (runtime.load_card(n) for n in ("health", "ride", "groceries"))
+    assert asyncio.run(runtime._mine(health, "my medicines", "maga", "amma"))  # the demo tenant's prescriptions
+    assert asyncio.run(runtime._mine(health, "my medicines", "e2e", "amma")) == []  # never another tenant's
+    r = asyncio.run(actions.ride(ride, "मंदिर के लिए ऑटो बुला दो", tenant="e2e", user="amma", hour=10))
+    assert r["plan"]["place"] is None and "कहाँ जाना है" in r["answer"]
+    assert asyncio.run(actions.groceries(groc, "दूध मंगवा दो", tenant="e2e", user="amma"))["items"] == []
+
+
+def test_ride_places_from_profile_meta(monkeypatch):
+    from experts import actions
+
+    async def meta(tenant, user, kind):
+        assert kind == "place"
+        return [{"name": "Home", "address": "Flat 4, Jayanagar", "aliases": ["घर", "ghar"], "lat": 12.93, "lng": 77.58},
+                {"name": "ISKCON temple", "address": "Rajajinagar", "aliases": ["मंदिर", "mandir", "iskcon"],
+                 "lat": 13.01, "lng": 77.55}]
+    monkeypatch.setattr(actions, "profile_meta", meta)
+    r = asyncio.run(actions.ride(runtime.load_card("ride"), "मंदिर के लिए ऑटो बुला दो", tenant="e2e", user="amma", hour=10))
+    assert r["plan"]["place"] == "ISKCON temple" and r["plan"]["drop"] == "Rajajinagar" and r["plan"]["est_fare"]
