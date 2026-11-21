@@ -68,3 +68,19 @@ The first OpenAI request in a process took ~1.6 s vs ~0.65 s warm (connection se
 - Cab flow on four scripted Uber-like screens (home, search, results, ride options): ~1 s per step on gpt-5.4-mini. Found and fixed: models sometimes write node ids as `[1]`, which skipped the target-word gate, so ids are now normalized and a node that isn't on screen is never acted on (or passed unchecked). gpt-5.4-mini sometimes taps an already focused empty field instead of typing; after one unchanged screen the next step goes to gpt-5.5, which types. With that, 2/2 runs reached the ride-options screen and asked her "UberGo ₹182 है; क्या मैं इसे book कर दूँ?" (`ask_user`); a tap on a `₹` target triggers highlight + confirm even when the model says risk none (unit test).
 - "What is this medicine?": gpt-5.4-mini first said "hold it steady" and called `open_camera_and_capture` (after the tool description said it cannot see until it does; before that it guessed from memory). gpt-5.5 read a synthetic Metformin 500 mg strip, said what it's for and what her notes say, no dose advice; ~1.85 s from the image to first text.
 - Guard LLM path (notifications, or her speech with a weak signal): ~820-1100 ms on gpt-5.4-mini. A bank debit alert and a family message came back safe; "new manager from your bank, call me back urgently about your pension" came back scam. Rules alone take ~0 ms.
+
+## Guard: scam SMS precision/recall
+
+Data: `Ridham115/indian-scam-sms-synthetic-audited` (CC-BY-4.0; 1,580 SMS, 797 scam / 783 safe with hard negatives such as real OTP alerts and "KYC updated successfully"; Hinglish, English, Hindi, and Bengali/Marathi/Tamil/Telugu mixed with English). Path: `source="notification"`. Repro: `cd server && uv run --env-file ../.env python -m brain.guard_eval 400 holdout`.
+
+| Guard | Rows | Precision | Recall | F1 |
+|---|---|---|---|---|
+| All rules (strong + weak), no LLM | 1,580 | 0.78 | 0.32 | 0.45 |
+| Strong rules only | 1,580 | 0.93 | 0.07 | 0.13 |
+| **Rules + gpt-5.4-mini, `scam`** (held-out 400) | 400 | **0.98** | **0.93** | **0.96** |
+| Rules + gpt-5.4-mini, `scam` or `suspicious` (held-out 400) | 400 | 0.92 | 0.98 | 0.95 |
+
+- Latency of the LLM path: p50 875 ms, p95 1,120 ms (12 concurrent). Rules: ~0 ms. Zero LLM errors.
+- **Design change from this eval:** weak rules (KYC/PAN/Aadhaar + update, lottery words, electricity cut) also fire on genuine bank notices and chat (most of the 73 rule false positives), so they are now a fallback verdict only when the LLM is down. Strong rules (OTP/PIN asked for, remote-access apps, `.apk`/raw-IP/shortener links, digital arrest, "enter PIN to receive", relative in trouble + money) stay final.
+- Honesty note: the LLM prompt was rewritten after reading misses on the seed-7 sample (where it scored P 0.99 / R 0.97), so the table reports a held-out sample drawn from rows outside it. The data is synthetic (LLM-generated, partly audited) and has no Kannada.
+- Remaining misses: EMI/outage notices labelled scam that look official, and urgent HR/interview messages the model calls suspicious.
