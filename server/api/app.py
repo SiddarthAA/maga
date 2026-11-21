@@ -312,7 +312,9 @@ IMAGES = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 def photos_dir() -> Path:
-    return store.PATH.parent / "family/photos"
+    """Real photos if present (gitignored); else committed placeholders (Unsplash-licensed scenery via picsum.photos)."""
+    real = store.PATH.parent / "family/photos"
+    return real if real.is_dir() else Path(__file__).parent / "placeholder_photos"
 
 
 @app.get("/v1/tenants/{tenant}/photos")

@@ -41,6 +41,7 @@ def test_routines_settings_consent_alerts(client):
 
 
 def test_photos_listing_and_traversal(client, tmp_path):
+    assert set(client.get(f"{B}/photos").json()) == {"Ravi", "Priya", "Lakshmi"}  # placeholders until real ones exist
     d = tmp_path / "family/photos/Priya"
     d.mkdir(parents=True)
     (d / "a.jpg").write_bytes(b"\xff\xd8jpeg")

@@ -188,7 +188,7 @@ class Session:
 
     async def retrieve(self, query: str) -> ContextPack:
         try:
-            with timed(self.id, "context"):
+            with timed(self.id, "context_call"):  # engine logs "context" itself; this adds the thread hop
                 return await self.v.engine.retrieve(self.tenant, self.user, query, CONTEXT_BUDGET)
         except Exception:
             log.exception("context retrieve failed")
