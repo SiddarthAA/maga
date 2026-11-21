@@ -440,16 +440,16 @@ footer p { margin: 4px 0; }
       <div>
         <h2 id="ctx">The right few facts, at the right time</h2>
         <p>Under Maga is our own context engine. For each question it picks the few facts that matter (who Siddarth is, which tablet is at night, what she watched yesterday) from a shared family memory and her own, on the laptop, with no network call.</p>
-        <div class="bars" role="img" aria-label="Answer accuracy on the household question set: Maga 92%, full context 81%, Mem0 73%">
+        <div class="bars" role="img" aria-label="Answer accuracy on the household question set: Maga 92%, full context 85%, Mem0 77%">
           <div class="ours"><span>Maga&rsquo;s engine</span><i style="--v:92%"></i><b>92%</b></div>
-          <div><span>Everything, every time</span><i style="--v:81%"></i><b>81%</b></div>
-          <div><span>Mem0</span><i style="--v:73%"></i><b>73%</b></div>
+          <div><span>Everything, every time</span><i style="--v:85%"></i><b>85%</b></div>
+          <div><span>Mem0</span><i style="--v:77%"></i><b>77%</b></div>
         </div>
         <p class="src"><a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/context/HEAD2HEAD.md">Answer accuracy, 26 household questions asked as each family member, same reader and judge: bench/context/HEAD2HEAD.md</a></p>
       </div>
       <div class="numbers">
-        <div class="stat"><div class="big tnum">204</div><p>tokens per question on the household set, against 361 for Mem0.</p><a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/context/HEAD2HEAD.md">HEAD2HEAD.md</a></div>
-        <div class="stat"><div class="big tnum">11 ms</div><p>to find them at the median (29 ms on long chats), on the laptop, against 333 ms for Mem0.</p><a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/context/HEAD2HEAD.md">HEAD2HEAD.md</a></div>
+        <div class="stat"><div class="big tnum">214</div><p>tokens per question on the household set, against 361 for Mem0.</p><a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/context/HEAD2HEAD.md">HEAD2HEAD.md</a></div>
+        <div class="stat"><div class="big tnum">8 ms</div><p>to find them at the median (14 ms on long chats), on the laptop, against 327 ms for Mem0.</p><a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/context/HEAD2HEAD.md">HEAD2HEAD.md</a></div>
         <div class="stat"><div class="big tnum">0</div><p>facts leaked between families, across 1,000 households and 900 questions.</p><a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/context/results/RESULTS.md">RESULTS.md</a></div>
         <div class="stat"><div class="big tnum">0</div><p>language-model calls when it saves a memory: raw turns and local embeddings only.</p><a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/context/HEAD2HEAD.md">HEAD2HEAD.md</a></div>
       </div>
@@ -457,7 +457,7 @@ footer p { margin: 4px 0; }
 
     <!-- LOCOMO SLOT (lead updates this when bench/context/HEAD2HEAD.md improves). Keep it honest: same table, same numbers. -->
     <div class="honest" id="locomo">
-      <strong>Where we&rsquo;re behind.</strong> On LoCoMo, a public benchmark of long open-ended chats between strangers, Maga&rsquo;s engine answers 38% right against Mem0&rsquo;s 57% and full context&rsquo;s 52% (100 questions). Its routing is built for an elder&rsquo;s day, not open chat; the plain hybrid setting reaches 50%. We&rsquo;re working on it.
+      <strong>Where we&rsquo;re behind.</strong> On LoCoMo, a public benchmark of long open-ended chats between strangers, Mem0 answers 55.6% right and Maga&rsquo;s engine 45.3% (320 held-out questions, the same reader and judge for both). Mem0 leads on multi-step and date questions. Maga answers from its own store in 12 ms with no network call; Mem0 takes 360 ms.
       <a href="https://github.com/SiddarthAA/builders-26-sidd/blob/main/bench/context/HEAD2HEAD.md">See the full table</a>
     </div>
     <!-- /LOCOMO SLOT -->
