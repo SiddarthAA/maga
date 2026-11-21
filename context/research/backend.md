@@ -19,6 +19,10 @@
 - Guard `emergency` on her speech -> critical alert immediately (not waiting for the model); a later `alert_family` in the same turn is deduped.
 - Notifications: guard with `source="notification"`; scam -> critical alert, suspicious -> attention alert; both speak a canned calm warning (Hindi/English), queued after any answer in progress.
 - Parental controls: each turn's ContextPack gets a `settings` item (allowed apps, spend limit); `open_app` outside `allowed_apps` is refused server-side.
+- Episodes: the conversation so far is written as `kind="episode"` after 90 s of quiet, or on disconnect.
+- Seed: `server/data/seed.local.json` (gitignored) replaces any of `users/people/routines/settings`; a content change wipes and reseeds the tenant's rows on the next start.
+- Photos: `GET /v1/tenants/{t}/photos[?person=]` serves `server/data/family/photos/<Person>/`, else committed scenery placeholders in `server/api/placeholder_photos/`.
+- Alerts: every alert goes through `store.add_alert` (DB for the app's `?since=` poll, plus Telegram `sendMessage` when `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` are set).
 - Failures fail soft: guard error -> safe, context error -> empty pack, brain error -> spoken "please say that again", STT error -> restart after 0.5 s.
 
 ## Measured
@@ -27,5 +31,6 @@
 |---|---|---|
 | ttfa, all stubs, server-side (`bench/logs` stage `ttfa`) | 0.6-2.3 ms (5 runs) | `uv run python -m api.probe` x5 against uvicorn on localhost |
 | ttfa, all stubs, client-side | 1.0-4.4 ms | same runs, probe's own clock |
+| ttfa, real context engine + other stubs, server-side | 2.6-5.7 ms (3 runs); context retrieve 0.2-0.3 ms in-engine, 0.6-1.1 ms with the thread hop | same probe |
 
 That is the orchestrator's own overhead; real ttfa will be STT final + max(guard, context) + LLM first token + TTS first byte.
