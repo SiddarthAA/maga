@@ -88,6 +88,14 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 - Family REST (backend 52a74fd, base `/v1/tenants/{t}`): `GET /users?role=elder`; `/households` (+ members); **profile:** `GET|POST /users/{u}/profile/{section}` and `GET|PATCH|DELETE /users/{u}/profile/{section}/{id}` for section = `medications` ({name, dose, times:['HH:MM'], food, purpose, prescribed_by, spoken}) \| `relations` ({src, rel, dst}) \| `conditions` \| `doctors` \| `preferences`; rows come back as `{id, tenant, user, kind, data:{...}}`. **Dose log:** `GET /users/{u}/doses?since=<epoch s>` → `[{medication, status:"taken"|"missed", ts}]`. Routines stay under `/users/{u}/routines`.
 - Experts: `POST /v1/experts/{name}/ask {question, tenant, user}` → `{answer, citations:[{title, url}], risk}`.
 
+### Round-5 shapes (son's web app, pairing, experts per parent, memory view)
+
+- **Pairing:** `POST /v1/tenants/{t}/users/{u}/pair` → `{code, expires_at, qr_payload}` where `qr_payload` = `maga://pair?host=<backend host>&tenant=<t>&user=<u>&code=<code>`; the app scans it and calls `POST /v1/pair/claim {code}` → `{tenant, user, name, lang, mode}` and stores them.
+- **Experts per parent:** `GET /v1/experts` → `[{name, title, goal, built, sources, tools}]`; per-user setting `experts_enabled: [names]` (via `/users/{u}/settings`); brain routes only to enabled experts (default: health on).
+- **Memory view:** `GET /v1/tenants/{t}/users/{u}/memory?kind=&q=&limit=` → the engine's live facts for that person (id, kind, text, ts, source), plus `DELETE …/memory/{id}` (forget) for the son's editor.
+- **Letters:** `GET /v1/tenants/{t}/summaries?since=` → past daily summaries (stored when sent) for the web's 'letters' view.
+- **Actions carry references:** every action in the situation/episodes stores `{tool, args, result, ref}` where `ref` holds the concrete identity (YouTube video id + title + url, Maps query/place, contact id, link url from a notification). Past-reference questions resolve against these.
+
 ### Experts (DECISIONS 40-42)
 
 `server/experts/` (owner `experts`). An expert card (`server/experts/cards/<name>.yaml`) holds name, goal, persona, sources (wikipedia, web, youtube, user_files), tools, guardrails and eval. `uv run python -m experts build cards/health.yaml` ingests sources into the context engine under tenant `expert-<name>`, builds the eval, and scores base vs expert into `bench/experts/<name>/RESULTS.md`. Runtime: `experts.ask(name, question, tenant=None, user=None) -> answer + citations`. Brain routes in-domain questions to it; backend exposes `POST /v1/experts/{name}/ask` for the son's view.
