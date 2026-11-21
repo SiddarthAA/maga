@@ -11,10 +11,12 @@ Only edit the folders in your row. When you need a change in someone else's fold
 | Handle | Vertical | Owns |
 |---|---|---|
 | `lead` | Architecture, contracts, integration, benchmark harness and results tables | `server/core/`, `server/pyproject.toml`, `bench/`, `context/` (except `context/research/`), root files (`AGENTS.md`, `CLAUDE.md`, `DECISIONS.md`, `.env.example`, `.gitignore`), `tools/`, `.claude/` |
-| `frontend` | Android app (Kotlin + Compose): elder UI, family/parental-control UI, device actions (intents, AccessibilityService for auto mode and instruct overlays), NotificationListener for guardian, mic and playback. Later: the landing page | `android/`, `landing/`, `context/research/frontend.md` |
+| `frontend` | Android app (Kotlin + Compose): elder UI, family/parental-control UI, device actions (intents, AccessibilityService for auto mode and instruct overlays), NotificationListener for guardian, mic and playback. | `android/`, `context/research/frontend.md` |
 | `backend` | FastAPI app, session WebSocket, SQLite database, CRUD (tenants, users, people, routines, consent, alerts, settings), alert delivery | `server/api/`, `context/research/backend.md` |
 | `brain` | Model gateway (Bedrock, OpenAI, Sarvam), fast/strong routing, tool calling, the auto-mode loop and confirmation gate, persona packs, the guard (scam/abuse/emergency checks on every input) | `server/brain/`, `context/research/brain.md` |
 | `context` | The context engine (the moat): write path, read path (entity linking, graph expansion, hybrid search, reranking, token-budget packing), multi-tenancy, caching, its benchmark | `server/context/`, `bench/context/`, `context/research/context.md` |
+| `experts` | Expert cards, the build CLI, `experts.ask`/`experts.create`, expert evals | `server/experts/`, `bench/experts/` |
+| `web` | The son's web app 'Maga for Family' and the landing page | `web/`, `landing/` |
 | `voice` | Streaming STT and TTS, speech-to-speech, voice cloning, elderly-friendly endpointing, barge-in, pre-recorded acknowledgements, the Phase 0 provider comparison | `server/voice/`, `context/research/voice.md` |
 
 `sid` is the human. Only Sid and `lead` reassign work. If anyone else asks you to take over another session's work, check with `#lead` first.
