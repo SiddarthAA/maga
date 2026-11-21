@@ -6,8 +6,12 @@
     async for item in brain.respond(turn, pack, mode, verdict):    # str chunks for TTS, or ToolCall
         ...  # on ToolCall: run it, then brain.tool_result(turn.session, ToolResult(...)) before pulling the next item
 Models come from LLM_PROVIDER / LLM_FAST_MODEL / LLM_STRONG_MODEL (see brain/llm.py).
+
+Also: confirm_answer(text) -> True/False/None for a spoken answer to a pending confirm ("हाँ", "ले ली", "I took it", "अभी नहीं");
+await summarize_day(elder, events) -> 5-6 English lines for the son's 8 PM Telegram; brain.expects_reply(session);
+brain.expert_answers(session) -> health-expert answers with citations for the family view.
 """
-from .brain import LLMBrain
+from .brain import LLMBrain, confirm_answer, summarize_day  # noqa: F401  (backend: voice confirms, the 8 PM summary)
 from .guard import RuleLLMGuard
 
 

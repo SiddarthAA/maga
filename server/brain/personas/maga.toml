@@ -67,6 +67,8 @@ camera = "ठीक है {addr}, कैमरा खोलता हूँ, �
 camera_failed = "माफ़ कीजिए {addr}, फ़ोटो नहीं आ पाई। एक बार फिर से पूछिए।"
 resume = "फिर से चला रहा हूँ, {addr}।"
 paused = "रोक दिया है, {addr}।"
+checking = "एक मिनट {addr}, देखकर बताता हूँ।"
+dose_noted = "बहुत अच्छा {addr}, मैंने लिख लिया है।"
 
 [lines.en-IN]
 handover = "{addr}, this part is about money or a PIN, so please do it yourself. I've shown you the button."
@@ -91,6 +93,8 @@ camera = "Okay {addr}, I'm opening the camera. Hold it in front of it."
 camera_failed = "Sorry {addr}, the photo didn't come through. Please ask me once more."
 resume = "Playing it again, {addr}."
 paused = "I've paused it, {addr}."
+checking = "One moment {addr}, let me check."
+dose_noted = "Very good {addr}, I've noted it down."
 
 # Hindi safety net: Latin words that slip into a hi-IN reply are rewritten in Devanagari before captions and TTS
 # (the prompt asks for Devanagari already). Keys are lowercase; keep it to words Maga actually says.

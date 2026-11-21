@@ -444,3 +444,93 @@ def test_reply_language_and_household(monkeypatch):
         return [x async for x in b.respond(Turn("maga", "appa", "s9", "Hello", "en-IN", 0), ContextPack(), "auto", Verdict("safe"))]
     assert asyncio.run(go()) == ["Hello Appa, I'm here."]  # English reply untouched by the Devanagari net
     assert "simple, warm Indian English" in systems[0] and "Appa" in systems[0]
+
+
+class FakeExperts:
+    def __init__(self, risk="safe"):
+        self.risk, self.calls = risk, []
+
+    async def ask(self, name, question, tenant=None, user=None):
+        self.calls.append((name, question, tenant, user))
+        return {"answer": "Metformin lowers blood sugar in type 2 diabetes. Take it as the doctor prescribed, usually with food.",
+                "citations": ["https://en.wikipedia.org/wiki/Metformin"], "risk": self.risk}
+
+
+def test_health_question_goes_to_expert(monkeypatch):
+    import sys
+    fake = FakeExperts()
+    monkeypatch.setitem(sys.modules, "experts", fake)
+
+    def fn(model, tools, force, msgs):
+        assert not tools, "only the 'say it in 2-3 sentences' call, no routing LLM"
+        assert "Expert answer: Metformin lowers" in msgs[-1]["content"][0]["text"]
+        yield "माँ, Metformin शुगर कम करने की दवाई है। इसे डॉक्टर के बताए अनुसार खाने के साथ लेते हैं।"
+    scripted(monkeypatch, fn)
+    b = brain()
+    out = run(b, "auto", says_yes(True), text="What is Metformin for?")
+    assert out[0] == "एक मिनट माँ, देखकर बताता हूँ।" and "मेटफॉर्मिन" in out[1], out  # Devanagari net on the expert line too
+    assert fake.calls[0][0] == "health" and fake.calls[0][2:] == ("maga", "amma")
+    assert b.expert_answers("s1")[0]["citations"] == ["https://en.wikipedia.org/wiki/Metformin"]
+    assert B.wants_health(Turn("maga", "amma", "s", "x", "hi-IN", 0, "BP की गोली कब लेनी है?"))
+    assert B.wants_health(Turn("maga", "amma", "s", "Can I take paracetamol with my BP tablet?", "en-IN", 0))
+    assert not B.wants_health(Turn("maga", "amma", "s", "Play bhajans", "hi-IN", 0))
+    # "what is this medicine FOR" / a named medicine -> expert; "which medicine is this?" -> camera
+    look = lambda text, native="": B.wants_look(Turn("maga", "amma", "s", text, "hi-IN", 0, native))
+    assert not look("What is this medicine for?", "ये दवाई किस लिए है?") and not look("What is this, Metformin?")
+    assert look("Which medicine is this?", "यह कौन सी दवाई है?")
+
+
+def test_expert_red_flag_runs_emergency_flow(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeExperts(risk="emergency"))
+
+    def fn(model, tools, force, msgs):
+        assert model == "strong" and "SAFETY: this sounds like an emergency" in msgs[-1]["content"][0]["text"]
+        yield "माँ, घबराइए नहीं, घरवालों को बता दिया है। क्या साँस ठीक आ रही है?"
+    scripted(monkeypatch, fn)
+    b = brain()
+    out = run(b, "auto", says_yes(False), text="I took two BP tablets by mistake, what should I do?")
+    names_ = names(out)
+    assert names_[:2] == ["say", "alert_family"] and out[1].args["severity"] == "critical" and "confirm" in names_, out
+    assert b.expects_reply("s1") is True
+
+
+def test_no_expert_falls_back_to_the_model(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", None)  # import fails
+
+    def fn(model, tools, force, msgs):
+        if model == "fast" and len(msgs) == 1:
+            yield "माँ, यह डॉक्टर से पूछना ठीक रहेगा।"
+    scripted(monkeypatch, fn)
+    assert run(brain(), "auto", says_yes(True), text="Can I take paracetamol with my BP tablet?") == ["माँ, यह डॉक्टर से पूछना ठीक रहेगा।"]
+
+
+def test_dose_taken_and_confirm_answers(monkeypatch):
+    def fn(model, tools, force, msgs):
+        raise AssertionError("no LLM for 'ले ली'")
+        yield
+    scripted(monkeypatch, fn)
+    out = run(brain(), "auto", says_yes(True), text="Yes, I took it")
+    assert out[0] == "बहुत अच्छा माँ, मैंने लिख लिया है।" and out[1].name == "remember" and out[1].args["kind"] == "dose_event"
+    for text, want in (("हाँ ले ली", True), ("खा ली", True), ("I took it", True), ("haan", True), ("yes", True),
+                       ("अभी नहीं", False), ("nahi, bhool gayi", False), ("haan, abhi nahi", False), ("hmm", None)):
+        assert B.confirm_answer(text) is want, text
+
+
+def test_summarize_day(monkeypatch):
+    async def stream(model, system, messages, tools=None, force=None, max_tokens=500):
+        assert "5 or 6 short lines" in system
+        for line in ["- Morning medicine taken at 8:05.\n", "- Talked about Priya's school play.\n", "- Watched bhajans on YouTube.\n",
+                     "- One scam SMS blocked (fake KYC); she was warned.\n", "- Night medicine not confirmed yet; maybe give her a call.\n"]:
+            yield line
+    monkeypatch.setattr(B.llm, "stream", stream)
+    out = asyncio.run(B.summarize_day("Amma", ["08:05 dose_event Metformin taken", {"alert": "scam sms", "severity": "critical"}]))
+    assert out.splitlines()[0] == "Morning medicine taken at 8:05." and len(out.splitlines()) == 5
+    assert "quiet day" in asyncio.run(B.summarize_day("Appa", []))
+
+    async def broken(*a, **k):
+        raise RuntimeError("down")
+        yield
+    monkeypatch.setattr(B.llm, "stream", broken)
+    assert asyncio.run(B.summarize_day("Amma", ["08:05 dose taken"])) == "08:05 dose taken"

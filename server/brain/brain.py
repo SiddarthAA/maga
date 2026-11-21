@@ -9,6 +9,7 @@ runs as loops inside the turn: `ui_task` (auto mode, the model acts behind a con
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -208,13 +209,17 @@ LOOK = re.compile(r"\bwhat('?s| is) (this|that|it)\b|\bwhich (medicine|tablet|pi
                   r"(ये|यह|इस|इसमें|ये वाली) ?(क्या|कौन)|कौन ?सी (दवा|दवाई|गोली|tablet)|(ये|यह|इसे) पढ़|पढ़ (के|कर) (सुनाओ|बताओ)|"
                   r"क्या लिखा (है|हुआ)|\b(ye|yeh|ise) (kya|kaun)\b|\bkaun ?si (dawa|dawai|davai|goli)\b|\b(ye|yeh|ise) padh", re.I)
 MEDICINE = re.compile(r"medicine|tablet|pill|medication|strip|दवा|दवाई|गोली|dawa|dawai|davai|goli", re.I)
+EXPERT_SAY = ("Rewrite the health expert's answer for {addr} as two or three short, calm spoken sentences in {lang}. Keep its facts "
+              "and any 'ask the doctor' advice; never add a dose, a diagnosis or new advice. No lists, no sources, no markdown.")
 CAMERA_NOTE = ("This is the picture from her camera. Tell her simply what it is. If it is a medicine, say its name and what it is "
                "usually for, and what her memory notes say about it; never a dose. If it isn't what she asked about, say so kindly.")
 
 
 def wants_look(turn: Turn) -> bool:
+    """Look with the camera, unless it's a how-to, a named medicine, or a question about what a medicine is FOR (health expert)."""
     text = f"{turn.text}\n{turn.native}"
-    return bool(LOOK.search(text)) and not HOWTO.search(text)
+    return bool(LOOK.search(text)) and not HOWTO.search(text) and not MED_NAMES.search(text) and \
+        not (HEALTH_WORDS.search(text) and MED_PURPOSE.search(text))
 
 
 _LATIN = re.compile(r"[A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*)?")
@@ -261,6 +266,46 @@ def media_intent(turn: Turn, context: ContextPack) -> str | None:
         return "play"
     if any(PAUSE_BARE.search(t) for t in (turn.text, turn.native) if t):
         return "pause"
+    return None
+
+
+# Medicine and health questions go to the health expert (DECISIONS 40-41), a rule route like the camera gate.
+HEALTH_WORDS = re.compile(r"\b(medicines?|medications?|tablets?|pills?|capsules?|syrup|dose|dosage|side[- ]?effects?|insulin|"
+                          r"metformin|amlodipine|paracetamol|dolo|crocin|aspirin|atorvastatin|telmisartan|thyroxine|bp|blood pressure|"
+                          r"sugar|diabetes|cholesterol|thyroid)\b|दवा|दवाई|गोली|टैबलेट|बीपी|शुगर|इंसुलिन|साइड इफ़?ेक्ट|डोज़|खुराक|"
+                          r"\b(dawa|dawai|davai|goli)\b", re.I)
+HEALTH_ASK = re.compile(r"\b(what|which|when|why|how|can i|should i|is it|are they|safe|used for|for what|side effects?)\b|\?|"
+                        r"किस लिए|क्यों|कब|कैसे|क्या|कितनी|के साथ|ले सकत|सकती हूँ|सकता हूँ|\b(kis liye|kab|kyun|kya|kitni|saath)\b", re.I)
+MED_NAMES = re.compile(r"\b(metformin|amlodipine|paracetamol|dolo|crocin|aspirin|atorvastatin|telmisartan|thyroxine|insulin)\b|"
+                       r"मेटफॉर्मिन|मेटफ़ॉर्मिन|एम्लोडिपिन|पैरासिटामोल|डोलो|इंसुलिन", re.I)
+MED_PURPOSE = re.compile(r"\b(for|used for|side effects?|with|safe|when)\b|किस लिए|किसलिए|के साथ|साइड|कब|\bkis liye\b", re.I)
+DOSE_TAKEN = re.compile(r"(ले|खा) (ली|लिया|ली है|लिया है|चुकी|चुका)|\b(le|kha) (li|liya|chuki|chuka)\b|"
+                        r"\bi(?:'ve| have)? (took|taken|had) (it|them|my (medicines?|tablets?|pills?|dose)|the (medicines?|tablets?|pills?))\b|"
+                        r"\b(medicines?|tablets?|pills?) (taken|done)\b", re.I)
+
+
+def wants_health(turn: Turn) -> bool:
+    text = f"{turn.text}\n{turn.native}"
+    return bool(HEALTH_WORDS.search(text) and HEALTH_ASK.search(text)) and not DOSE_TAKEN.search(text)
+
+
+def took_dose(turn: Turn, context: ContextPack | None = None) -> bool:
+    """'ले ली', 'हाँ खा ली', 'I took it': a medicine taken (bare phrases count; Maga only asks that about medicine)."""
+    text = f"{turn.text}\n{turn.native}"
+    return bool(DOSE_TAKEN.search(text))
+
+
+YES = re.compile(r"\b(haan|haa|han|ha|yes|yeah|yep|ok|okay|sure|done|ji)\b|हाँ|हां|हा\b|जी|ठीक है|कर दो|लगा दो", re.I)
+NO = re.compile(r"\b(nahi|nahin|nai|no|nope|not yet|cancel|don'?t|mat|forgot)\b|नहीं|नही|ना\b|मत|रहने दो|अभी नहीं|भूल", re.I)
+
+
+def confirm_answer(text: str) -> bool | None:
+    """Her spoken answer to a pending confirm (incl. 'did you take your medicine?'): True, False, or None if unclear.
+    'no' wins over 'yes' ('haan, abhi nahi' = not yet)."""
+    if NO.search(text or ""):
+        return False
+    if DOSE_TAKEN.search(text or "") or YES.search(text or ""):
+        return True
     return None
 
 
@@ -395,6 +440,7 @@ class LLMBrain:
         self._results: dict[str, ToolResult] = {}
         self._waiters: dict[str, asyncio.Future] = {}
         self._expect: dict[str, bool] = {}  # ponytail: one bool per session, never evicted
+        self.expert_log: dict[str, list] = defaultdict(list)
         self.history: dict[str, list] = defaultdict(list)  # ponytail: per-session chat kept in RAM, never evicted
         try:  # the first request in a process pays ~1 s of connection setup: pay it at startup, not on "Hi Maga"
             self._warm = asyncio.get_running_loop().create_task(self.warm())
@@ -462,19 +508,52 @@ class LLMBrain:
             else:
                 yield deva(x, p)
 
+    async def _expert_ready(self):
+        """The experts package if it's importable and has ask() (feature-detected: experts ships separately)."""
+        try:
+            import experts
+        except Exception:
+            return None
+        return experts if callable(getattr(experts, "ask", None)) else None
+
+    async def _ask_expert(self, experts, name: str, turn: Turn, timeout: float = 12.0) -> dict | None:
+        """experts.ask(name, question, tenant, user) -> {answer, citations, risk}; sync or async; None on error/timeout."""
+        q = turn.native or turn.text
+        if turn.native and turn.text and turn.native != turn.text:
+            q = f"{turn.text} (her words: {turn.native})"
+        try:
+            fn = experts.ask
+            call = fn(name, q, tenant=turn.tenant, user=turn.user) if inspect.iscoroutinefunction(fn) else \
+                asyncio.to_thread(fn, name, q, tenant=turn.tenant, user=turn.user)
+            t0 = perf_counter()
+            r = await asyncio.wait_for(call, timeout)
+            mark(turn.session, "expert", (perf_counter() - t0) * 1000, expert=name)
+        except Exception as e:
+            log.warning("expert %s failed: %r", name, e)
+            return None
+        get = (lambda k, d=None: r.get(k, d)) if isinstance(r, dict) else (lambda k, d=None: getattr(r, k, d))
+        if isinstance(r, str):
+            return {"answer": r, "citations": [], "risk": "safe"}
+        return {"answer": str(get("answer", "") or ""), "citations": list(get("citations", []) or []), "risk": str(get("risk", "safe") or "safe")}
+
+    def expert_answers(self, session: str) -> list[dict]:
+        """Expert answers given this session, with citations, for the family view: [{ts, user, question, answer, citations}]."""
+        return list(self.expert_log.get(session, []))
+
     def expects_reply(self, session: str) -> bool:
         """After respond() finishes: did Maga end the turn waiting for her answer (a question, an emergency check-in)?
         False after an action (music, an app, a call) or a plain answer. Backend opens the short listening window on True."""
         return self._expect.get(session, False)
 
     async def respond(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
-        buf, last = "", None
+        buf, last, em = "", None, verdict.risk == "emergency"
         self._expect[turn.session] = False
         p = persona(turn.tenant)
         hi = turn.lang.startswith("hi")
         try:
             async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p) if hi else self._turn(turn, context, mode, verdict):
                 if isinstance(x, ToolCall):
+                    em = em or (x.name == "alert_family" and x.args.get("severity") == "critical")  # incl. an expert red flag
                     if (out := ANYTAG.sub("", buf)).strip():
                         yield (last := out)
                     buf = ""
@@ -487,7 +566,7 @@ class LLMBrain:
             if (out := ANYTAG.sub("", buf)).strip():
                 yield (last := out)
         finally:
-            self._expect[turn.session] = _expects(last, verdict)
+            self._expect[turn.session] = _expects(last, Verdict("emergency") if em else verdict)
 
     def _user_text(self, turn: Turn, context: ContextPack, verdict: Verdict, p: dict) -> str:
         items = context.items if context else []
@@ -517,11 +596,15 @@ class LLMBrain:
         base = TOOLS + [UI_TASK if mode == "auto" else GUIDE]
         said, did, spec, called, offered = "", [], None, False, False
         try:
-            if emergency:  # alert the family before any model call (backend dedupes its own alert for this turn)
-                base = [t for t in base if t["name"] != "alert_family"]
-                call = ToolCall(_id(), "alert_family", {"severity": "critical", "summary": f"Emergency: she said \"{turn.native or turn.text}\" ({verdict.reason})"})
+            if verdict.risk == "safe" and took_dose(turn, context):  # 'ले ली': note it for the reminder loop and the son
+                yield (line := lines["dose_noted"])
+                said += line
+                call = ToolCall(_id(), "remember", {"fact": f"{turn.user} took their medicine at {time.strftime('%H:%M')} "
+                                                           f"(said: \"{turn.native or turn.text}\")", "kind": "dose_event", "taken": True})
                 yield call
+                did.append("remember")
                 await self._wait(call)
+                return
             if verdict.risk == "safe" and (act := media_intent(turn, context)):  # resume/pause what's open, no new search
                 call = ToolCall(_id(), "media_control", {"action": act})
                 if act == "play":  # speak, then play; pause first, then speak, so Maga never talks over her video
@@ -546,6 +629,27 @@ class LLMBrain:
                     return
                 msgs[-1]["content"] = msgs[-1]["content"] + [{"image": img}, {"text": CAMERA_NOTE}]
                 strong = True  # falls through to the normal loop, on the strong model, with the picture attached
+            elif verdict.risk == "safe" and wants_health(turn) and (ex := await self._expert_ready()):
+                yield (line := lines["checking"])
+                said += line
+                r = await self._ask_expert(ex, "health", turn)
+                if r and r["risk"] == "emergency":  # red flag from the expert: the emergency flow below
+                    verdict = Verdict("emergency", f"health expert red flag: {r['answer'][:120]}")
+                    emergency = strong = True
+                    msgs[-1] = {"role": "user", "content": [{"text": self._user_text(turn, context, verdict, p)}]}
+                elif r and r["answer"]:
+                    self.expert_log[turn.session].append({"ts": time.time(), "user": turn.user, "question": turn.native or turn.text,
+                                                          "answer": r["answer"], "citations": r["citations"]})
+                    did.append("health_expert")
+                    async for ev in self._llm(turn.session, self.fast, EXPERT_SAY.format(
+                            lang=p["lang"].get(lang_key(turn.lang), turn.lang), addr=who(p, turn)["addr"]),
+                            [{"role": "user", "content": [{"text": f"Question: {turn.native or turn.text}\nExpert answer: {r['answer']}"}]}],
+                            [], purpose="expert_say", max_tokens=250):
+                        if isinstance(ev, str):
+                            said += ev
+                            yield ev
+                    return
+                # no expert answer (down or timed out): the normal turn below answers, with the persona's health rules
             elif mode in ("instruct", "auto") and verdict.risk == "safe" and (task := phone_task(turn)):
                 did.append("guide" if mode == "instruct" else "ui_task")  # rule route, like the call gate: no LLM decides
                 loop = self._instruct if mode == "instruct" else self._auto
@@ -553,6 +657,11 @@ class LLMBrain:
                     said += x if isinstance(x, str) else ""
                     yield x
                 return
+            if emergency:  # alert the family before any model call (backend dedupes its own alert for this turn)
+                base = [t for t in base if t["name"] != "alert_family"]
+                call = ToolCall(_id(), "alert_family", {"severity": "critical", "summary": f"Emergency: she said \"{turn.native or turn.text}\" ({verdict.reason})"})
+                yield call
+                await self._wait(call)
             for rnd in range(6):
                 text, calls = "", []
                 if strong:
@@ -863,3 +972,28 @@ class LLMBrain:
                     out["why"] = "she didn't tap"
                     return
                 yield lines["nudge"]
+
+
+DAY_SYS = """Write the 8 PM daily update about {elder} for the family member's Telegram. English, 5 or 6 short lines, plain text,
+one fact per line, starting with the most important. Factual and calm: medicines taken or missed (with times), calls, what they did
+and talked about, any alerts and how they ended. No alarmism, no medical advice, no guessing beyond the events. If a medicine was
+missed or something needs attention, say so plainly in one line (for example: "Night medicine not confirmed; maybe give her a call").
+If the day was quiet, say so."""
+
+
+async def summarize_day(elder: str, events: list, date: str | None = None, model: str | None = None) -> str:
+    """The 8 PM summary for the son (DECISIONS 38). events: strings or dicts (alerts, dose events, calls, turns) from the day.
+    Falls back to the first six events, one per line, if the model is unavailable."""
+    items = [e if isinstance(e, str) else json.dumps(e, ensure_ascii=False, default=str) for e in events or []]
+    if not items:
+        return f"{elder}: a quiet day, nothing was logged."
+    text = ""
+    try:
+        msg = [{"role": "user", "content": [{"text": f"Date: {date or time.strftime('%A %d %B')}\nEvents:\n" + "\n".join(f"- {i}" for i in items[:200])}]}]
+        async for ev in llm.stream(model or llm.models()[0], DAY_SYS.format(elder=elder), msg, max_tokens=300):
+            if isinstance(ev, str):
+                text += ev
+    except Exception as e:
+        log.warning("summarize_day fell back: %r", e)
+    lines = [l.strip(" -•*") for l in text.strip().splitlines() if l.strip(" -•*")]
+    return "\n".join(lines[:6]) if lines else "\n".join(i[:120] for i in items[:6])
