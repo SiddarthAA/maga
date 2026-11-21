@@ -32,6 +32,8 @@ Audio is **16 kHz mono PCM s16le**, both directions, in binary frames. Everythin
 | `screen` | `id`, `app`, `w`, `h`, `nodes: [{id, text, desc, cls, bounds:[l,t,r,b], clickable}]`, optional `jpeg_b64` | Answer to `read_screen`, for auto and instruct modes. Nodes are a **merged** list: one entry per clickable, labelled with its children's text, numbered `#n`. Add `jpeg_b64` (via `takeScreenshotOfWindow`, which excludes our overlay; long edge ≤1280 px) only when the tree is thin |
 | `notification` | `app`, `title`, `text`, `ts` | Guardian: every incoming message or notification |
 | `image` | `id`, `jpeg_b64` | Answer to `open_camera_and_capture` |
+| `foreground` | `app`, `label`, `ts` | Whenever the app in front changes (from the AccessibilityService `TYPE_WINDOW_STATE_CHANGED`, debounced ~500 ms). Lets Maga know where she is |
+| `media` | `app`, `state: "playing"\|"paused"\|"stopped"`, `title?` | Whenever an active media session changes (MediaSessionManager via the notification-listener grant), e.g. YouTube paused |
 
 **Server → app**
 
@@ -55,6 +57,7 @@ The brain calls these by name. **Device tools** go to the app as `tool`; **serve
 | `play_youtube` | device | `query` | |
 | `open_photos` | device | `person?`, `album?` | |
 | `open_app` | device | `package` | |
+| `media_control` | device | `action: "play"\|"pause"\|"next"\|"previous"` | Controls the active media session (resume a paused YouTube instead of re-searching) |
 | `open_camera_and_capture` | device | `purpose` | Replies with `image` |
 | `read_screen` | device | n/a | Replies with `screen` (accessibility node tree) |
 | `ui_action` | device | `action: "tap"\|"type"\|"scroll"\|"back"\|"home"`, `node_id?`, `text?` | Auto mode. Never on a node the brain flagged as a payment or confirmation |
@@ -63,6 +66,14 @@ The brain calls these by name. **Device tools** go to the app as `tool`; **serve
 | `alert_family` | server | `severity`, `summary` | |
 | `remember` | server | `fact` | Writes to the context engine |
 | `recall` | server | `query` | Explicit context lookup (most context is fetched automatically before the LLM runs) |
+
+### Situation (what Maga knows about right now)
+
+Backend keeps a per-session **situation** and prepends it to the `ContextPack` as items with `kind="situation"` (no interface change): the app in front, the media state, the last ~6 turns (her words and Maga's replies), and the last ~5 actions with their results ("played 'Hanuman Chalisa' on YouTube, now paused"). The brain must use it: "play it again" means `media_control(play)` if the same video is paused, not a new search; "what were we doing?" is answered from it. At the end of a conversation, the situation's turns are summarized into an episode for long-term memory.
+
+### Hindi output script
+
+Replies in Hindi are **fully in Devanagari, including English loanwords** (व्हाट्सऐप, यूट्यूब, ओटीपी, वीडियो, मेटफॉर्मिन), so captions and TTS stay consistent. Proper nouns keep their usual Hindi spelling (रवि, प्रिया). Numbers are spoken as words where the TTS mispronounces digits.
 
 ### Pointing (instruct mode, from `context/research/clicky.md`)
 
