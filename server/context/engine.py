@@ -404,7 +404,7 @@ class Engine:
         if not [x for x in toks if x not in ACK]:  # "thank you", "haan theek hai": no lookup, profile only
             trace["route"] = "none"
             channels = ()
-        need_vec = "dense" in channels or "graph" in channels
+        need_vec = bool({"dense", "graph", "entity"} & set(channels))  # entity facts are ordered by similarity
         fut = READ_POOL.submit(embedder().query, query) if need_vec else None
         ranked: dict[str, list[int]] = {}
         if "bm25" in channels:
