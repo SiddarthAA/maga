@@ -39,14 +39,14 @@ def recall_vs_tokens(ax, S, title, ours_points):
         x, y, k = pts[-1]
         dy = {"ours-k": 6, "keyword": -4, "vector": -14}[fam]
         ax.annotate(f"k={k}", (x, y), xytext=(6, dy), textcoords="offset points", fontsize=8, color=MUTED)
-    first = True
-    for n in ours_points:
-        if n in S:
-            ax.plot(S[n]["tokens"], S[n]["recall"], "D", color=OURS, ms=9, markeredgecolor=SURF, markeredgewidth=2,
-                    label="ours, adaptive (budget)" if first else None)
-            ax.annotate(n.split("@")[1] + " budget", (S[n]["tokens"], S[n]["recall"]), xytext=(8, -16),
-                        textcoords="offset points", fontsize=8, color=INK)
-            first = False
+    sweep = sorted((S[n]["tokens"], S[n]["recall"]) for n in S if n.startswith("cut ") or n == "ours@800")
+    if len(sweep) > 1:
+        ax.plot([p[0] for p in sweep], [p[1] for p in sweep], ":", color=OURS, lw=1.5)
+    n = "ours@800"
+    ax.plot(S[n]["tokens"], S[n]["recall"], "D", color=OURS, ms=9, markeredgecolor=SURF, markeredgewidth=2,
+            label="ours, adaptive (dotted: cut sweep)")
+    ax.annotate("ours default", (S[n]["tokens"], S[n]["recall"]), xytext=(-12, 10), textcoords="offset points",
+                fontsize=8, color=INK, ha="right")
     f = S["full"]
     ax.plot(f["tokens"], f["recall"], "s", color=MUTED, ms=8, label="full context")
     ax.annotate(f"full context\n{f['tokens']:,.0f} tokens", (f["tokens"], f["recall"]), xytext=(-70, -28),
@@ -64,7 +64,7 @@ def main():
 
     # 1. recall vs tokens
     fig, axes = plt.subplots(1, 2 if loco else 1, figsize=(11 if loco else 6, 4.4), squeeze=False)
-    recall_vs_tokens(axes[0][0], maga["systems"], f"Maga-CM ({maga['n_questions']} questions, code-mixed)",
+    recall_vs_tokens(axes[0][0], maga["systems"], f"Maga-CM ({sum(r['recall'] is not None for r in maga['systems']['ours@800']['rows'])} scored questions, code-mixed)",
                      ["ours@300", "ours@800"])
     if loco:
         recall_vs_tokens(axes[0][1], loco["systems"], f"LoCoMo-10 ({loco['n_questions']} questions)", ["ours@800"])
@@ -159,7 +159,32 @@ def main():
     fig.savefig(R / "by_script.png", dpi=150)
     plt.close(fig)
 
-    write_md(maga, loco, maga_g, loco_g)
+    qa = load("qa_e5.json")
+    if qa:
+        fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
+        for ax, (key, title) in zip(axes, (("maga", "Maga-CM (51 questions)"), ("locomo", "LoCoMo-10 (100, stratified)"))):
+            for n, r in qa[key].items():
+                fam = n.split("@")[0]
+                color = {"ours": OURS, "ours-k": OURS, "vector": VEC, "keyword": KEY}.get(fam, MUTED)
+                ax.plot(r["tokens"], r["accuracy"], "D" if fam.startswith("ours") else "s" if n == "full" else "o",
+                        color=color, ms=9, markeredgecolor=SURF, markeredgewidth=1.5)
+                label = {"full": "full context"}.get(n, n.replace("ours@800", "ours (default)").replace("ours-k@", "ours k="))
+                dx, dy, ha = {"ours-k@10": (8, 4, "left"), "vector@10": (8, -20, "left"),
+                              "ours@800": (-10, -14, "right") if key == "locomo" else (8, -4, "left")}.get(n, (8, -4, "left"))
+                ax.annotate(f"{label}\n{r['accuracy']:.0%} at {r['tokens']:,.0f} tok", (r["tokens"], r["accuracy"]),
+                            xytext=(dx, dy), textcoords="offset points", fontsize=8, color=INK, ha=ha)
+            ax.set_xscale("log")
+            ax.set_xlim(min(r["tokens"] for r in qa[key].values()) / 3, ax.get_xlim()[1] * 4)
+            ax.set_ylim(0, 1)
+            ax.set_xlabel("context tokens per query (log)")
+            ax.set_ylabel("answer accuracy (LLM judge)")
+            ax.set_title(title, loc="left")
+        fig.suptitle(f"Answer accuracy per token (reader {qa['reader']}, judge {qa['judge']})", x=0.01, ha="left",
+                     fontweight="bold")
+        fig.tight_layout()
+        fig.savefig(R / "accuracy_vs_tokens.png", dpi=150)
+        plt.close(fig)
+    write_md(maga, loco, maga_g, loco_g, qa)
 
 
 def row(n, r, extra=""):
@@ -167,7 +192,7 @@ def row(n, r, extra=""):
             f"{(r['items'] or 0):.1f} | {r['p50']:.2f} | {r['p95']:.2f} |{extra}")
 
 
-def write_md(maga, loco, maga_g, loco_g):
+def write_md(maga, loco, maga_g, loco_g, qa=None):
     S = maga["systems"]
     o = S["ours@800"]
     L = ["# Context engine benchmark results", "",
@@ -192,7 +217,29 @@ def write_md(maga, loco, maga_g, loco_g):
               f"and {Ls['keyword@10']['recall']:.3f} (BM25); at k=5 {Ls['ours-k@5']['recall']:.3f} vs "
               f"{Ls['vector@5']['recall']:.3f} / {Ls['keyword@5']['recall']:.3f}. A modest, honest gain: "
               "LoCoMo is English chit-chat with few entities, so the graph and alias channels have little to grip."]
-    L += ["", "![recall vs tokens](recall_vs_tokens.png)", "", "![latency](latency.png)", "",
+    if qa:
+        m, lq = qa["maga"], qa["locomo"]
+        L += [f"- **Answer accuracy** (reader {qa['reader']}, judge {qa['judge']}): on Maga-CM ours "
+              f"{m['ours@800']['accuracy']:.0%} with {m['ours@800']['tokens']:.0f} tokens vs full context "
+              f"{m['full']['accuracy']:.0%} with {m['full']['tokens']:,.0f}; vector top-5 {m['vector@5']['accuracy']:.0%}, "
+              f"keyword top-5 {m['keyword@5']['accuracy']:.0%}. On LoCoMo (100 stratified questions) ours k=10 "
+              f"{lq['ours-k@10']['accuracy']:.0%} with {lq['ours-k@10']['tokens']:.0f} tokens vs full context "
+              f"{lq['full']['accuracy']:.0%} with {lq['full']['tokens']:,.0f} tokens "
+              f"(**{lq['full']['tokens'] / lq['ours-k@10']['tokens']:.0f}x the tokens**); vector k=10 "
+              f"{lq['vector@10']['accuracy']:.0%}. The default adaptive pack ({lq['ours@800']['tokens']:.0f} tokens) "
+              f"scored {lq['ours@800']['accuracy']:.0%} there, below vector k=10 although its retrieval recall is higher "
+              f"({loco['systems']['ours@800']['recall']:.3f} vs {loco['systems']['vector@10']['recall']:.3f}); with "
+              "n=100 the noise is about +-5 points, and on long chit-chat a bigger budget (lower cut) pays."]
+    L += ["", "![recall vs tokens](recall_vs_tokens.png)", "", "![latency](latency.png)", ""]
+    if qa:
+        L += ["![accuracy vs tokens](accuracy_vs_tokens.png)", "", "| set | system | accuracy | tokens | n |",
+              "|---|---|---|---|---|"]
+        for key in ("maga", "locomo"):
+            for n, r in qa[key].items():
+                L.append(f"| {key} | {n} | {r['accuracy']:.3f} | {r['tokens']:,.0f} | {r['n']} |")
+        L.append("")
+    L += [
+
           f"## Maga-CM ({maga['n_items']} memories, {maga['n_questions']} questions, embedder {maga['embedder']})", "",
           "Seed: `bench/context/data/amma_seed.json` (family, doctor, neighbour, medicines incl. a changed dose, "
           "routines, preferences, ~2 weeks of episodes). Questions are English (as the speech-to-English pivot "
@@ -211,10 +258,16 @@ def write_md(maga, loco, maga_g, loco_g):
     for n in ["ours@800", "-dense", "-bm25", "-entity", "-graph", "-time", "-aliases", "-priors", "-profile",
               "-adaptive cut"]:
         L.append(row("full engine" if n == "ours@800" else "without " + n[1:], S[n]))
+    L += ["", "Adaptive cut sweep (stop when a fact scores below cut x the top score; default 0.4):", "",
+          "| cut | recall | hit | precision | tokens | items | p50 ms | p95 ms |", "|---|---|---|---|---|---|---|---|"]
+    for n in ["cut 0.2", "cut 0.3", "ours@800", "cut 0.5", "cut 0.6"]:
+        if n in S:
+            L.append(row("0.4 (default)" if n == "ours@800" else n[4:], S[n]))
     L += ["", "![by script](by_script.png)", ""]
     if maga_g:
         g = maga_g["systems"]
         L += ["### Embedder: e5-small int8 (118 MB) vs embeddinggemma-300m fp32 (1.2 GB)", "",
+              f"(embeddinggemma run at adaptive cut {maga_g.get('cut', 0.6)}; the fixed-k columns don't depend on it)", "",
               "| embedder | ours@800 recall | tokens | ours-k@5 recall | vector@5 recall | p50 ms | p95 ms |",
               "|---|---|---|---|---|---|---|",
               f"| e5-small | {o['recall']:.3f} | {o['tokens']:.0f} | {S['ours-k@5']['recall']:.3f} | "
@@ -244,8 +297,11 @@ def write_md(maga, loco, maga_g, loco_g):
                 f"{n} {G[n]['recall']:.3f}" for n in ("ours-k@5", "ours-k@10", "vector@5", "vector@10") if n in G)]
     L += ["", "## Honest caveats", "",
           "- Maga-CM is small (51 scored questions) and was written by us; the fusion constants (RRF k=10, adaptive "
-          "cut 0.6) were tuned on it, so LoCoMo is the held-out check.",
-          "- Recall here is retrieval recall, not answer accuracy; no LLM judge yet.",
+          "cut 0.4) were tuned on it, so LoCoMo is the held-out check.",
+          "- The QA judge is one run of an LLM (no averaging over runs), the LoCoMo QA subset is 100 questions, and "
+          "the reader runs with reasoning off, so absolute accuracies sit below published LoCoMo numbers; compare "
+          "systems within this table only.",
+          "- LoCoMo memories here are raw turns (no LLM extraction), the hardest setting for the engine.",
           "- On LoCoMo the recency/importance priors cost ~2 points (`-priors` row): they are tuned for a live "
           "assistant, where recent and important things matter, not for a quiz over months-old chit-chat.",
           "- Latency was measured with other heavy processes on the machine; on an idle machine e5-small embeds "

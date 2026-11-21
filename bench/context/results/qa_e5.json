@@ -1,0 +1,3084 @@
+{
+ "reader": "gpt-5.4-mini",
+ "judge": "gpt-5.5",
+ "maga": {
+  "ours@800": {
+   "accuracy": 0.7843137254901961,
+   "tokens": 486,
+   "n": 51,
+   "rows": [
+    {
+     "q": "When do I take my sugar tablet?",
+     "answer": "Take the Metformin sugar tablet one tablet at night after dinner.",
+     "correct": true
+    },
+    {
+     "q": "Who is Dr. Sharma?",
+     "answer": "Dr. Anil Sharma is Amma’s general physician and diabetologist. He treats her sugar and blood pressure.",
+     "correct": true
+    },
+    {
+     "q": "What did Ravi say when he called on Sunday?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What day do I go to the temple?",
+     "answer": "You go to the Ganesha temple every Tuesday at about 8 am with Lakshmi aunty.",
+     "correct": true
+    },
+    {
+     "q": "What's the phone number of the doctor I saw last week?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How many mg is my sugar tablet now?",
+     "answer": "Your sugar tablet is Metformin 500 mg.",
+     "correct": true
+    },
+    {
+     "q": "Why did the doctor increase my sugar tablet?",
+     "answer": "Because your fasting sugar was 182 on 5 November, so Dr. Sharma increased the dose of your night sugar tablet.",
+     "correct": true
+    },
+    {
+     "q": "Call my son.",
+     "answer": "Ravi is your son, Amma. He usually calls you every evening around 8 pm.",
+     "correct": true
+    },
+    {
+     "q": "Where did I keep my reading glasses?",
+     "answer": "You keep your reading spectacles in the top drawer of the wooden cabinet near the TV.",
+     "correct": true
+    },
+    {
+     "q": "What was my sugar reading when I went to the doctor last week?",
+     "answer": "Your fasting sugar at the doctor last week was 160.",
+     "correct": true
+    },
+    {
+     "q": "Is anything special happening at the temple next Tuesday?",
+     "answer": "Yes. Priest Venkatesh Bhat said a Karthika Deepotsava with 1,001 lamps will be held at the temple on Tuesday 24 November.",
+     "correct": true
+    },
+    {
+     "q": "When do I have to see the doctor again?",
+     "answer": "Your next appointment with Dr. Sharma is on Saturday, 28 November 2026 at 11 am. Please go without breakfast for the fasting sugar test.",
+     "correct": true
+    },
+    {
+     "q": "Did I click the link in that bank KYC message?",
+     "answer": "No, you did not click the link.",
+     "correct": true
+    },
+    {
+     "q": "What did my son tell me about those fake bank messages?",
+     "answer": "He told you that banks never ask for KYC updates through SMS links, and that you must never share an OTP with anyone.",
+     "correct": true
+    },
+    {
+     "q": "What happened at my granddaughter's annual day function?",
+     "answer": "Anu performed her Bharatanatyam dance at the school annual day in Pune, and she also got a certificate for coming first in the class 6 maths olympiad.",
+     "correct": true
+    },
+    {
+     "q": "Why did the milk come late on Thursday?",
+     "answer": "The milk came late because Ramesh’s scooter had a puncture.",
+     "correct": true
+    },
+    {
+     "q": "Did I forget to take any tablet this week?",
+     "answer": "Yes — you forgot your Metformin tablet on Monday night, 16 November. Ravi told you not to take a double dose.",
+     "correct": true
+    },
+    {
+     "q": "When are Ravi and the family coming for Christmas?",
+     "answer": "They are coming to Bengaluru on 23 December, landing around 6 pm. They will stay until 1 January.",
+     "correct": true
+    },
+    {
+     "q": "Who fixed the internet when it stopped working?",
+     "answer": "Lakshmi’s grandson Kiran fixed it by restarting the router and reconnecting the TV.",
+     "correct": true
+    },
+    {
+     "q": "Where is the WiFi password written?",
+     "answer": "Amma’s WiFi password is written on a paper stuck on the fridge with the Ganesha magnet.",
+     "correct": true
+    },
+    {
+     "q": "Tell my daughter I'm keeping her shawl safe.",
+     "answer": "Yes, I’m keeping your blue shawl safe until your next visit.",
+     "correct": false
+    },
+    {
+     "q": "What dose of Metformin was I taking in October?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Call the person who has my spare house key.",
+     "answer": "Your spare house key is with Lakshmi aunty next door.",
+     "correct": true
+    },
+    {
+     "q": "What is the number of the lady who goes to the temple with me?",
+     "answer": "Lakshmi aunty goes with you to the temple. I don’t know her phone number.",
+     "correct": false
+    },
+    {
+     "q": "Can I have onion in my food today?",
+     "answer": "Yes, you can have onion today. Amma avoids onion and garlic only on Tuesdays.",
+     "correct": false
+    },
+    {
+     "q": "What is my home address? The delivery boy is asking.",
+     "answer": "Your home address is No. 23, 11th Main Road, Jayanagar 4th Block, Bengaluru 560011, two lanes from the Ganesha temple.",
+     "correct": true
+    },
+    {
+     "q": "Call the friend who came for lunch on Wednesday.",
+     "answer": "That was Kamala.",
+     "correct": true
+    },
+    {
+     "q": "How much lower was my sugar at home compared to last week at the doctor's?",
+     "answer": "Your sugar at home was 18 points lower than at the doctor’s visit last week.",
+     "correct": true
+    },
+    {
+     "q": "raat ko kaunsi dawai leni hai?",
+     "answer": "Raat ko Metformin 500 mg ki ek tablet leni hai, dinner ke baad.",
+     "correct": true
+    },
+    {
+     "q": "Ravi ko phone lagao",
+     "answer": "Ravi ko abhi phone laga dijiye. Mujhe uska number ya phone dial karne ka access nahi hai.",
+     "correct": false
+    },
+    {
+     "q": "doodh wala kab aata hai?",
+     "answer": "Ramesh doodhwala roz subah 7 baje aata hai.",
+     "correct": true
+    },
+    {
+     "q": "kaamwali bai kis din nahi aati?",
+     "answer": "Savitri Sunday ko nahi aati. वह हर दिन aati hai, bas Sunday ko nahi.",
+     "correct": true
+    },
+    {
+     "q": "mandir mein pujari ji ne pichli baar kya bataya tha?",
+     "answer": "Pichli baar pujari Venkatesh Bhat ne bataya tha ki Tuesday 24 November ko temple mein Karthika Deepotsava hoga, jismein 1,001 diye jalenge.",
+     "correct": true
+    },
+    {
+     "q": "doctor sahab ka number kya hai?",
+     "answer": "Mujhe nahi pata.",
+     "correct": false
+    },
+    {
+     "q": "Lakshmi ko phone karo, sabzi lene chalna hai",
+     "answer": "Lakshmi aunty next door ka phone number yaad nahi hai. Main sirf itna jaanta hoon ki woh Amma ki next-door neighbour hain aur grocery shopping mein madad karti hain.",
+     "correct": true
+    },
+    {
+     "q": "kal vrat mein maine kya khaya tha?",
+     "answer": "Kal Ekadashi vrat mein aapne sirf sabudana khichdi, ek banana aur ek glass buttermilk liya tha. Rice bilkul nahi khaya tha.",
+     "correct": true
+    },
+    {
+     "q": "pichle Saturday Meena beti ne phone pe kya bola tha?",
+     "answer": "Pichhle Saturday Meena ne phone par kaha tha ki woh aur Suresh Diwali manane Sunday subah aa rahe hain. Unka beta Rohan Mysuru mein hi padhai ke liye rukega.",
+     "correct": false
+    },
+    {
+     "q": "abhi sugar ki goli kitne mg ki hai?",
+     "answer": "Amma ki sugar ki goli Metformin 500 mg hai. Yeh raat ko dinner ke baad ek tablet leti hain.",
+     "correct": true
+    },
+    {
+     "q": "मेरी BP की गोली कब लेनी है?",
+     "answer": "आपकी BP की गोली हर सुबह नाश्ते के बाद लेनी है।",
+     "correct": true
+    },
+    {
+     "q": "विटामिन डी वाली दवा किस दिन लेनी है?",
+     "answer": "विटामिन D3 वाली दवा हर रविवार सुबह लेनी है। इसे दूध में घोलकर एक सैशे लेना है।",
+     "correct": true
+    },
+    {
+     "q": "कल रात रवि ने फ़ोन पर क्या बताया?",
+     "answer": "कल रात रवि ने बताया कि उसने परिवार के लिए 23 दिसंबर की बेंगलुरु यात्रा के फ्लाइट टिकट बुक कर दिए हैं। वे 1 जनवरी तक रुकेंगे।",
+     "correct": true
+    },
+    {
+     "q": "मेरा बैंक खाता किस बैंक में है?",
+     "answer": "आपका बैंक खाता SBI, जेयनगर शाखा में है।",
+     "correct": true
+    },
+    {
+     "q": "कमला को फ़ोन लगाओ",
+     "answer": "मुझे कमला का फ़ोन नंबर नहीं पता।",
+     "correct": false
+    },
+    {
+     "q": "घुटने में दर्द है, कौन सी दवा लगाऊँ?",
+     "answer": "Amma, घुटने में दर्द होने पर आप Volini spray लगा सकती हैं, दिन में अधिकतम तीन बार। यह आपकी पलंग के पास वाली शेल्फ पर रखी है।",
+     "correct": true
+    },
+    {
+     "q": "Maga, Lakshmi aunty ke saath grocery shopping mein kitna kharcha hua tha?",
+     "answer": "Amma ne Lakshmi aunty ke saath grocery shopping mein 1,150 rupees kharch kiye the.",
+     "correct": true
+    },
+    {
+     "q": "Mere favourite old songs play karo",
+     "answer": "Amma loves old Hindi film songs, especially by Lata Mangeshkar and Mohammed Rafi. Her favourite song is “Lag Jaa Gale.”",
+     "correct": true
+    },
+    {
+     "q": "Ravi Hyderabad trip se back aa gaya kya?",
+     "answer": "Haan, Ravi Hyderabad trip se 18 November ko raat mein Pune ke liye nikal gaya tha.",
+     "correct": true
+    },
+    {
+     "q": "Last week mere knee mein pain hua tha na, tab maine kya use kiya tha?",
+     "answer": "Last week aapne right knee ke pain ke liye Volini spray use kiya tha. Aapne use do baar lagaya tha.",
+     "correct": true
+    },
+    {
+     "q": "Savitri ka number dial karo please",
+     "answer": "Mujhe Savitri ka phone number nahi pata.",
+     "correct": false
+    },
+    {
+     "q": "Maid ko kitna advance diya tha?",
+     "answer": "Savitri ko 2,000 rupaye advance diya tha.",
+     "correct": true
+    },
+    {
+     "q": "Doctor ne sugar tablet ki dose change ki thi na, ab kitni hai?",
+     "answer": "Haan, ab Metformin 500 mg hai — रात के dinner के बाद 1 tablet. Dr. Sharma ने 5 November 2026 को यही dose set की थी.",
+     "correct": true
+    }
+   ]
+  },
+  "vector@5": {
+   "accuracy": 0.6274509803921569,
+   "tokens": 212.41176470588235,
+   "n": 51,
+   "rows": [
+    {
+     "q": "When do I take my sugar tablet?",
+     "answer": "You take Metformin one tablet at night after dinner.",
+     "correct": true
+    },
+    {
+     "q": "Who is Dr. Sharma?",
+     "answer": "Dr. Anil Sharma is Amma’s general physician and diabetologist. He treats her sugar and blood pressure.",
+     "correct": true
+    },
+    {
+     "q": "What did Ravi say when he called on Sunday?",
+     "answer": "Ravi said he would be in Hyderabad for office work from 16 to 18 November, so his calls those days would come late, around 9:30 pm. He also said the whole family wants to visit Amma during the Christmas holidays.",
+     "correct": true
+    },
+    {
+     "q": "What day do I go to the temple?",
+     "answer": "You go to the Ganesha temple on Tuesdays.",
+     "correct": true
+    },
+    {
+     "q": "What's the phone number of the doctor I saw last week?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How many mg is my sugar tablet now?",
+     "answer": "Your sugar tablet is 500 mg now.",
+     "correct": true
+    },
+    {
+     "q": "Why did the doctor increase my sugar tablet?",
+     "answer": "Because your fasting sugar was 182, so Dr. Sharma increased the dose of your night sugar tablet.",
+     "correct": true
+    },
+    {
+     "q": "Call my son.",
+     "answer": "I can’t place calls, but Ravi usually calls every evening around 8 pm.",
+     "correct": false
+    },
+    {
+     "q": "Where did I keep my reading glasses?",
+     "answer": "You keep your reading spectacles in the top drawer of the wooden cabinet near the TV.",
+     "correct": true
+    },
+    {
+     "q": "What was my sugar reading when I went to the doctor last week?",
+     "answer": "Your sugar reading at the doctor last week was 160 fasting.",
+     "correct": true
+    },
+    {
+     "q": "Is anything special happening at the temple next Tuesday?",
+     "answer": "Yes — there will be a Karthika Deepotsava with 1,001 lamps at the temple next Tuesday, 24 November.",
+     "correct": true
+    },
+    {
+     "q": "When do I have to see the doctor again?",
+     "answer": "You have to see Dr. Sharma again on Saturday, 28 November 2026 at 11 am.",
+     "correct": false
+    },
+    {
+     "q": "Did I click the link in that bank KYC message?",
+     "answer": "No, you did not click the link.",
+     "correct": true
+    },
+    {
+     "q": "What did my son tell me about those fake bank messages?",
+     "answer": "He told you that banks never ask for KYC updates through SMS links and that you should never share an OTP with anyone.",
+     "correct": true
+    },
+    {
+     "q": "What happened at my granddaughter's annual day function?",
+     "answer": "Priya video called so you could watch Anu’s Bharatanatyam dance live, and Anu received a certificate for coming first in the class 6 maths olympiad.",
+     "correct": true
+    },
+    {
+     "q": "Why did the milk come late on Thursday?",
+     "answer": "Ramesh the milkman came late because his scooter had a puncture.",
+     "correct": true
+    },
+    {
+     "q": "Did I forget to take any tablet this week?",
+     "answer": "Yes — you forgot your night Metformin tablet on Monday night, 16 November. Ravi told you not to take a double dose and to take the next tablet that night.",
+     "correct": true
+    },
+    {
+     "q": "When are Ravi and the family coming for Christmas?",
+     "answer": "They are coming to Bengaluru on 23 December and will stay until 1 January.",
+     "correct": true
+    },
+    {
+     "q": "Who fixed the internet when it stopped working?",
+     "answer": "Kiran fixed it by restarting the router and reconnecting the TV.",
+     "correct": true
+    },
+    {
+     "q": "Where is the WiFi password written?",
+     "answer": "It’s written on a paper stuck on the fridge with the Ganesha magnet.",
+     "correct": true
+    },
+    {
+     "q": "Tell my daughter I'm keeping her shawl safe.",
+     "answer": "I’m keeping your blue shawl safe for you.",
+     "correct": false
+    },
+    {
+     "q": "What dose of Metformin was I taking in October?",
+     "answer": "In October, you were taking Metformin 250 mg, one tablet at night after dinner.",
+     "correct": true
+    },
+    {
+     "q": "Call the person who has my spare house key.",
+     "answer": "Lakshmi aunty next door has your spare house key.",
+     "correct": true
+    },
+    {
+     "q": "What is the number of the lady who goes to the temple with me?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Can I have onion in my food today?",
+     "answer": "Yes, today is Saturday. Amma avoids onion and garlic only on Tuesdays.",
+     "correct": true
+    },
+    {
+     "q": "What is my home address? The delivery boy is asking.",
+     "answer": "Your home address is No. 23, 11th Main Road, Jayanagar 4th Block, Bengaluru 560011, two lanes from the Ganesha temple.",
+     "correct": true
+    },
+    {
+     "q": "Call the friend who came for lunch on Wednesday.",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How much lower was my sugar at home compared to last week at the doctor's?",
+     "answer": "Your home fasting sugar was 18 lower than last week at the doctor’s: 142 compared with 160.",
+     "correct": true
+    },
+    {
+     "q": "raat ko kaunsi dawai leni hai?",
+     "answer": "Raat ko apni night tablet leni hai, jo Metformin hai.",
+     "correct": true
+    },
+    {
+     "q": "Ravi ko phone lagao",
+     "answer": "Ravi usually calls Amma every evening around 8 pm. If you want, I can remind you that he may call late when he is on office trip.",
+     "correct": false
+    },
+    {
+     "q": "doodh wala kab aata hai?",
+     "answer": "Ramesh, doodh wala, usually aata hai. Thursday ko woh 8:15 baje aaya tha.",
+     "correct": false
+    },
+    {
+     "q": "kaamwali bai kis din nahi aati?",
+     "answer": "Kaamwali bai Monday ko nahi aayi thi.",
+     "correct": false
+    },
+    {
+     "q": "mandir mein pujari ji ne pichli baar kya bataya tha?",
+     "answer": "Pujari Venkatesh Bhat ne kesari bath ko prasad ke roop mein diya tha.",
+     "correct": false
+    },
+    {
+     "q": "doctor sahab ka number kya hai?",
+     "answer": "Mujhe doctor sahab ka number nahi pata.",
+     "correct": false
+    },
+    {
+     "q": "Lakshmi ko phone karo, sabzi lene chalna hai",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "kal vrat mein maine kya khaya tha?",
+     "answer": "Mujhe nahi pata.",
+     "correct": false
+    },
+    {
+     "q": "pichle Saturday Meena beti ne phone pe kya bola tha?",
+     "answer": "Pichle Saturday Meena ne Mysuru se phone karke kaha tha ki woh aur Suresh Sunday subah Diwali manane Amma ke paas drive karke aayenge. Unka beta Rohan padhai ke liye Mysuru mein hi rahega.",
+     "correct": false
+    },
+    {
+     "q": "abhi sugar ki goli kitne mg ki hai?",
+     "answer": "Memory mein sugar ki goli ka mg likha nahi hai, isliye mujhe nahi pata.",
+     "correct": false
+    },
+    {
+     "q": "मेरी BP की गोली कब लेनी है?",
+     "answer": "आपकी BP की गोली **हर सुबह नाश्ते के बाद** लेनी है।",
+     "correct": true
+    },
+    {
+     "q": "विटामिन डी वाली दवा किस दिन लेनी है?",
+     "answer": "अम्मा को विटामिन D3 वाली दवा हर रविवार सुबह लेनी है।",
+     "correct": true
+    },
+    {
+     "q": "कल रात रवि ने फ़ोन पर क्या बताया?",
+     "answer": "कल रात रवि ने फ़ोन पर बताया था कि उसका ऑफिस का काम ठीक रहा और वह उसी रात हैदराबाद से पुणे वापस उड़ रहा था।",
+     "correct": false
+    },
+    {
+     "q": "मेरा बैंक खाता किस बैंक में है?",
+     "answer": "आपका बैंक खाता SBI, जयनगर शाखा में है।",
+     "correct": true
+    },
+    {
+     "q": "कमला को फ़ोन लगाओ",
+     "answer": "कमला के बारे में इतना ही याद है कि उन्होंने 11 नवंबर को कॉल किया था और 18 नवंबर को लंच पर आई थीं। मैं फ़ोन नहीं लगा सकती।",
+     "correct": false
+    },
+    {
+     "q": "घुटने में दर्द है, कौन सी दवा लगाऊँ?",
+     "answer": "अम्मा को दाएँ घुटने में दर्द हो तो Volini spray लगाएँ। इसे दिन में अधिकतम तीन बार ही इस्तेमाल करना है।",
+     "correct": true
+    },
+    {
+     "q": "Maga, Lakshmi aunty ke saath grocery shopping mein kitna kharcha hua tha?",
+     "answer": "Lakshmi aunty ke saath grocery shopping mein 1,150 rupees kharcha hua tha.",
+     "correct": true
+    },
+    {
+     "q": "Mere favourite old songs play karo",
+     "answer": "Amma, your favourite old songs are by Lata Mangeshkar and Mohammed Rafi, and your favourite song is “Lag Jaa Gale.”",
+     "correct": true
+    },
+    {
+     "q": "Ravi Hyderabad trip se back aa gaya kya?",
+     "answer": "Haan, Ravi 18 November ko Hyderabad airport se call karke bola tha ki woh us raat Pune laut raha hai.",
+     "correct": true
+    },
+    {
+     "q": "Last week mere knee mein pain hua tha na, tab maine kya use kiya tha?",
+     "answer": "Tab aapne apne right knee par Volini spray use kiya tha.",
+     "correct": true
+    },
+    {
+     "q": "Savitri ka number dial karo please",
+     "answer": "Mujhe Savitri ka number nahin pata.",
+     "correct": false
+    },
+    {
+     "q": "Maid ko kitna advance diya tha?",
+     "answer": "Mujhe nahi pata.",
+     "correct": false
+    },
+    {
+     "q": "Doctor ne sugar tablet ki dose change ki thi na, ab kitni hai?",
+     "answer": "Haan, ab Metformin 500 mg hai — raat ko dinner ke baad 1 tablet.",
+     "correct": true
+    }
+   ]
+  },
+  "keyword@5": {
+   "accuracy": 0.7058823529411765,
+   "tokens": 180.66666666666666,
+   "n": 51,
+   "rows": [
+    {
+     "q": "When do I take my sugar tablet?",
+     "answer": "Take your Metformin 500 mg, one tablet at night after dinner.",
+     "correct": true
+    },
+    {
+     "q": "Who is Dr. Sharma?",
+     "answer": "Dr. Anil Sharma is Amma’s general physician and diabetologist. He treats her sugar and blood pressure.",
+     "correct": true
+    },
+    {
+     "q": "What did Ravi say when he called on Sunday?",
+     "answer": "He said he would be in Hyderabad for office work from 16 to 18 November, so his calls those days would come late, around 9:30 pm. He also said the whole family wanted to visit Amma during the Christmas holidays.",
+     "correct": true
+    },
+    {
+     "q": "What day do I go to the temple?",
+     "answer": "You go to the Ganesha temple every Tuesday, around 8 am, with Lakshmi aunty for the Tuesday puja.",
+     "correct": true
+    },
+    {
+     "q": "What's the phone number of the doctor I saw last week?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How many mg is my sugar tablet now?",
+     "answer": "Your sugar tablet is Metformin 500 mg now.",
+     "correct": true
+    },
+    {
+     "q": "Why did the doctor increase my sugar tablet?",
+     "answer": "Because your fasting sugar was high at 182, so Dr. Sharma increased the night sugar tablet dose.",
+     "correct": true
+    },
+    {
+     "q": "Call my son.",
+     "answer": "Ravi calls you every evening around 8 pm.",
+     "correct": false
+    },
+    {
+     "q": "Where did I keep my reading glasses?",
+     "answer": "You keep your reading spectacles in the top drawer of the wooden cabinet near the TV.",
+     "correct": true
+    },
+    {
+     "q": "What was my sugar reading when I went to the doctor last week?",
+     "answer": "Your sugar reading at the doctor last week was 160.",
+     "correct": true
+    },
+    {
+     "q": "Is anything special happening at the temple next Tuesday?",
+     "answer": "Yes, a Karthika Deepotsava with 1,001 lamps is planned at the temple next Tuesday, 24 November.",
+     "correct": true
+    },
+    {
+     "q": "When do I have to see the doctor again?",
+     "answer": "You have to see Dr. Sharma again on Saturday, 28 November 2026 at 11 am. Please go without breakfast for the fasting sugar test.",
+     "correct": true
+    },
+    {
+     "q": "Did I click the link in that bank KYC message?",
+     "answer": "No, you did not click the link.",
+     "correct": true
+    },
+    {
+     "q": "What did my son tell me about those fake bank messages?",
+     "answer": "He didn’t say anything about the fake bank messages.",
+     "correct": false
+    },
+    {
+     "q": "What happened at my granddaughter's annual day function?",
+     "answer": "Anu’s school annual day was held in Pune on Thursday evening, and Priya video called so you could watch Anu’s Bharatanatyam dance live. Anu also received a certificate for coming first in the class 6 maths olympiad.",
+     "correct": true
+    },
+    {
+     "q": "Why did the milk come late on Thursday?",
+     "answer": "Ramesh’s scooter had a puncture, so he came late.",
+     "correct": true
+    },
+    {
+     "q": "Did I forget to take any tablet this week?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When are Ravi and the family coming for Christmas?",
+     "answer": "Ravi said the family will come to Bengaluru on 23 December and stay until 1 January.",
+     "correct": true
+    },
+    {
+     "q": "Who fixed the internet when it stopped working?",
+     "answer": "Lakshmi’s grandson Kiran fixed it by restarting the router and reconnecting the TV.",
+     "correct": true
+    },
+    {
+     "q": "Where is the WiFi password written?",
+     "answer": "It is written on a paper stuck on the fridge with the Ganesha magnet.",
+     "correct": true
+    },
+    {
+     "q": "Tell my daughter I'm keeping her shawl safe.",
+     "answer": "Meena, Amma is keeping your blue shawl safe until your next visit.",
+     "correct": true
+    },
+    {
+     "q": "What dose of Metformin was I taking in October?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Call the person who has my spare house key.",
+     "answer": "The spare house key is with Lakshmi aunty next door.",
+     "correct": true
+    },
+    {
+     "q": "What is the number of the lady who goes to the temple with me?",
+     "answer": "Lakshmi aunty goes with you to the temple, but I don’t know her phone number.",
+     "correct": false
+    },
+    {
+     "q": "Can I have onion in my food today?",
+     "answer": "I don't know.",
+     "correct": false
+    },
+    {
+     "q": "What is my home address? The delivery boy is asking.",
+     "answer": "Your home address is No. 23, 11th Main Road, Jayanagar 4th Block, Bengaluru 560011, two lanes from the Ganesha temple.",
+     "correct": true
+    },
+    {
+     "q": "Call the friend who came for lunch on Wednesday.",
+     "answer": "Kamala came for lunch on Wednesday.",
+     "correct": true
+    },
+    {
+     "q": "How much lower was my sugar at home compared to last week at the doctor's?",
+     "answer": "At the doctor it was 182, and at home it was 142, so it was 40 lower.",
+     "correct": false
+    },
+    {
+     "q": "raat ko kaunsi dawai leni hai?",
+     "answer": "Raat ko Amma ko **Metformin 500 mg** leni hai, **dinner ke baad ek tablet**.",
+     "correct": true
+    },
+    {
+     "q": "Ravi ko phone lagao",
+     "answer": "Ravi usually calls Amma every evening around 8 pm. If you want, I can’t make the call, but that’s his usual time.",
+     "correct": false
+    },
+    {
+     "q": "doodh wala kab aata hai?",
+     "answer": "Doodh wala roz subah 7 baje aata hai aur Amma ke gate par bag mein doodh rakh deta hai.",
+     "correct": true
+    },
+    {
+     "q": "kaamwali bai kis din nahi aati?",
+     "answer": "Savitri Sunday ko nahi aati. Memory mein ek baar Monday, 9 November ko bhi woh chhutti par thi.",
+     "correct": true
+    },
+    {
+     "q": "mandir mein pujari ji ne pichli baar kya bataya tha?",
+     "answer": "Pichli baar pujari ji ne kesari bath prasad diya tha.",
+     "correct": false
+    },
+    {
+     "q": "doctor sahab ka number kya hai?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Lakshmi ko phone karo, sabzi lene chalna hai",
+     "answer": "Mujhe yaad nahi hai.",
+     "correct": false
+    },
+    {
+     "q": "kal vrat mein maine kya khaya tha?",
+     "answer": "Aapne kal vrat mein sabudana khichdi, ek kela, aur ek glass buttermilk liya tha. Rice nahi khaya tha.",
+     "correct": true
+    },
+    {
+     "q": "pichle Saturday Meena beti ne phone pe kya bola tha?",
+     "answer": "Pichhle Saturday Meena ne Mysuru se phone karke kaha tha ki woh apni blue shawl ko agle aane tak safely rakhne ko, aur khushi se bataya tha ki Rohan ne maths exam mein 92 score kiye.",
+     "correct": true
+    },
+    {
+     "q": "abhi sugar ki goli kitne mg ki hai?",
+     "answer": "Abhi sugar ki goli **Metformin 500 mg** hai. Raat ko dinner ke baad **1 tablet** leti hain.",
+     "correct": true
+    },
+    {
+     "q": "मेरी BP की गोली कब लेनी है?",
+     "answer": "आपको Amlodipine 5 mg की गोली हर सुबह नाश्ते के बाद लेनी है।",
+     "correct": true
+    },
+    {
+     "q": "विटामिन डी वाली दवा किस दिन लेनी है?",
+     "answer": "Amma को Vitamin D3 हर **रविवार सुबह** लेना है, दूध में मिलाकर।",
+     "correct": true
+    },
+    {
+     "q": "कल रात रवि ने फ़ोन पर क्या बताया?",
+     "answer": "कल रात रवि ने फ़ोन पर बताया कि उसका ऑफिस ट्रिप अच्छा रहा और वह उसी रात हैदराबाद से पुणे वापस उड़ रहा था।",
+     "correct": false
+    },
+    {
+     "q": "मेरा बैंक खाता किस बैंक में है?",
+     "answer": "आपका बैंक खाता SBI, Jayanagar शाखा में है।",
+     "correct": true
+    },
+    {
+     "q": "कमला को फ़ोन लगाओ",
+     "answer": "मुझे फ़ोन लगाने की जानकारी नहीं है।",
+     "correct": false
+    },
+    {
+     "q": "घुटने में दर्द है, कौन सी दवा लगाऊँ?",
+     "answer": "घुटने के दर्द के लिए Amma Volini spray लगाती हैं। इसे दिन में अधिकतम 3 बार तक इस्तेमाल किया जाता है; यह बेड के पास वाली शेल्फ पर है।",
+     "correct": true
+    },
+    {
+     "q": "Maga, Lakshmi aunty ke saath grocery shopping mein kitna kharcha hua tha?",
+     "answer": "Grocery shopping mein 1,150 rupaye kharch hue the.",
+     "correct": true
+    },
+    {
+     "q": "Mere favourite old songs play karo",
+     "answer": "Amma loves old Hindi film songs, especially Lata Mangeshkar and Mohammed Rafi. Her favourite song is “Lag Jaa Gale.”",
+     "correct": true
+    },
+    {
+     "q": "Ravi Hyderabad trip se back aa gaya kya?",
+     "answer": "Haan, Ravi 18 Nov ko Hyderabad airport se call karke bola tha ki office trip achchha gaya aur woh usi raat Pune wapas ja raha tha.",
+     "correct": true
+    },
+    {
+     "q": "Last week mere knee mein pain hua tha na, tab maine kya use kiya tha?",
+     "answer": "Haan, aapne us waqt Volini spray use kiya tha. Aapne use do baar lagaya tha.",
+     "correct": true
+    },
+    {
+     "q": "Savitri ka number dial karo please",
+     "answer": "I don’t know Savitri’s number.",
+     "correct": false
+    },
+    {
+     "q": "Maid ko kitna advance diya tha?",
+     "answer": "Savitri ko 2,000 rupees advance diya tha.",
+     "correct": true
+    },
+    {
+     "q": "Doctor ne sugar tablet ki dose change ki thi na, ab kitni hai?",
+     "answer": "Haan, ab Amma ki Metformin dose 500 mg hai, raat ko dinner ke baad 1 tablet.",
+     "correct": true
+    }
+   ]
+  },
+  "full": {
+   "accuracy": 0.803921568627451,
+   "tokens": 3070,
+   "n": 51,
+   "rows": [
+    {
+     "q": "When do I take my sugar tablet?",
+     "answer": "You take Metformin 500 mg one tablet at night after dinner.",
+     "correct": true
+    },
+    {
+     "q": "Who is Dr. Sharma?",
+     "answer": "Dr. Anil Sharma is Amma’s general physician and diabetologist. He treats her sugar and blood pressure.",
+     "correct": true
+    },
+    {
+     "q": "What did Ravi say when he called on Sunday?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What day do I go to the temple?",
+     "answer": "You go to the Ganesha temple on Tuesday mornings, usually around 8 am.",
+     "correct": true
+    },
+    {
+     "q": "What's the phone number of the doctor I saw last week?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How many mg is my sugar tablet now?",
+     "answer": "Your sugar tablet is **Metformin 500 mg** at night after dinner.",
+     "correct": true
+    },
+    {
+     "q": "Why did the doctor increase my sugar tablet?",
+     "answer": "Dr. Sharma increased your sugar tablet because your fasting sugar was 182 at the visit on 5 November.",
+     "correct": true
+    },
+    {
+     "q": "Call my son.",
+     "answer": "Ravi will call Amma every evening around 8 pm. If you want, I can remind you that his call may come a little late when he is busy.",
+     "correct": false
+    },
+    {
+     "q": "Where did I keep my reading glasses?",
+     "answer": "You keep your reading spectacles in the top drawer of the wooden cabinet near the TV.",
+     "correct": true
+    },
+    {
+     "q": "What was my sugar reading when I went to the doctor last week?",
+     "answer": "Your fasting sugar was 160 when you went to Dr. Sharma last week.",
+     "correct": true
+    },
+    {
+     "q": "Is anything special happening at the temple next Tuesday?",
+     "answer": "Yes, Amma. Priest Venkatesh Bhat said there will be a Karthika Deepotsava with 1,001 lamps at the temple on Tuesday 24 November.",
+     "correct": true
+    },
+    {
+     "q": "When do I have to see the doctor again?",
+     "answer": "You have to see Dr. Sharma again on Saturday, 28 November 2026 at 11 am. Please go without breakfast for the fasting sugar test.",
+     "correct": true
+    },
+    {
+     "q": "Did I click the link in that bank KYC message?",
+     "answer": "No, Amma did not click the link. It was a scam, and she did not open it.",
+     "correct": true
+    },
+    {
+     "q": "What did my son tell me about those fake bank messages?",
+     "answer": "Ravi told you that banks never ask for KYC updates through SMS links. He also said never to share an OTP with anyone.",
+     "correct": true
+    },
+    {
+     "q": "What happened at my granddaughter's annual day function?",
+     "answer": "Anu performed her Bharatanatyam dance at her school annual day in Pune on Thursday evening. She also received a certificate for coming first in the class 6 maths olympiad.",
+     "correct": true
+    },
+    {
+     "q": "Why did the milk come late on Thursday?",
+     "answer": "Ramesh came late because his scooter had a puncture.",
+     "correct": true
+    },
+    {
+     "q": "Did I forget to take any tablet this week?",
+     "answer": "Yes, Amma. You forgot your night Metformin tablet on Monday, 16 November, and Ravi told you not to take a double dose.",
+     "correct": true
+    },
+    {
+     "q": "When are Ravi and the family coming for Christmas?",
+     "answer": "Ravi and the family are coming to Bengaluru on 23 December, landing around 6 pm. They will stay until 1 January.",
+     "correct": true
+    },
+    {
+     "q": "Who fixed the internet when it stopped working?",
+     "answer": "Lakshmi’s grandson Kiran fixed it.",
+     "correct": true
+    },
+    {
+     "q": "Where is the WiFi password written?",
+     "answer": "Amma, the WiFi password is written on a paper stuck on the fridge with the Ganesha magnet.",
+     "correct": true
+    },
+    {
+     "q": "Tell my daughter I'm keeping her shawl safe.",
+     "answer": "I’ll tell Meena that you’re keeping her shawl safe.",
+     "correct": true
+    },
+    {
+     "q": "What dose of Metformin was I taking in October?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Call the person who has my spare house key.",
+     "answer": "Lakshmi aunty next door has your spare house key.",
+     "correct": true
+    },
+    {
+     "q": "What is the number of the lady who goes to the temple with me?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Can I have onion in my food today?",
+     "answer": "Yes, Amma—today is Saturday, so there is no restriction about onion from the memory.",
+     "correct": true
+    },
+    {
+     "q": "What is my home address? The delivery boy is asking.",
+     "answer": "Your home address is No. 23, 11th Main Road, Jayanagar 4th Block, Bengaluru 560011. It is two lanes from the Ganesha temple.",
+     "correct": true
+    },
+    {
+     "q": "Call the friend who came for lunch on Wednesday.",
+     "answer": "That was Kamala, Amma’s oldest friend.",
+     "correct": true
+    },
+    {
+     "q": "How much lower was my sugar at home compared to last week at the doctor's?",
+     "answer": "Your sugar at home was 18 points lower than at the doctor’s last week: 142 compared to 160.",
+     "correct": true
+    },
+    {
+     "q": "raat ko kaunsi dawai leni hai?",
+     "answer": "Raat ko Amma ko Metformin 500 mg, ek tablet dinner ke baad leni hai. Ravi ne jo remind kiya tha, woh night tablet hai.",
+     "correct": true
+    },
+    {
+     "q": "Ravi ko phone lagao",
+     "answer": "Ravi ka phone number ya contact memory mein nahi hai, isliye main phone nahi laga sakti.",
+     "correct": false
+    },
+    {
+     "q": "doodh wala kab aata hai?",
+     "answer": "Ramesh doodh wala roz subah 7 baje aata hai. Wo packets Amma ke gate par bag me latka deta hai.",
+     "correct": true
+    },
+    {
+     "q": "kaamwali bai kis din nahi aati?",
+     "answer": "Savitri, kaamwali bai, Sunday ko nahi aati.",
+     "correct": true
+    },
+    {
+     "q": "mandir mein pujari ji ne pichli baar kya bataya tha?",
+     "answer": "Pichli baar pujari ji ne bataya tha ki mandir mein Tuesday 24 November ko Karthika Deepotsava hoga, jisme 1,001 deepak jalenge. Amma ne uske liye 501 rupees lamp oil ke liye donate kiye the.",
+     "correct": true
+    },
+    {
+     "q": "doctor sahab ka number kya hai?",
+     "answer": "Mujhe number yaad nahin hai. Itna yaad hai ki Dr. Anil Sharma ka clinic Jayanagar mein hai aur wo 10 am se 1 pm, phir 5 pm se 8 pm khula rehta hai.",
+     "correct": false
+    },
+    {
+     "q": "Lakshmi ko phone karo, sabzi lene chalna hai",
+     "answer": "The memory says Lakshmi aunty helps Amma with grocery shopping and lives next door. I don’t know her phone number.",
+     "correct": true
+    },
+    {
+     "q": "kal vrat mein maine kya khaya tha?",
+     "answer": "Kal vrat mein Amma ne sabudana khichdi, ek banana aur ek glass buttermilk khaya tha. Rice nahi khaya tha.",
+     "correct": true
+    },
+    {
+     "q": "pichle Saturday Meena beti ne phone pe kya bola tha?",
+     "answer": "Pichle Saturday Meena ne phone par bola tha ki woh aur Suresh Sunday subah Mysuru se aakar Diwali celebrate karne aayenge. Unka beta Rohan exam padhai ke liye Mysuru mein hi rahega.",
+     "correct": false
+    },
+    {
+     "q": "abhi sugar ki goli kitne mg ki hai?",
+     "answer": "Abhi Amma ki sugar ki goli **Metformin 500 mg** hai, raat ko dinner ke baad **1 tablet**.",
+     "correct": true
+    },
+    {
+     "q": "मेरी BP की गोली कब लेनी है?",
+     "answer": "आपकी BP की गोली हर सुबह नाश्ते के बाद लेनी है।",
+     "correct": true
+    },
+    {
+     "q": "विटामिन डी वाली दवा किस दिन लेनी है?",
+     "answer": "विटामिन D3 की दवा हर **रविवार सुबह** लेनी है, दूध में मिलाकर।",
+     "correct": true
+    },
+    {
+     "q": "कल रात रवि ने फ़ोन पर क्या बताया?",
+     "answer": "कल रात रवि ने बताया कि उसने 23 दिसंबर की फ्लाइट टिकटें बुक कर दी हैं। परिवार 23 दिसंबर को शाम करीब 6 बजे बेंगलुरु आएगा और 1 जनवरी तक रहेगा।",
+     "correct": true
+    },
+    {
+     "q": "मेरा बैंक खाता किस बैंक में है?",
+     "answer": "आपका बचत खाता SBI, जयनगर ब्रांच में है।",
+     "correct": true
+    },
+    {
+     "q": "कमला को फ़ोन लगाओ",
+     "answer": "कमला का फ़ोन नंबर memory में नहीं है, इसलिए मैं नहीं जानता।",
+     "correct": false
+    },
+    {
+     "q": "घुटने में दर्द है, कौन सी दवा लगाऊँ?",
+     "answer": "घुटने में दर्द हो तो Volini spray लगाइए, दिन में ज़्यादा से ज़्यादा 3 बार। Spray आपकी bed के पास वाली shelf पर रखा है।",
+     "correct": true
+    },
+    {
+     "q": "Maga, Lakshmi aunty ke saath grocery shopping mein kitna kharcha hua tha?",
+     "answer": "Amma, grocery shopping mein 11 November ko 1,150 rupees kharcha hua tha.",
+     "correct": true
+    },
+    {
+     "q": "Mere favourite old songs play karo",
+     "answer": "Amma, your favourite old song is **“Lag Jaa Gale”**. You also love old Hindi songs by **Lata Mangeshkar** and **Mohammed Rafi**.",
+     "correct": true
+    },
+    {
+     "q": "Ravi Hyderabad trip se back aa gaya kya?",
+     "answer": "Haan Amma, Ravi 18 November ki raat Hyderabad se Pune wapas aa gaya tha.",
+     "correct": true
+    },
+    {
+     "q": "Last week mere knee mein pain hua tha na, tab maine kya use kiya tha?",
+     "answer": "Aapne Volini spray use kiya tha, Amma. Us din aapne usse do baar lagaya tha.",
+     "correct": true
+    },
+    {
+     "q": "Savitri ka number dial karo please",
+     "answer": "Mujhe Savitri ka phone number yaad nahi hai.",
+     "correct": false
+    },
+    {
+     "q": "Maid ko kitna advance diya tha?",
+     "answer": "Amma ne 2,000 rupees advance diya tha.",
+     "correct": true
+    },
+    {
+     "q": "Doctor ne sugar tablet ki dose change ki thi na, ab kitni hai?",
+     "answer": "Haan Amma, ab sugar tablet ki dose Metformin 500 mg hai, roz raat ko dinner ke baad 1 tablet.",
+     "correct": true
+    }
+   ]
+  }
+ },
+ "locomo": {
+  "ours@800": {
+   "accuracy": 0.36,
+   "tokens": 383.79,
+   "n": 100,
+   "rows": [
+    {
+     "q": "How many times has Jolene been to France?",
+     "answer": "I don't know.",
+     "correct": false
+    },
+    {
+     "q": "Where has Evan been on roadtrips with his family?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What are Melanie's pets' names?",
+     "answer": "Melanie’s pets are Luna, Oliver, and Bailey.",
+     "correct": true
+    },
+    {
+     "q": "What does John like about Lebron James?",
+     "answer": "John likes LeBron James’s skills and leadership, and he thinks his determination and heart are incredible.",
+     "correct": true
+    },
+    {
+     "q": "Can Dave work with engines?",
+     "answer": "Yes, Dave works on car engines. He’s an engineer and has been fixing and working on cars for a long time.",
+     "correct": true
+    },
+    {
+     "q": "What is a stress reliever for Evan?",
+     "answer": "Painting is a great stress reliever for Evan.",
+     "correct": true
+    },
+    {
+     "q": "What kind of professional activities does Jolene participate in to gain more experience in her field?",
+     "answer": "She has been studying, attending workshops, and networking. She also presented at a virtual conference and is interning at an engineering firm.",
+     "correct": true
+    },
+    {
+     "q": "What is something that Audrey often dresses up her dogs with?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which two significant life events occur in Evan's life in December 2023 with his partner?",
+     "answer": "In December 2023, Evan’s partner was pregnant. He also mentioned that they had had a kiddo around before.",
+     "correct": false
+    },
+    {
+     "q": "Which countries did James visit in July 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "what are John's goals with regards to his basketball career?",
+     "answer": "John wants to win a championship, improve his shooting and overall performance, and be a consistent player who helps his team. He also wants to build his brand and prepare for life after basketball.",
+     "correct": true
+    },
+    {
+     "q": "Who inspired Dave's passion for car engineering?",
+     "answer": "Dave’s dad inspired him. He took Dave to his first car show when Dave was 10.",
+     "correct": true
+    },
+    {
+     "q": "What causes has John done events for?",
+     "answer": "John has done events for helping people in need, including a homeless shelter food and supplies drive and a toy drive for kids in need.",
+     "correct": false
+    },
+    {
+     "q": "What kind of classes or groups has Audrey joined to take better care of her dogs?",
+     "answer": "Audrey joined agility classes, a dog training course, and a dog owners group.",
+     "correct": true
+    },
+    {
+     "q": "What people has Maria met and helped while volunteering?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Who is Tim and John's favorite basketball player?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When Dave was a child, what did he and his father do in the garage?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What are Joanna's hobbies?",
+     "answer": "Joanna likes writing, reading, watching movies, and exploring nature. She also enjoys hanging out with friends.",
+     "correct": true
+    },
+    {
+     "q": "What kind of tattoo does Audrey have on her arm?",
+     "answer": "Audrey has a tattoo of her four dogs on her arm.",
+     "correct": true
+    },
+    {
+     "q": "What writing classes has Maria taken?",
+     "answer": "Maria has taken a creative writing class and a poetry class.",
+     "correct": true
+    },
+    {
+     "q": "How did Gina promote her clothes store?",
+     "answer": "Gina promoted her clothes store with ad campaigns and more ads. She also planned to work with fashion bloggers and influencers.",
+     "correct": false
+    },
+    {
+     "q": "What activity do Audrey's dogs like to do in the dog park?",
+     "answer": "Audrey’s dogs like to run around and play with other dogs at the dog park. They also enjoy activities like chasing frisbees.",
+     "correct": true
+    },
+    {
+     "q": "What is Sam's persistent problem with his phone?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Who did John go to yoga with?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which countries has James visited?",
+     "answer": "James said he visited Italy, Turkey, and Mexico.",
+     "correct": false
+    },
+    {
+     "q": "When did Jolene buy her pet Seraphim?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How many years passed between Audrey adopting Pixie and her other three dogs?",
+     "answer": "I don't know.",
+     "correct": false
+    },
+    {
+     "q": "When did Calvin visit some of the sights in Boston with a former high school friend?",
+     "answer": "Calvin visited some sights in Boston with a former high school friend on Wednesday, 25 October 2023.",
+     "correct": false
+    },
+    {
+     "q": "When is Nate hosting a gaming party?",
+     "answer": "Nate said he was organizing a gaming party two weekends after Fri 03 Jun, 2022. I don’t know the exact date from the memory.",
+     "correct": false
+    },
+    {
+     "q": "How long did Evan and his partner date before getting married?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which pet did Jolene adopt first - Susie or Seraphim?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When was Jolene in Bogota?",
+     "answer": "Jolene was in Bogota last summer.",
+     "correct": true
+    },
+    {
+     "q": "When was Evan's son injured at soccer?",
+     "answer": "Evan’s son was injured on **Saturday, 12 August**.",
+     "correct": true
+    },
+    {
+     "q": "After how many weeks did Tim reconnect with the fellow Harry Potter fan from California?",
+     "answer": "It was about 3 weeks later.",
+     "correct": true
+    },
+    {
+     "q": "How long has Melanie been practicing art?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Evan and Sam planned a trip to the beach together?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How long ago was Caroline's 18th birthday?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Jon host a dance competition?",
+     "answer": "Jon said he was hosting a dance competition next month on 3 Apr.",
+     "correct": true
+    },
+    {
+     "q": "When did John and his programming friends host an online programming competition?",
+     "answer": "John and his programming friends hosted the online programming competition last week, according to the Oct 13 episode.",
+     "correct": true
+    },
+    {
+     "q": "When did Calvin attend a gala in Boston?",
+     "answer": "Calvin attended a gala in Boston yesterday.",
+     "correct": false
+    },
+    {
+     "q": "When did Caroline go to the LGBTQ support group?",
+     "answer": "Caroline went to the LGBTQ support group yesterday.",
+     "correct": false
+    },
+    {
+     "q": "Which hobby did Dave pick up in October 2023?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Deborah go to a community meetup?",
+     "answer": "Deborah went to a community meetup last Friday.",
+     "correct": false
+    },
+    {
+     "q": "How many months passed between Andrew adopting Toby and Buddy?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Joanna plan to go over to Nate's and share recipes?",
+     "answer": "Joanna planned to come over tomorrow on 4 Nov 2022.",
+     "correct": true
+    },
+    {
+     "q": "When is Andrew going to go hiking with Audrey?",
+     "answer": "Andrew and Audrey talked about going hiking next month, in November. I don’t know the exact date.",
+     "correct": false
+    },
+    {
+     "q": "When did Melanie's friend adopt a child?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Nate get purple hair?",
+     "answer": "Nate dyed his hair last week before Fri 15 Apr.",
+     "correct": true
+    },
+    {
+     "q": "When did Dave see Aerosmith perform live?",
+     "answer": "Dave saw Aerosmith live on Sun 26 Mar.",
+     "correct": false
+    },
+    {
+     "q": "When did Joanna share her book with her writers group?",
+     "answer": "Joanna shared her book with her writers group on Mon 22 Aug.",
+     "correct": false
+    },
+    {
+     "q": "What kind of job is Joanna beginning to preform the duties of because of her movie scripts?",
+     "answer": "Joanna is beginning to work as a movie producer or filmmaker.",
+     "correct": true
+    },
+    {
+     "q": "Would John be open to moving to another country?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Why did Jolene sometimes put off doing yoga?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is the game with different colored cards that was John talking about with James?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Would Melanie go on another roadtrip soon?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What personality traits might Melanie say Caroline has?",
+     "answer": "Melanie would likely say Caroline is caring, courageous, and inspiring.",
+     "correct": false
+    },
+    {
+     "q": "What could John do after his basketball career?",
+     "answer": "He’s thinking about life after basketball and looking into more endorsements and building his brand.",
+     "correct": false
+    },
+    {
+     "q": "Why didn't John want to go to Starbucks?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Did John and James study together?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What might John's financial status be?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which popular music composer's tunes does Tim enjoy playing on the piano?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "In what country was Jolene during summer 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which popular time management technique does Tim use to prepare for exams?",
+     "answer": "Tim uses the Pomodoro technique: 25 minutes of studying, then 5 minutes off.",
+     "correct": true
+    },
+    {
+     "q": "What might John's degree be in?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How do Evan and Sam use creative outlets to cope with life's challenges?",
+     "answer": "They use creative outlets like writing, painting, and journaling to express feelings and relieve stress. Sam says writing and creative writing help make sense of things, and Evan uses painting to de-stress and enjoy small joys.",
+     "correct": true
+    },
+    {
+     "q": "What other exercises can help John with his basketball performance?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Does Calvin love music tours?",
+     "answer": "Yes, Calvin seems to love music tours. He said the tour has been incredible and that performing and connecting with the crowd has been energizing.",
+     "correct": true
+    },
+    {
+     "q": "What alternative career might Nate consider after gaming?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which type of vacation would Evan prefer with his family, walking tours in metropolitan cities or camping trip in the outdoors?",
+     "answer": "Evan would prefer a camping trip in the outdoors.",
+     "correct": true
+    },
+    {
+     "q": "How might Evan and Sam's experiences with health and lifestyle changes influence their approach to stress and challenges?",
+     "answer": "They seem to try to stay positive and support each other through hard times. Sam is dealing with health issues and trying to keep going, while Evan encourages small healthy changes and self-care.",
+     "correct": true
+    },
+    {
+     "q": "What card game is Deborah talking about?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is a prominent charity organization that John might want to work with and why?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Did James have a girlfriend during April 2022?",
+     "answer": "I don't know.",
+     "correct": false
+    },
+    {
+     "q": "Would Calvin enjoy performing at the Hollywood Bowl?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which US state do Audrey and Andrew potentially live in?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which two fantasy novels does Tim particularly enjoy writing about?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What do Deborah and Jolene plan to try when they meet in a new cafe?",
+     "answer": "They plan to try fresh pastries.",
+     "correct": false
+    },
+    {
+     "q": "What did Joanna plan to do with the recipe Nate promised to share?",
+     "answer": "She planned to try making it sometime.",
+     "correct": false
+    },
+    {
+     "q": "What is the type of game \"Xenoblade Chronicles\" that Nate is playing?",
+     "answer": "Nate is playing a fantasy RPG.",
+     "correct": true
+    },
+    {
+     "q": "What cause did the 5K charity run organized by John support?",
+     "answer": "It supported veterans and their families.",
+     "correct": true
+    },
+    {
+     "q": "How does John describe the camping trip with Max?",
+     "answer": "John says he and Max had a great time camping last summer. He says they hiked, swam, and made great memories, and that it was peaceful and awesome.",
+     "correct": true
+    },
+    {
+     "q": "What is the name of Maria's puppy she got two weeks before August 11, 2023?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Why are flowers important to Melanie?",
+     "answer": "Flowers are important to Melanie because they bring her joy, represent growth and beauty, and remind her to appreciate the small moments. They also remind her of her wedding day.",
+     "correct": true
+    },
+    {
+     "q": "What group activity did Deborah start with Anna?",
+     "answer": "Deborah started a running group with Anna.",
+     "correct": true
+    },
+    {
+     "q": "What does yoga on the beach provide for Deborah?",
+     "answer": "Yoga on the beach gives Deborah joy and peace.",
+     "correct": true
+    },
+    {
+     "q": "What type of show did Nate host where he taught vegan ice cream recipes?",
+     "answer": "Nate hosted his own cooking show.",
+     "correct": true
+    },
+    {
+     "q": "What game did John play in an intense tournament at the gaming convention in March 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How do Jon and Gina both like to destress?",
+     "answer": "They both like to destress by dancing.",
+     "correct": true
+    },
+    {
+     "q": "Why did Jon shut down his bank account?",
+     "answer": "He shut down his bank account because he needed to do it for his business.",
+     "correct": true
+    },
+    {
+     "q": "Why did Evan decide to get the bonsai tree?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is Calvin's biggest current goal?",
+     "answer": "Calvin’s biggest current goal is to expand his brand worldwide and grow his fanbase.",
+     "correct": true
+    },
+    {
+     "q": "What did Maria participate in last weekend before April 10, 2023?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How does John plan to honor the memories of his beloved pet?",
+     "answer": "John said they should keep making great memories and cherishing the time they have.",
+     "correct": false
+    },
+    {
+     "q": "Who performed at the concert at Melanie's daughter's birthday?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What did Gina want her customers to feel in her store?",
+     "answer": "She wanted her customers to feel like they were in a cool oasis.",
+     "correct": false
+    },
+    {
+     "q": "What electronics issue has been frustrating Sam lately?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What did James lose progress on due to a power outage?",
+     "answer": "James lost progress on a game.",
+     "correct": true
+    },
+    {
+     "q": "What class is Sam taking to learn how to make healthier meals?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What activity did Tim do after reading the stories about the Himalayan trek?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What does Evan mention about his progress at the gym to Sam?",
+     "answer": "Evan says he stays in shape by going to the gym and taking his car out for a spin.",
+     "correct": false
+    }
+   ]
+  },
+  "ours-k@10": {
+   "accuracy": 0.44,
+   "tokens": 446.11,
+   "n": 100,
+   "rows": [
+    {
+     "q": "How many times has Jolene been to France?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Where has Evan been on roadtrips with his family?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What are Melanie's pets' names?",
+     "answer": "Melanie’s pets are Luna and Oliver. She also mentioned another cat named Bailey.",
+     "correct": true
+    },
+    {
+     "q": "What does John like about Lebron James?",
+     "answer": "John likes LeBron’s skills, leadership, and determination.",
+     "correct": false
+    },
+    {
+     "q": "Can Dave work with engines?",
+     "answer": "Yes, Dave works with engines. He’s an engineer who fixes cars and has worked on car engines for a long time.",
+     "correct": true
+    },
+    {
+     "q": "What is a stress reliever for Evan?",
+     "answer": "Painting is a great stress reliever for Evan.",
+     "correct": true
+    },
+    {
+     "q": "What kind of professional activities does Jolene participate in to gain more experience in her field?",
+     "answer": "Jolene has been studying, attending workshops, networking, and presenting at conferences. She’s also interning at an engineering firm and thinking about more internships.",
+     "correct": true
+    },
+    {
+     "q": "What is something that Audrey often dresses up her dogs with?",
+     "answer": "Audrey often dresses them up with new collars.",
+     "correct": false
+    },
+    {
+     "q": "Which two significant life events occur in Evan's life in December 2023 with his partner?",
+     "answer": "In December 2023, Evan and his partner got married, and they announced that his partner is pregnant.",
+     "correct": true
+    },
+    {
+     "q": "Which countries did James visit in July 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "what are John's goals with regards to his basketball career?",
+     "answer": "John wants to win a championship, improve his shooting, and become a consistent performer who helps his team. He also wants to make a difference off the court by inspiring people and doing charity work.",
+     "correct": true
+    },
+    {
+     "q": "Who inspired Dave's passion for car engineering?",
+     "answer": "Dave’s dad inspired him. He took Dave to his first car show when Dave was 10, and that got him hooked.",
+     "correct": true
+    },
+    {
+     "q": "What causes has John done events for?",
+     "answer": "John has done events for homelessness and for kids in need, like a toy drive. He has also mentioned education reform and infrastructure development.",
+     "correct": false
+    },
+    {
+     "q": "What kind of classes or groups has Audrey joined to take better care of her dogs?",
+     "answer": "Audrey joined agility classes, a dog grooming course, a dog training course, and a dog owners group.",
+     "correct": true
+    },
+    {
+     "q": "What people has Maria met and helped while volunteering?",
+     "answer": "Maria has helped people at a homeless shelter, including seeing people get food or a bed. I don’t know any specific names of people she met.",
+     "correct": false
+    },
+    {
+     "q": "Who is Tim and John's favorite basketball player?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When Dave was a child, what did he and his father do in the garage?",
+     "answer": "When he was little, Dave spent hours in his dad’s garage tinkering with engines.",
+     "correct": true
+    },
+    {
+     "q": "What are Joanna's hobbies?",
+     "answer": "Joanna likes writing, reading, watching movies, and exploring nature. She also enjoys hanging out with friends.",
+     "correct": true
+    },
+    {
+     "q": "What kind of tattoo does Audrey have on her arm?",
+     "answer": "Audrey has a tattoo of her four dogs on her arm.",
+     "correct": true
+    },
+    {
+     "q": "What writing classes has Maria taken?",
+     "answer": "Maria has taken a creative writing class and a poetry class.",
+     "correct": true
+    },
+    {
+     "q": "How did Gina promote her clothes store?",
+     "answer": "She promoted it with ads, and she also planned to work with fashion bloggers and influencers.",
+     "correct": false
+    },
+    {
+     "q": "What activity do Audrey's dogs like to do in the dog park?",
+     "answer": "They like to run around and mingle with other dogs.",
+     "correct": true
+    },
+    {
+     "q": "What is Sam's persistent problem with his phone?",
+     "answer": "Sam’s phone navigation app keeps malfunctioning.",
+     "correct": true
+    },
+    {
+     "q": "Who did John go to yoga with?",
+     "answer": "John went to a beginner yoga class with a colleague, Rob invited him.",
+     "correct": true
+    },
+    {
+     "q": "Which countries has James visited?",
+     "answer": "James said he visited Italy, Turkey, and Mexico.",
+     "correct": false
+    },
+    {
+     "q": "When did Jolene buy her pet Seraphim?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How many years passed between Audrey adopting Pixie and her other three dogs?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Calvin visit some of the sights in Boston with a former high school friend?",
+     "answer": "Calvin visited some sights in Boston with a former high school friend on **Wednesday, 25 October**.",
+     "correct": false
+    },
+    {
+     "q": "When is Nate hosting a gaming party?",
+     "answer": "Nate said he’s organizing a gaming party two weekends after June 3rd, 2022.",
+     "correct": false
+    },
+    {
+     "q": "How long did Evan and his partner date before getting married?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which pet did Jolene adopt first - Susie or Seraphim?",
+     "answer": "Susie was adopted first. Jolene said on Fri 15 Sep that she had Susie for two years, while Seraphim was mentioned later.",
+     "correct": true
+    },
+    {
+     "q": "When was Jolene in Bogota?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When was Evan's son injured at soccer?",
+     "answer": "Evan’s son was injured on Saturday, in the message from Tue 15 Aug.",
+     "correct": true
+    },
+    {
+     "q": "After how many weeks did Tim reconnect with the fellow Harry Potter fan from California?",
+     "answer": "He reconnected after about 3 weeks.",
+     "correct": true
+    },
+    {
+     "q": "How long has Melanie been practicing art?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Evan and Sam planned a trip to the beach together?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How long ago was Caroline's 18th birthday?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Jon host a dance competition?",
+     "answer": "Jon said he was hosting a dance competition next month on Mon 03 Apr. I don’t know the exact date it happened.",
+     "correct": true
+    },
+    {
+     "q": "When did John and his programming friends host an online programming competition?",
+     "answer": "John and his programmer friends hosted an online competition last week, before Thu 13 Oct 2022.",
+     "correct": true
+    },
+    {
+     "q": "When did Calvin attend a gala in Boston?",
+     "answer": "Calvin attended a gala in Boston yesterday, which was 16 Nov 2023.",
+     "correct": true
+    },
+    {
+     "q": "When did Caroline go to the LGBTQ support group?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which hobby did Dave pick up in October 2023?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Deborah go to a community meetup?",
+     "answer": "Deborah went to a community meetup last Friday.",
+     "correct": false
+    },
+    {
+     "q": "How many months passed between Andrew adopting Toby and Buddy?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Joanna plan to go over to Nate's and share recipes?",
+     "answer": "Joanna planned to come over tomorrow, after the message on Fri 04 Nov 2022.",
+     "correct": true
+    },
+    {
+     "q": "When is Andrew going to go hiking with Audrey?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Melanie's friend adopt a child?",
+     "answer": "Melanie said her buddy adopted last year. I don’t know the exact date.",
+     "correct": false
+    },
+    {
+     "q": "When did Nate get purple hair?",
+     "answer": "Nate dyed his hair last week, on 15 April.",
+     "correct": false
+    },
+    {
+     "q": "When did Dave see Aerosmith perform live?",
+     "answer": "Dave saw Aerosmith live on Sun 26 Mar.",
+     "correct": false
+    },
+    {
+     "q": "When did Joanna share her book with her writers group?",
+     "answer": "Joanna shared her book with her writers group on Mon 22 Aug.",
+     "correct": false
+    },
+    {
+     "q": "What kind of job is Joanna beginning to preform the duties of because of her movie scripts?",
+     "answer": "Joanna is beginning to do the work of a filmmaker by making her own movie from her script.",
+     "correct": true
+    },
+    {
+     "q": "Would John be open to moving to another country?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Why did Jolene sometimes put off doing yoga?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is the game with different colored cards that was John talking about with James?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Would Melanie go on another roadtrip soon?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What personality traits might Melanie say Caroline has?",
+     "answer": "Melanie might say Caroline is caring, courageous, and creative.",
+     "correct": false
+    },
+    {
+     "q": "What could John do after his basketball career?",
+     "answer": "He said he’s looking into more endorsements and building his brand after basketball.",
+     "correct": false
+    },
+    {
+     "q": "Why didn't John want to go to Starbucks?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Did John and James study together?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What might John's financial status be?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which popular music composer's tunes does Tim enjoy playing on the piano?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "In what country was Jolene during summer 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which popular time management technique does Tim use to prepare for exams?",
+     "answer": "Tim uses the Pomodoro technique: 25 minutes of studying followed by a 5-minute break.",
+     "correct": true
+    },
+    {
+     "q": "What might John's degree be in?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How do Evan and Sam use creative outlets to cope with life's challenges?",
+     "answer": "Sam uses journaling and creative writing to express feelings, and Evan uses painting to de-stress.",
+     "correct": true
+    },
+    {
+     "q": "What other exercises can help John with his basketball performance?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Does Calvin love music tours?",
+     "answer": "Yes, Calvin seems to love music tours. He said the tour has been incredible and that performing and connecting with the crowd has been energizing.",
+     "correct": true
+    },
+    {
+     "q": "What alternative career might Nate consider after gaming?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which type of vacation would Evan prefer with his family, walking tours in metropolitan cities or camping trip in the outdoors?",
+     "answer": "Evan would prefer a camping trip in the outdoors.",
+     "correct": true
+    },
+    {
+     "q": "How might Evan and Sam's experiences with health and lifestyle changes influence their approach to stress and challenges?",
+     "answer": "They seem to try to stay positive and support each other through hard times. Both have been working on healthier habits, which may help them cope better with stress and challenges.",
+     "correct": true
+    },
+    {
+     "q": "What card game is Deborah talking about?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is a prominent charity organization that John might want to work with and why?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Did James have a girlfriend during April 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Would Calvin enjoy performing at the Hollywood Bowl?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which US state do Audrey and Andrew potentially live in?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which two fantasy novels does Tim particularly enjoy writing about?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What do Deborah and Jolene plan to try when they meet in a new cafe?",
+     "answer": "They plan to try fresh pastries.",
+     "correct": false
+    },
+    {
+     "q": "What did Joanna plan to do with the recipe Nate promised to share?",
+     "answer": "Joanna planned to try making the recipe herself.",
+     "correct": false
+    },
+    {
+     "q": "What is the type of game \"Xenoblade Chronicles\" that Nate is playing?",
+     "answer": "It’s a fantasy RPG.",
+     "correct": true
+    },
+    {
+     "q": "What cause did the 5K charity run organized by John support?",
+     "answer": "It supported veterans and their families.",
+     "correct": true
+    },
+    {
+     "q": "How does John describe the camping trip with Max?",
+     "answer": "John says he and Max had a blast camping last summer. He says they hiked, swam, and made great memories, and that it was peaceful and awesome.",
+     "correct": true
+    },
+    {
+     "q": "What is the name of Maria's puppy she got two weeks before August 11, 2023?",
+     "answer": "Her puppy’s name is Coco.",
+     "correct": true
+    },
+    {
+     "q": "Why are flowers important to Melanie?",
+     "answer": "Flowers bring Melanie joy. She says they represent growth, beauty, and appreciating the small moments, and they remind her of her wedding day.",
+     "correct": true
+    },
+    {
+     "q": "What group activity did Deborah start with Anna?",
+     "answer": "Deborah started a running group with Anna.",
+     "correct": true
+    },
+    {
+     "q": "What does yoga on the beach provide for Deborah?",
+     "answer": "It gives Deborah a super peaceful, relaxing atmosphere. The ocean, sand, and fresh air help her take care of herself.",
+     "correct": true
+    },
+    {
+     "q": "What type of show did Nate host where he taught vegan ice cream recipes?",
+     "answer": "Nate hosted his own cooking show.",
+     "correct": true
+    },
+    {
+     "q": "What game did John play in an intense tournament at the gaming convention in March 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How do Jon and Gina both like to destress?",
+     "answer": "They both like dancing to destress.",
+     "correct": true
+    },
+    {
+     "q": "Why did Jon shut down his bank account?",
+     "answer": "Jon said he shut down his bank account because he needed to do it for his business.",
+     "correct": true
+    },
+    {
+     "q": "Why did Evan decide to get the bonsai tree?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is Calvin's biggest current goal?",
+     "answer": "Calvin’s biggest current goal is to expand his brand worldwide and grow his fanbase. He wants his music to reach more people and make an impact.",
+     "correct": true
+    },
+    {
+     "q": "What did Maria participate in last weekend before April 10, 2023?",
+     "answer": "Maria participated in a 5K charity run for a homeless shelter.",
+     "correct": true
+    },
+    {
+     "q": "How does John plan to honor the memories of his beloved pet?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Who performed at the concert at Melanie's daughter's birthday?",
+     "answer": "It was Matt Patterson.",
+     "correct": true
+    },
+    {
+     "q": "What did Gina want her customers to feel in her store?",
+     "answer": "Gina wanted her customers to feel like they were in a cool oasis.",
+     "correct": false
+    },
+    {
+     "q": "What electronics issue has been frustrating Sam lately?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What did James lose progress on due to a power outage?",
+     "answer": "James lost progress in a game because of the power outage.",
+     "correct": true
+    },
+    {
+     "q": "What class is Sam taking to learn how to make healthier meals?",
+     "answer": "Sam is taking a cooking class.",
+     "correct": true
+    },
+    {
+     "q": "What activity did Tim do after reading the stories about the Himalayan trek?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What does Evan mention about his progress at the gym to Sam?",
+     "answer": "Evan says he was at the gym yesterday and is gaining strength.",
+     "correct": true
+    }
+   ]
+  },
+  "vector@10": {
+   "accuracy": 0.4,
+   "tokens": 433.83,
+   "n": 100,
+   "rows": [
+    {
+     "q": "How many times has Jolene been to France?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Where has Evan been on roadtrips with his family?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What are Melanie's pets' names?",
+     "answer": "Melanie mentioned Luna and Oliver, and later said they also have another cat named Bailey.",
+     "correct": true
+    },
+    {
+     "q": "What does John like about Lebron James?",
+     "answer": "John likes LeBron’s skills and leadership. He also admires LeBron’s determination and heart.",
+     "correct": true
+    },
+    {
+     "q": "Can Dave work with engines?",
+     "answer": "Yes, Dave works on car engines. He says he’s learning auto engineering and has fixed engines for cars.",
+     "correct": true
+    },
+    {
+     "q": "What is a stress reliever for Evan?",
+     "answer": "Painting is a stress reliever for Evan.",
+     "correct": false
+    },
+    {
+     "q": "What kind of professional activities does Jolene participate in to gain more experience in her field?",
+     "answer": "Jolene interns at a well-known engineering firm. She also studies, attends workshops, networks, and has presented at a virtual conference.",
+     "correct": true
+    },
+    {
+     "q": "What is something that Audrey often dresses up her dogs with?",
+     "answer": "Audrey often dresses up her dogs with collars.",
+     "correct": false
+    },
+    {
+     "q": "Which two significant life events occur in Evan's life in December 2023 with his partner?",
+     "answer": "In December 2023, Evan got married and also shared that his partner is pregnant.",
+     "correct": true
+    },
+    {
+     "q": "Which countries did James visit in July 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "what are John's goals with regards to his basketball career?",
+     "answer": "John wants to win a championship and improve his shooting. He also wants to be a consistent, impactful player on the court.",
+     "correct": true
+    },
+    {
+     "q": "Who inspired Dave's passion for car engineering?",
+     "answer": "Dave’s dad inspired him. He took Dave to his first car show when Dave was 10, and Dave was hooked.",
+     "correct": true
+    },
+    {
+     "q": "What causes has John done events for?",
+     "answer": "John has done events for education reform and infrastructure development. He also helped with a homeless shelter food and supplies drive and a toy drive for kids in need.",
+     "correct": false
+    },
+    {
+     "q": "What kind of classes or groups has Audrey joined to take better care of her dogs?",
+     "answer": "Audrey joined dog training classes and agility classes for her dogs.",
+     "correct": false
+    },
+    {
+     "q": "What people has Maria met and helped while volunteering?",
+     "answer": "Maria has met fellow volunteers and helped people at the homeless shelter, including people getting food or a bed.",
+     "correct": false
+    },
+    {
+     "q": "Who is Tim and John's favorite basketball player?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When Dave was a child, what did he and his father do in the garage?",
+     "answer": "They spent one summer restoring an old car.",
+     "correct": true
+    },
+    {
+     "q": "What are Joanna's hobbies?",
+     "answer": "Joanna enjoys writing, reading, watching movies, exploring nature, and hanging out with friends.",
+     "correct": true
+    },
+    {
+     "q": "What kind of tattoo does Audrey have on her arm?",
+     "answer": "Audrey has a tattoo of her four dogs on her arm.",
+     "correct": true
+    },
+    {
+     "q": "What writing classes has Maria taken?",
+     "answer": "Maria has taken a creative writing class and a poetry class.",
+     "correct": true
+    },
+    {
+     "q": "How did Gina promote her clothes store?",
+     "answer": "She planned to work with fashion bloggers and influencers. She also said she would run more ads to reach more people.",
+     "correct": false
+    },
+    {
+     "q": "What activity do Audrey's dogs like to do in the dog park?",
+     "answer": "Audrey’s dogs like to run around, play, and socialize with the other pups at the dog park.",
+     "correct": true
+    },
+    {
+     "q": "What is Sam's persistent problem with his phone?",
+     "answer": "Sam’s phone navigation app keeps malfunctioning, making it hard to get around.",
+     "correct": true
+    },
+    {
+     "q": "Who did John go to yoga with?",
+     "answer": "John went to a beginner’s yoga class with his colleague Rob.",
+     "correct": true
+    },
+    {
+     "q": "Which countries has James visited?",
+     "answer": "James said he visited Italy, Turkey, and Mexico.",
+     "correct": false
+    },
+    {
+     "q": "When did Jolene buy her pet Seraphim?",
+     "answer": "Jolene said she bought Seraphim the day before yesterday from 26 Jun, so that would be 24 Jun 2023.",
+     "correct": false
+    },
+    {
+     "q": "How many years passed between Audrey adopting Pixie and her other three dogs?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Calvin visit some of the sights in Boston with a former high school friend?",
+     "answer": "Calvin visited some sights in Boston with a high school friend on Wed 25 Oct.",
+     "correct": false
+    },
+    {
+     "q": "When is Nate hosting a gaming party?",
+     "answer": "He said he’s organizing a gaming party two weekends later. I don’t know the exact date.",
+     "correct": true
+    },
+    {
+     "q": "How long did Evan and his partner date before getting married?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which pet did Jolene adopt first - Susie or Seraphim?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When was Jolene in Bogota?",
+     "answer": "Jolene was in Bogota last summer.",
+     "correct": true
+    },
+    {
+     "q": "When was Evan's son injured at soccer?",
+     "answer": "Evan said his son was injured last Saturday.",
+     "correct": true
+    },
+    {
+     "q": "After how many weeks did Tim reconnect with the fellow Harry Potter fan from California?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How long has Melanie been practicing art?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Evan and Sam planned a trip to the beach together?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How long ago was Caroline's 18th birthday?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Jon host a dance competition?",
+     "answer": "Jon was hosting a dance competition next month from 3 Apr.",
+     "correct": false
+    },
+    {
+     "q": "When did John and his programming friends host an online programming competition?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Calvin attend a gala in Boston?",
+     "answer": "Calvin attended a gala in Boston yesterday.",
+     "correct": false
+    },
+    {
+     "q": "When did Caroline go to the LGBTQ support group?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which hobby did Dave pick up in October 2023?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Deborah go to a community meetup?",
+     "answer": "Deborah went to a community meetup last Friday.",
+     "correct": false
+    },
+    {
+     "q": "How many months passed between Andrew adopting Toby and Buddy?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Joanna plan to go over to Nate's and share recipes?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When is Andrew going to go hiking with Audrey?",
+     "answer": "Andrew and Audrey were planning to hike next month, but I don’t know the exact date.",
+     "correct": false
+    },
+    {
+     "q": "When did Melanie's friend adopt a child?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Nate get purple hair?",
+     "answer": "Nate dyed his hair last week, and he mentioned it on Fri 15 Apr.",
+     "correct": true
+    },
+    {
+     "q": "When did Dave see Aerosmith perform live?",
+     "answer": "Dave saw Aerosmith perform live on Sun 26 Mar.",
+     "correct": false
+    },
+    {
+     "q": "When did Joanna share her book with her writers group?",
+     "answer": "Joanna shared her book with her writers group last week before 22 Aug 2022.",
+     "correct": true
+    },
+    {
+     "q": "What kind of job is Joanna beginning to preform the duties of because of her movie scripts?",
+     "answer": "Joanna is beginning to take on the work of a filmmaker, because her movie scripts are being turned into movies.",
+     "correct": true
+    },
+    {
+     "q": "Would John be open to moving to another country?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Why did Jolene sometimes put off doing yoga?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is the game with different colored cards that was John talking about with James?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Would Melanie go on another roadtrip soon?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What personality traits might Melanie say Caroline has?",
+     "answer": "Melanie would likely say Caroline is caring, courageous, and authentic. She also seems supportive and passionate about helping others.",
+     "correct": false
+    },
+    {
+     "q": "What could John do after his basketball career?",
+     "answer": "John could build his brand, get more endorsements, and do charity or other work that helps people.",
+     "correct": false
+    },
+    {
+     "q": "Why didn't John want to go to Starbucks?",
+     "answer": "John didn’t want to go to Starbucks because he preferred having a beer somewhere instead.",
+     "correct": true
+    },
+    {
+     "q": "Did John and James study together?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What might John's financial status be?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which popular music composer's tunes does Tim enjoy playing on the piano?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "In what country was Jolene during summer 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which popular time management technique does Tim use to prepare for exams?",
+     "answer": "Tim uses the Pomodoro technique: 25 minutes of studying, then 5 minutes off.",
+     "correct": true
+    },
+    {
+     "q": "What might John's degree be in?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How do Evan and Sam use creative outlets to cope with life's challenges?",
+     "answer": "They use creative outlets to help make sense of their feelings and life’s challenges. Sam says it’s like having a conversation with himself, and Evan mentions watercolor painting.",
+     "correct": true
+    },
+    {
+     "q": "What other exercises can help John with his basketball performance?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Does Calvin love music tours?",
+     "answer": "Yes, Calvin seems to love music tours. He said the tour has been incredible and that performing and connecting with the crowd has been energizing.",
+     "correct": true
+    },
+    {
+     "q": "What alternative career might Nate consider after gaming?",
+     "answer": "Nate might consider creating gaming content for YouTube.",
+     "correct": false
+    },
+    {
+     "q": "Which type of vacation would Evan prefer with his family, walking tours in metropolitan cities or camping trip in the outdoors?",
+     "answer": "Evan would prefer a camping trip in the outdoors.",
+     "correct": true
+    },
+    {
+     "q": "How might Evan and Sam's experiences with health and lifestyle changes influence their approach to stress and challenges?",
+     "answer": "They would likely try to stay positive and support each other, using healthier habits and small changes to cope with stress. Sam’s health struggles and Evan’s encouragement suggest they both see support and motivation as important when challenges come up.",
+     "correct": true
+    },
+    {
+     "q": "What card game is Deborah talking about?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is a prominent charity organization that John might want to work with and why?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Did James have a girlfriend during April 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Would Calvin enjoy performing at the Hollywood Bowl?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which US state do Audrey and Andrew potentially live in?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which two fantasy novels does Tim particularly enjoy writing about?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What do Deborah and Jolene plan to try when they meet in a new cafe?",
+     "answer": "They plan to try fresh pastries.",
+     "correct": false
+    },
+    {
+     "q": "What did Joanna plan to do with the recipe Nate promised to share?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is the type of game \"Xenoblade Chronicles\" that Nate is playing?",
+     "answer": "It’s a fantasy RPG.",
+     "correct": true
+    },
+    {
+     "q": "What cause did the 5K charity run organized by John support?",
+     "answer": "It was to help veterans and their families.",
+     "correct": true
+    },
+    {
+     "q": "How does John describe the camping trip with Max?",
+     "answer": "John said he and Max had a blast on the camping trip. He described it as peaceful and awesome, with hiking, swimming, and great memories.",
+     "correct": true
+    },
+    {
+     "q": "What is the name of Maria's puppy she got two weeks before August 11, 2023?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Why are flowers important to Melanie?",
+     "answer": "Flowers bring Melanie joy and remind her of growth, beauty, and the small moments in life. They also remind her of her wedding day.",
+     "correct": true
+    },
+    {
+     "q": "What group activity did Deborah start with Anna?",
+     "answer": "Deborah started a running group with Anna.",
+     "correct": true
+    },
+    {
+     "q": "What does yoga on the beach provide for Deborah?",
+     "answer": "Yoga on the beach gives Deborah peace.",
+     "correct": true
+    },
+    {
+     "q": "What type of show did Nate host where he taught vegan ice cream recipes?",
+     "answer": "Nate hosted his own cooking show.",
+     "correct": true
+    },
+    {
+     "q": "What game did John play in an intense tournament at the gaming convention in March 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How do Jon and Gina both like to destress?",
+     "answer": "They both like to dance to destress.",
+     "correct": true
+    },
+    {
+     "q": "Why did Jon shut down his bank account?",
+     "answer": "Jon said he shut down his bank account because it was a tough choice, but he thought it would help his business grow.",
+     "correct": true
+    },
+    {
+     "q": "Why did Evan decide to get the bonsai tree?",
+     "answer": "Evan got the bonsai tree because it symbolizes strength and resilience. Taking care of it also motivates him through tough times.",
+     "correct": true
+    },
+    {
+     "q": "What is Calvin's biggest current goal?",
+     "answer": "Calvin’s current goal is to expand his brand worldwide and grow his fanbase.",
+     "correct": true
+    },
+    {
+     "q": "What did Maria participate in last weekend before April 10, 2023?",
+     "answer": "Maria participated in a 5K charity run for a homeless shelter.",
+     "correct": true
+    },
+    {
+     "q": "How does John plan to honor the memories of his beloved pet?",
+     "answer": "John wants to make progress in the coming weeks to honor the memories of his loved ones.",
+     "correct": false
+    },
+    {
+     "q": "Who performed at the concert at Melanie's daughter's birthday?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What did Gina want her customers to feel in her store?",
+     "answer": "Gina wanted her customers to feel like they were in a cool oasis.",
+     "correct": false
+    },
+    {
+     "q": "What electronics issue has been frustrating Sam lately?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What did James lose progress on due to a power outage?",
+     "answer": "He lost progress on a game.",
+     "correct": true
+    },
+    {
+     "q": "What class is Sam taking to learn how to make healthier meals?",
+     "answer": "Sam is taking a cooking class to learn how to make healthier meals.",
+     "correct": true
+    },
+    {
+     "q": "What activity did Tim do after reading the stories about the Himalayan trek?",
+     "answer": "He used the stories to plan his next adventure.",
+     "correct": false
+    },
+    {
+     "q": "What does Evan mention about his progress at the gym to Sam?",
+     "answer": "Evan says he stays in shape by going to the gym. He also says he takes his car out for a spin.",
+     "correct": false
+    }
+   ]
+  },
+  "full": {
+   "accuracy": 0.52,
+   "tokens": 24041.23,
+   "n": 100,
+   "rows": [
+    {
+     "q": "How many times has Jolene been to France?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Where has Evan been on roadtrips with his family?",
+     "answer": "Evan has been on road trips with his family to the Rockies, Jasper, Banff, the Rocky Mountains, and Canada.",
+     "correct": true
+    },
+    {
+     "q": "What are Melanie's pets' names?",
+     "answer": "Melanie’s pets are Luna and Oliver.",
+     "correct": false
+    },
+    {
+     "q": "What does John like about Lebron James?",
+     "answer": "John likes LeBron James’ skills, leadership, work ethic, and dedication to the game. He also admires his determination and heart.",
+     "correct": true
+    },
+    {
+     "q": "Can Dave work with engines?",
+     "answer": "Yes, Dave works on cars and engines.",
+     "correct": true
+    },
+    {
+     "q": "What is a stress reliever for Evan?",
+     "answer": "Painting is a stress reliever for Evan. He says it helps him relax and express himself.",
+     "correct": true
+    },
+    {
+     "q": "What kind of professional activities does Jolene participate in to gain more experience in her field?",
+     "answer": "Jolene is interning at an engineering firm and has also presented at a virtual conference. She’s been studying, attending workshops, and networking to build experience.",
+     "correct": true
+    },
+    {
+     "q": "What is something that Audrey often dresses up her dogs with?",
+     "answer": "Audrey often dresses her dogs up with little hats and sweaters.",
+     "correct": true
+    },
+    {
+     "q": "Which two significant life events occur in Evan's life in December 2023 with his partner?",
+     "answer": "In December 2023, Evan told Sam that his partner was pregnant. Later that month, Evan said they got married.",
+     "correct": true
+    },
+    {
+     "q": "Which countries did James visit in July 2022?",
+     "answer": "James said he visited Toronto and Vancouver, and later mentioned Nuuk too.",
+     "correct": true
+    },
+    {
+     "q": "what are John's goals with regards to his basketball career?",
+     "answer": "John’s number one basketball goal is to win a championship. He also wants to improve his shooting and make a bigger impact on the court.",
+     "correct": true
+    },
+    {
+     "q": "Who inspired Dave's passion for car engineering?",
+     "answer": "Dave said his dad inspired him. He started loving car engineering when his dad took him to his first car show and they worked on cars together.",
+     "correct": true
+    },
+    {
+     "q": "What causes has John done events for?",
+     "answer": "John has done events for veterans and for victims of domestic abuse. He also organized a 5K charity run to raise money for veterans and their families.",
+     "correct": false
+    },
+    {
+     "q": "What kind of classes or groups has Audrey joined to take better care of her dogs?",
+     "answer": "Audrey said she signed up for a workshop about bonding with her pet, and later she joined a dog owners group to learn tips from other dog parents.",
+     "correct": true
+    },
+    {
+     "q": "What people has Maria met and helped while volunteering?",
+     "answer": "Maria has helped people at the homeless shelter, including a little girl around 8 who was all alone, David, Jean, Cindy, and Laura. She also met and helped a family struggling on the streets.",
+     "correct": true
+    },
+    {
+     "q": "Who is Tim and John's favorite basketball player?",
+     "answer": "They both like LeBron.",
+     "correct": true
+    },
+    {
+     "q": "When Dave was a child, what did he and his father do in the garage?",
+     "answer": "They restored an old car together in the garage.",
+     "correct": true
+    },
+    {
+     "q": "What are Joanna's hobbies?",
+     "answer": "Joanna likes writing, reading, watching movies, and exploring nature. She also enjoys hiking and making dairy-free desserts.",
+     "correct": false
+    },
+    {
+     "q": "What kind of tattoo does Audrey have on her arm?",
+     "answer": "Audrey has a tattoo of her dogs on her arm.",
+     "correct": true
+    },
+    {
+     "q": "What writing classes has Maria taken?",
+     "answer": "Maria has taken a creative writing class and a poetry class.",
+     "correct": true
+    },
+    {
+     "q": "How did Gina promote her clothes store?",
+     "answer": "Gina promoted her clothes store with an ad campaign and by using social media. She also planned to work with fashion bloggers and influencers.",
+     "correct": false
+    },
+    {
+     "q": "What activity do Audrey's dogs like to do in the dog park?",
+     "answer": "Audrey said her dogs love to run around and play fetch or frisbee at the dog park.",
+     "correct": true
+    },
+    {
+     "q": "What is Sam's persistent problem with his phone?",
+     "answer": "Sam’s phone navigation app keeps malfunctioning.",
+     "correct": true
+    },
+    {
+     "q": "Who did John go to yoga with?",
+     "answer": "John went to yoga with a colleague.",
+     "correct": false
+    },
+    {
+     "q": "Which countries has James visited?",
+     "answer": "James has visited Italy, Turkey, Mexico, and later Nuuk. I don’t know of any others.",
+     "correct": false
+    },
+    {
+     "q": "When did Jolene buy her pet Seraphim?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How many years passed between Audrey adopting Pixie and her other three dogs?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Calvin visit some of the sights in Boston with a former high school friend?",
+     "answer": "Calvin visited some sights in Boston with a former high school friend on 25 Oct 2023.",
+     "correct": false
+    },
+    {
+     "q": "When is Nate hosting a gaming party?",
+     "answer": "Nate said he was organizing a gaming party two weekends after Fri 3 Jun 2022. I don’t know the exact date.",
+     "correct": false
+    },
+    {
+     "q": "How long did Evan and his partner date before getting married?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which pet did Jolene adopt first - Susie or Seraphim?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When was Jolene in Bogota?",
+     "answer": "Jolene was in Bogota on 4 Feb, when she shared a vacation photo from last summer.",
+     "correct": false
+    },
+    {
+     "q": "When was Evan's son injured at soccer?",
+     "answer": "Evan said his son was injured in a soccer accident last Saturday. I don’t know the exact date from the memory.",
+     "correct": true
+    },
+    {
+     "q": "After how many weeks did Tim reconnect with the fellow Harry Potter fan from California?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How long has Melanie been practicing art?",
+     "answer": "Melanie has been into art for seven years now.",
+     "correct": true
+    },
+    {
+     "q": "When did Evan and Sam planned a trip to the beach together?",
+     "answer": "They planned to go together on 9 November 2023, and Evan said they’d visit the beach next month.",
+     "correct": false
+    },
+    {
+     "q": "How long ago was Caroline's 18th birthday?",
+     "answer": "Caroline said her hand-painted bowl was a gift for her 18th birthday ten years ago.",
+     "correct": true
+    },
+    {
+     "q": "When did Jon host a dance competition?",
+     "answer": "Jon said he was hosting a dance competition next month on 3 Apr 2023. I don’t know the exact date it happened.",
+     "correct": true
+    },
+    {
+     "q": "When did John and his programming friends host an online programming competition?",
+     "answer": "John and his programming friends hosted the online programming competition on Thu 13 Oct 2022.",
+     "correct": false
+    },
+    {
+     "q": "When did Calvin attend a gala in Boston?",
+     "answer": "Calvin attended a gala in Boston on Fri 17 Nov.",
+     "correct": false
+    },
+    {
+     "q": "When did Caroline go to the LGBTQ support group?",
+     "answer": "Caroline went to the LGBTQ support group on 07 May 2023, as she said she went there “yesterday” on Mon 08 May.",
+     "correct": true
+    },
+    {
+     "q": "Which hobby did Dave pick up in October 2023?",
+     "answer": "Dave picked up photography in October 2023.",
+     "correct": true
+    },
+    {
+     "q": "When did Deborah go to a community meetup?",
+     "answer": "Deborah went to a community meetup last Friday.",
+     "correct": false
+    },
+    {
+     "q": "How many months passed between Andrew adopting Toby and Buddy?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Joanna plan to go over to Nate's and share recipes?",
+     "answer": "Joanna planned to go over to Nate’s the next day, on 5 Nov 2022. She said she’d bring some of her recipes to share.",
+     "correct": true
+    },
+    {
+     "q": "When is Andrew going to go hiking with Audrey?",
+     "answer": "Andrew said he was planning to go hiking with Audrey next month.",
+     "correct": false
+    },
+    {
+     "q": "When did Melanie's friend adopt a child?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "When did Nate get purple hair?",
+     "answer": "Nate dyed his hair purple on Fri 15 Apr.",
+     "correct": false
+    },
+    {
+     "q": "When did Dave see Aerosmith perform live?",
+     "answer": "Dave saw Aerosmith perform live on Sun 26 Mar.",
+     "correct": false
+    },
+    {
+     "q": "When did Joanna share her book with her writers group?",
+     "answer": "Joanna shared her book with her writers group on 22 Aug 2022.",
+     "correct": false
+    },
+    {
+     "q": "What kind of job is Joanna beginning to preform the duties of because of her movie scripts?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Would John be open to moving to another country?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Why did Jolene sometimes put off doing yoga?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is the game with different colored cards that was John talking about with James?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Would Melanie go on another roadtrip soon?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What personality traits might Melanie say Caroline has?",
+     "answer": "Melanie would likely say Caroline is brave, kind, and caring. She’d also say Caroline is inspiring and supportive.",
+     "correct": false
+    },
+    {
+     "q": "What could John do after his basketball career?",
+     "answer": "He could make a positive difference by starting a foundation or doing charity work. He also mentioned helping kids through sports and school.",
+     "correct": false
+    },
+    {
+     "q": "Why didn't John want to go to Starbucks?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Did John and James study together?",
+     "answer": "Yes, they did work and learn together at times, including coding projects and mentoring.",
+     "correct": true
+    },
+    {
+     "q": "What might John's financial status be?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which popular music composer's tunes does Tim enjoy playing on the piano?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "In what country was Jolene during summer 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which popular time management technique does Tim use to prepare for exams?",
+     "answer": "Tim uses the Pomodoro technique. He studies for 25 minutes and then takes a 5-minute break.",
+     "correct": true
+    },
+    {
+     "q": "What might John's degree be in?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How do Evan and Sam use creative outlets to cope with life's challenges?",
+     "answer": "They both use art to cope: Evan paints watercolors to relieve stress and express his feelings, and Sam uses writing and journaling to sort out emotions.",
+     "correct": true
+    },
+    {
+     "q": "What other exercises can help John with his basketball performance?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Does Calvin love music tours?",
+     "answer": "Yes, Calvin seems to love music tours. He often says performing and touring are a dream come true and that he feels energized by the crowd.",
+     "correct": true
+    },
+    {
+     "q": "What alternative career might Nate consider after gaming?",
+     "answer": "Nate might consider creating gaming content for YouTube.",
+     "correct": false
+    },
+    {
+     "q": "Which type of vacation would Evan prefer with his family, walking tours in metropolitan cities or camping trip in the outdoors?",
+     "answer": "Evan would prefer a camping trip in the outdoors. He said nature and being outdoors bring him peace and joy.",
+     "correct": true
+    },
+    {
+     "q": "How might Evan and Sam's experiences with health and lifestyle changes influence their approach to stress and challenges?",
+     "answer": "They both seem to handle stress by taking small steps and focusing on healthier habits, like exercise, nature, and better food. They also encourage each other to be patient and keep going when things get hard.",
+     "correct": true
+    },
+    {
+     "q": "What card game is Deborah talking about?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What is a prominent charity organization that John might want to work with and why?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Did James have a girlfriend during April 2022?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Would Calvin enjoy performing at the Hollywood Bowl?",
+     "answer": "Yes, I think so. Calvin loves performing live and talks about the energy and connection with the crowd as something he really enjoys.",
+     "correct": true
+    },
+    {
+     "q": "Which US state do Audrey and Andrew potentially live in?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Which two fantasy novels does Tim particularly enjoy writing about?",
+     "answer": "Tim particularly enjoys writing about **Harry Potter** and **Game of Thrones**.",
+     "correct": true
+    },
+    {
+     "q": "What do Deborah and Jolene plan to try when they meet in a new cafe?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "What did Joanna plan to do with the recipe Nate promised to share?",
+     "answer": "She planned to make it for her family that weekend.",
+     "correct": true
+    },
+    {
+     "q": "What is the type of game \"Xenoblade Chronicles\" that Nate is playing?",
+     "answer": "It’s an awesome fantasy RPG. Nate said he’s been playing it and really likes it.",
+     "correct": true
+    },
+    {
+     "q": "What cause did the 5K charity run organized by John support?",
+     "answer": "It supported veterans and their families.",
+     "correct": true
+    },
+    {
+     "q": "How does John describe the camping trip with Max?",
+     "answer": "John says the camping trip with Max was peaceful and awesome. They hiked, swam, and made great memories together.",
+     "correct": true
+    },
+    {
+     "q": "What is the name of Maria's puppy she got two weeks before August 11, 2023?",
+     "answer": "Maria’s puppy is named Coco.",
+     "correct": true
+    },
+    {
+     "q": "Why are flowers important to Melanie?",
+     "answer": "Flowers bring Melanie joy. She said they represent growth and beauty, and remind her to appreciate the small moments.",
+     "correct": false
+    },
+    {
+     "q": "What group activity did Deborah start with Anna?",
+     "answer": "Deborah started a yoga class with Anna.",
+     "correct": false
+    },
+    {
+     "q": "What does yoga on the beach provide for Deborah?",
+     "answer": "Yoga on the beach is very peaceful for Deborah. The ocean, sand, and fresh air help her relax and take care of herself.",
+     "correct": true
+    },
+    {
+     "q": "What type of show did Nate host where he taught vegan ice cream recipes?",
+     "answer": "Nate hosted a cooking show. He taught people how to make vegan ice cream recipes on it.",
+     "correct": true
+    },
+    {
+     "q": "What game did John play in an intense tournament at the gaming convention in March 2022?",
+     "answer": "John played CS:GO in that intense tournament at the gaming convention.",
+     "correct": true
+    },
+    {
+     "q": "How do Jon and Gina both like to destress?",
+     "answer": "They both like to destress by dancing.",
+     "correct": true
+    },
+    {
+     "q": "Why did Jon shut down his bank account?",
+     "answer": "He said he shut it down because he thought it would help his business grow. It was a tough decision, but he did it for his biz.",
+     "correct": true
+    },
+    {
+     "q": "Why did Evan decide to get the bonsai tree?",
+     "answer": "He got the bonsai tree because it symbolizes strength and resilience. Taking care of it helps motivate him through tough times.",
+     "correct": true
+    },
+    {
+     "q": "What is Calvin's biggest current goal?",
+     "answer": "Calvin’s biggest current goal is to expand his brand worldwide and grow his fanbase. He wants his music to reach more people and make an impact.",
+     "correct": true
+    },
+    {
+     "q": "What did Maria participate in last weekend before April 10, 2023?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "How does John plan to honor the memories of his beloved pet?",
+     "answer": "I don’t know.",
+     "correct": false
+    },
+    {
+     "q": "Who performed at the concert at Melanie's daughter's birthday?",
+     "answer": "Melanie said Matt Patterson performed at her daughter’s birthday concert.",
+     "correct": true
+    },
+    {
+     "q": "What did Gina want her customers to feel in her store?",
+     "answer": "Gina wanted her customers to feel cozy and welcomed in her store. She wanted it to feel like a cool oasis.",
+     "correct": true
+    },
+    {
+     "q": "What electronics issue has been frustrating Sam lately?",
+     "answer": "Sam said her phone’s navigation app keeps malfunctioning, making it hard to get around.",
+     "correct": true
+    },
+    {
+     "q": "What did James lose progress on due to a power outage?",
+     "answer": "James lost progress in a game because the power went out, and he had forgotten to save.",
+     "correct": true
+    },
+    {
+     "q": "What class is Sam taking to learn how to make healthier meals?",
+     "answer": "Sam is taking a cooking class to learn how to make healthier meals.",
+     "correct": true
+    },
+    {
+     "q": "What activity did Tim do after reading the stories about the Himalayan trek?",
+     "answer": "He visited a travel agency to see what the requirements would be for his next dream trip.",
+     "correct": true
+    },
+    {
+     "q": "What does Evan mention about his progress at the gym to Sam?",
+     "answer": "Evan says he has been going to the gym and is making gains. He says it’s a journey, but he’s seeing progress.",
+     "correct": true
+    }
+   ]
+  }
+ }
+}

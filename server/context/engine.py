@@ -327,7 +327,7 @@ class Engine:
     # --- read path ---
     def retrieve_sync(self, tenant: str, user: str, query: str, budget_tokens: int = 800, *, now: float | None = None,
                       channels: tuple[str, ...] = CHANNELS, weights: dict | None = None, profile: bool = True,
-                      cut: float = 0.6, k: int | None = None, profile_tokens: int = 150, rrf_k: int = 10, priors: bool = True,
+                      cut: float = 0.4, k: int | None = None, profile_tokens: int = 150, rrf_k: int = 10, priors: bool = True,
                       log: bool = True,
                       session: str | None = None) -> ContextPack:
         t0 = time.perf_counter()

@@ -149,6 +149,8 @@ def maga():
         S[f"-{ch}"] = evaluate(eng, qs, now, 800, channels=tuple(c for c in ("dense", "bm25", "entity", "graph", "time") if c != ch))
     S["-profile"] = evaluate(eng, qs, now, 800, profile=False)
     S["-adaptive cut"] = evaluate(eng, qs, now, 800, cut=0.0)
+    for c in (0.2, 0.3, 0.5, 0.6):  # the cut is the recall-vs-tokens knob (default 0.4)
+        S[f"cut {c}"] = evaluate(eng, qs, now, 800, cut=c)
     S["-priors"] = evaluate(eng, qs, now, 800, priors=False)
     # speed tricks: a memoized pack (prefetch on a partial transcript hit) and a cold namespace (new process view)
     lat = []
@@ -231,6 +233,7 @@ def locomo():
     ingest_s = time.perf_counter() - t
     systems = {"ours-k@5": dict(profile=False, k=5), "ours-k@10": dict(profile=False, k=10),
                "ours@800": dict(), "ours@2400": dict(budget=2400),
+               "cut 0.2": dict(cut=0.2), "cut 0.3": dict(cut=0.3), "cut 0.6": dict(cut=0.6),
                "vector@5": dict(channels=("dense",), profile=False, priors=False, k=5),
                "vector@10": dict(channels=("dense",), profile=False, priors=False, k=10),
                "keyword@5": dict(channels=("bm25",), profile=False, priors=False, k=5),
@@ -314,8 +317,12 @@ def qa_run(name, jobs, workers=8):
 
 
 def qa():
-    """Answer accuracy (LLM judge) on Maga-CM and a stratified LoCoMo subset."""
-    res = {"reader": READER, "judge": JUDGE}
+    """Answer accuracy (LLM judge) on Maga-CM and a stratified LoCoMo subset.
+    `bench.py qa ours@800 ...` re-runs only the named systems and keeps the rest of results/qa_<emb>.json."""
+    only = set(sys.argv[2:])
+    prev = json.load(open(OUT / f"qa_{EMB}.json")) if (only and (OUT / f"qa_{EMB}.json").exists()) else {}
+    res = {"reader": READER, "judge": JUDGE, "maga": prev.get("maga", {}), "locomo": prev.get("locomo", {})}
+    want = lambda n: not only or n in only  # noqa: E731
     eng, d = seed(WORK / f"maga_{EMB}")
     now = datetime.fromisoformat(d["now"]).timestamp()
     today = datetime.fromtimestamp(now).strftime("%a %d %b %Y")
@@ -327,15 +334,17 @@ def qa():
     full_t = max(1, len(full) // 4)
     systems = {"ours@800": dict(), "vector@5": dict(channels=("dense",), profile=False, priors=False, k=5),
                "keyword@5": dict(channels=("bm25",), profile=False, priors=False, k=5)}
-    res["maga"] = {}
     for name, kw in systems.items():
+        if not want(name):
+            continue
         jobs = []
         for q in qs:
             p = eng.retrieve_sync("bench", "amma", q["q"], 800 if not kw else 10**6, now=now, **kw)
             jobs.append((q["q"], " ".join(text[g] for g in q["gold"]), p.render(), p.tokens, today))
         res["maga"][name] = qa_run("maga " + name, jobs)
-    res["maga"]["full"] = qa_run("maga full", [(q["q"], " ".join(text[g] for g in q["gold"]), full, full_t, today)
-                                               for q in qs])
+    if want("full"):
+        res["maga"]["full"] = qa_run("maga full", [(q["q"], " ".join(text[g] for g in q["gold"]), full, full_t, today)
+                                                   for q in qs])
     # LoCoMo: 25 questions per category (seeded sample) from all conversations
     import random
     data = locomo_data()
@@ -352,10 +361,11 @@ def qa():
                 pool.append((ci, q, last))
     rnd = random.Random(0)
     pick = [x for cat in CATS for x in rnd.sample([p for p in pool if p[1]["category"] == cat], 25)]
-    res["locomo"] = {}
     systems = {"ours@800": dict(), "ours-k@10": dict(profile=False, k=10),
                "vector@10": dict(channels=("dense",), profile=False, priors=False, k=10)}
     for name, kw in systems.items():
+        if not want(name):
+            continue
         jobs = []
         for ci, q, last in pick:
             p = eng.retrieve_sync("locomo", f"c{ci}", q["question"], 800 if "k" not in kw else 10**6,
@@ -363,12 +373,13 @@ def qa():
             jobs.append((q["question"], str(q["answer"]), p.render(), p.tokens, last.strftime("%d %b %Y")))
         res["locomo"][name] = qa_run("locomo " + name, jobs)
     jobs = []
-    for ci, q, last in pick:
+    for ci, q, last in pick if want("full") else ():
         ns = eng.ns("locomo", f"c{ci}")
         ns.fresh()
         ctx = "\n".join(eng._item(ns, f, 0).text for f in range(len(ns.ids)))  # chronological, all sessions
         jobs.append((q["question"], str(q["answer"]), ctx, max(1, len(ctx) // 4), last.strftime("%d %b %Y")))
-    res["locomo"]["full"] = qa_run("locomo full", jobs, workers=4)
+    if jobs:
+        res["locomo"]["full"] = qa_run("locomo full", jobs, workers=4)
     json.dump(res, open(OUT / f"qa_{EMB}.json", "w"), ensure_ascii=False, indent=1)
 
 
