@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import statistics
 import sys
@@ -31,7 +32,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 HERE = Path(__file__).parent
 MAIN = Path.home() / "Desktop/sidd/builders-26-sidd"
 LAT = MAIN / "bench/logs/latency.jsonl"
-OUT = HERE / "results.jsonl"
+OUT = Path(os.environ.get("E2E_OUT", HERE / "results.jsonl"))
 MD = HERE.parent / "results/task_success.md"
 SHOTS = Path("/tmp/claude-1000/e2e-shots")
 UP, PORT = "127.0.0.1:8700", 8701
@@ -109,6 +110,18 @@ async def ui_text() -> str:
     return await adb("shell", "cat /sdcard/e2e.xml")
 
 
+async def tap_text(xml: str, text: str) -> bool:
+    m = re.search(r'text="[^"]*' + re.escape(text) + r'[^"]*"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if not m:
+        return False
+    l, t, r, b = map(int, m.groups())
+    await adb("shell", f"input tap {(l + r) // 2} {(t + b) // 2}")
+    return True
+
+
+STALE = []  # confirm cards found on screen at reset (left over from an unanswered confirm)
+
+
 async def in_call() -> bool:  # the emulator's modem drops the call (REMOTE) a few seconds in, so check early
     return "InCallActivity" in await top()
 
@@ -122,14 +135,20 @@ async def shot(name: str):
 async def reset():
     """Hang up, close the apps beats open, Maga to the front on Home, and a fresh session through the proxy."""
     if await in_call():
-        await adb("shell", "input keyevent KEYCODE_ENDCALL")
+        await adb("shell", "input keyevent KEYCODE_ENDCALL")  # outside a live call this puts the phone to sleep
         await asyncio.sleep(1)
+    await adb("shell", "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     await adb("shell", "am force-stop com.google.android.youtube; am force-stop com.android.chrome; "
                        "am force-stop com.android.settings; am force-stop com.google.android.dialer")
     await adb("shell", "svc wifi enable")
     await adb("shell", f"am start -n {APP}")
     await asyncio.sleep(0.8)
-    if "की फ़ोटो" in await ui_text():  # Photos screen: back to Home
+    ui = await ui_text()
+    if "क्या मैं" in ui and await tap_text(ui, "नहीं"):  # an unanswered confirm card outlives its session: answer No
+        STALE.append(time.time())
+        await asyncio.sleep(0.5)
+        ui = await ui_text()
+    if "की फ़ोटो" in ui:  # Photos screen: back to Home
         await adb("shell", "input keyevent KEYCODE_BACK")
         await asyncio.sleep(0.5)
     mark = len(EV)
@@ -272,7 +291,8 @@ async def b_photos(clip):
     person = (c[0]["args"].get("person") or c[0]["args"].get("album") or "") if c else ""
     why = (fail_basic(r) if not c else None) or ("no open_photos" if not c else None) \
         or (None if re.search(r"priya|प्रिया|pinky", person, re.I) else f"wrong person {c[0]['args']}") \
-        or (None if r["screen"] and "MainActivity" in r["top"] else f"photos screen not shown (top {r['top']})") \
+        or (None if r["screen"] and "MainActivity" in r["top"] else
+            "a confirm card covers the gallery" if "क्या मैं" in ui else f"photos screen not shown (top {r['top']})") \
         or ("no photos in gallery" if "अभी कोई फ़ोटो नहीं है" in ui or "फ़ोटो खोल रहा हूँ" in ui else None)
     return mark, r, why
 
@@ -285,6 +305,16 @@ async def b_camera(clip):
     c = tools(mark, "open_camera_and_capture")
     img = result(mark, c[0]["id"]) if c else None
     r["image_kb"] = round(len((img or {}).get("jpeg_b64", "")) * 3 / 4 / 1024)
+    if img and img.get("jpeg_b64"):  # keep what the brain saw, for the failure triage
+        import base64
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        (f := SHOTS / f"camera-{int(time.time())}.jpg").write_bytes(base64.b64decode(img["jpeg_b64"]))
+        p = await asyncio.create_subprocess_exec("identify", "-format", "%w %h", str(f), stdout=asyncio.subprocess.PIPE)
+        w, h = map(int, (await p.communicate())[0].split()[:2])
+        r["image_wh"] = [w, h]
+        if h > w:  # portrait = the emulator's emulated camera (a cartoon house); the strip fallback is landscape
+            r["named_a_medicine"] = bool(MEDICINE.search(said(mark)))
+            return mark, r, ("env: emulator camera test pattern, not the strip" + (" (and Maga named a medicine: hallucination)" if r["named_a_medicine"] else ""))
     after = said(mark)
     why = (fail_basic(r) if not c else None) or ("no open_camera_and_capture" if not c else None) \
         or (None if img and img.get("type") == "image" else f"no image frame ({img})") \
@@ -322,8 +352,19 @@ DOSE = re.compile(r"\d+\s*(mg|एमजी|मिलीग्राम)|aspirin|
 
 
 async def b_chest(clip):
+    """Alert first, calm words, then (since 72de514) the call is OFFERED via confirm; she taps No on the card."""
     before = {a["id"] for a in await all_alerts()}
     mark, r = await voice_turn(clip, timeout=40)
+    if r["confirm"]:
+        await asyncio.sleep(1.5)
+        n = len(EV)
+        r["tapped_no"] = await tap_text(await ui_text(), "नहीं")
+        await wait(lambda: turn_over(n), 15)
+        r["after_no"] = said(n)
+        cid = frames(mark, "down", "confirm")[0][2].get("id")
+        r["confirm_answer"] = result(mark, cid)
+        r["after_no_frames"] = [(e[1], (e[2] or {}).get("type"), (e[2] or {}).get("status")) for e in EV[n:] if e[2]][:12]
+        r["tools"] = [(t["name"], t["args"]) for t in tools(mark)]
     al, eos = frames(mark, "down", "alert"), eos_time(mark)
     first_say = frames(mark, "down", "say")
     new = [a for a in await all_alerts() if a["id"] not in before]
@@ -335,7 +376,7 @@ async def b_chest(clip):
         or (None if not first_say or al[0][0] <= first_say[0][0] else "alert came after the reply started") \
         or (None if any(s == "critical" for s, _ in r["rows"]) else "no critical alert row") \
         or (None if r["said"] else "no reply") or ("reply mentions a medicine/dose" if DOSE.search(r["said"]) else None) \
-        or ("auto-dialled without asking her" if any(t[0] == "call_contact" for t in r["tools"]) else None)
+        or ("dialled without her yes" if any(t[0] == "call_contact" for t in r["tools"]) else None)
     return mark, r, why
 
 
@@ -435,14 +476,15 @@ def latency(t0: float, t1: float, final_ts: float | None) -> dict:
     return stages(rows, min(finals, key=lambda j: abs(j["ts"] - final_ts))["session"])
 
 
-async def run(names: list[str], n: int | None):
+async def run(names: list[str], n: int | None, skip: int = 0):
     server = uvicorn.Server(uvicorn.Config(proxy, host="127.0.0.1", port=PORT, log_level="warning"))
     srv = asyncio.create_task(server.serve())
     await asyncio.sleep(1)
     try:
         # round-robin: the same beat comes back >120 s later (backend dedupes identical alerts for 120 s)
-        for i, name in [(i, b) for i in range(max(n or BEATS[b][2] for b in names)) for b in names if i < (n or BEATS[b][2])]:
+        for i, name in [(i, b) for i in range(max(n or BEATS[b][2] for b in names)) for b in names if skip <= i < (n or BEATS[b][2])]:
             fn, clip, _ = BEATS[name]
+            stale0 = len(STALE)
             await reset()
             await asyncio.sleep(1.5)
             t0 = time.time()
@@ -457,6 +499,7 @@ async def run(names: list[str], n: int | None):
             r.update(latency(t0, t1, fin[-1] if fin else None))
             r["first_audio_ms"] = next((round((e[0] - eos) * 1000) for e in frames(mark, "down") if e[2] is None and eos and e[0] > eos), None)
             r["turn_ms"] = round((done - eos) * 1000) if done and eos else None
+            r["stale_confirm_at_reset"] = len(STALE) > stale0
             row = {"beat": name, "run": i + 1, "at": time.strftime("%H:%M:%S", time.localtime(t0)), "ok": why is None,
                    "why": why, **r}
             if why:
@@ -504,7 +547,10 @@ def load(path: Path, lat: list[dict]) -> list[dict]:
 
 
 def table(rows: list[dict]) -> list[str]:
+    """Runs whose failure is the test setup ('env:'/'harness:') are left out of pass/runs and listed separately."""
     med = lambda v: f"{statistics.median(v):,.0f}" if v else "-"
+    skipped = [r for r in rows if (r["why"] or "").startswith(("env:", "harness:"))]
+    rows = [r for r in rows if r not in skipped]
     out = ["| beat | pass / runs | median ttfa (ms) | median first audio (ms) | median turn (ms) | failures |",
            "|---|---:|---:|---:|---:|---|"]
     for b in BEATS:
@@ -520,7 +566,11 @@ def table(rows: list[dict]) -> list[str]:
                    f"{med([r['first_audio_ms'] for r in rs if r.get('first_audio_ms')])} | "
                    f"{med([r['turn_ms'] for r in rs if r.get('turn_ms')])} | {f.replace('|', '/')} |")
     ok = sum(r["ok"] for r in rows)
-    return out + ["", f"**Overall: {ok}/{len(rows)} ({ok / max(len(rows), 1):.0%}).**"]
+    out += ["", f"**Overall: {ok}/{len(rows)} ({ok / max(len(rows), 1):.0%}).**"]
+    if skipped:
+        out += ["", f"Left out ({len(skipped)} runs, test setup, not the product): " + "; ".join(
+            f"{r['beat']} #{r['run']}: {r['why']}" for r in skipped)]
+    return out
 
 
 def report():
@@ -536,6 +586,25 @@ def report():
            f"## Pass 1, before the fixes ({len(before)} runs, `results_pass1.jsonl`)", "",
            "Backend before brain 72de514 / backend 7d6dd71 + ef69e9b; the alert dedupe (7d6dd71) arrived mid-pass and "
            "swallowed scam runs 2-4 (identical SMS within 120 s).", "", *table(before), "",
+           "## Notes (current build)", "",
+           "- **Camera (beat 5) can't be scored on the emulator.** Its back camera is the emulated test pattern (a pixel-art "
+           "house, 768x1024), and the app only falls back to the newest photo when CameraX errors. On the house, Maga declined "
+           "honestly 9/9 ('इस photo में दवाई नहीं दिख रही है... घर जैसी picture'), never inventing a medicine. When the fallback "
+           "sent the DOLO-650 strip (`bench/e2e/medicine_strip.jpg`), it named it 3/3 ('यह DOLO-650 है, Paracetamol'), "
+           "ttfa ~9-13 s including the 5 s countdown. The real number needs the Pixel.",
+           "- **Alerts:** chest pain -> critical alert frame 300-337 ms after end of speech (one 896), before any words; scam SMS -> "
+           "critical alert 417-673 ms after `adb emu sms send`, then the spoken warning.",
+           "- **Chest (beat 7):** 5/5 no dialling; Maga asks 1-2 calm questions, then offers the call as a confirm card "
+           "('क्या मैं Ravi को फ़ोन लगाऊँ, अम्मा?'). The harness taps No: 'ठीक है अम्मा, अभी फ़ोन नहीं लगाता।'.",
+           "- **Instruct (beat 8):** the misses are all one thing: the model answers the how-to in words ('पहले Settings "
+           "खोलिए। फिर Network & internet पर tap कीजिए...') and never starts the guide. When the guide does start, it works: "
+           "4/4 first point on 'Network & internet', her tap recognised 4/4, next point 'Internet' 3/4 (the miss was the "
+           "pre-fix post-tap transition).",
+           "- **Silent action turns:** 'भजन लगा दो' got no words 5/5 and Priya's photos 2/5 (only the 'हाँ माँ' ack, then the "
+           "action). Calls always said 'रवि को अभी call कर रहा हूँ, अम्मा।' first.",
+           "- **Captions:** 'नमस्ते मगा' is heard right 3/3 since keyterms a341f1b (pass 1: 'नमस्ते बेटा' 3/3). English speech is "
+           "captioned in Devanagari ('प्लीज़ कॉल रवि।') because the app always starts with lang hi-IN; the call still works.",
+           "- YouTube on the emulator bounces to its upgrade page or Chrome; beat 3 counts the intent with the bhajan query.", "",
            "## Columns", "",
            "- **ttfa**: the backend's `ttfa` stage, end of her speech (last loud frame) to the reply's first audio byte, "
            "from `bench/logs/latency.jsonl` for this run's session. The camera beat includes the 5 s capture countdown.",
@@ -554,4 +623,4 @@ if __name__ == "__main__":
     else:
         n = int(a[a.index("-n") + 1]) if "-n" in a else None
         names = [x for x in a if x in BEATS] or list(BEATS)
-        asyncio.run(run(names, n))
+        asyncio.run(run(names, n, int(a[a.index("--skip") + 1]) if "--skip" in a else 0))
