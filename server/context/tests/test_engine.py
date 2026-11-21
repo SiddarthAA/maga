@@ -52,7 +52,7 @@ def test_budget_profile_and_ack(tmp_path):
 def test_supersede_never_deletes(tmp_path):
     eng = seeded(tmp_path)
     eng.write_sync("t1", "amma", "Amma takes Metformin 1000 mg every night after dinner.", "medication", {"id": "met"})
-    p = eng.retrieve_sync("t1", "amma", "metformin dose", 400, profile=False)
+    p = eng.retrieve_sync("t1", "amma", "metformin dose", 400, profile=False, cut=0)
     assert "1000" in p.items[0].text
     old = [i for i in p.items if "500" in i.text]
     assert old and "valid until" in old[0].text and old[0].score < p.items[0].score

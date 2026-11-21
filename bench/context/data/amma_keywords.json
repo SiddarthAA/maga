@@ -1,0 +1,1513 @@
+{
+ "p_ravi": {
+  "keywords": "Ravi beta son Amma family Pune Priya Anu software engineer ರವಿ ರವි बेटा रवि बेटे",
+  "aliases": {
+   "Ravi": [
+    "beta",
+    "son",
+    "ರವಿ",
+    "रवि",
+    "Ravi beta"
+   ],
+   "Priya": [
+    "Ravi's wife",
+    "bahu",
+    "ಪ್ರಿಯಾ",
+    "प्रिया"
+   ],
+   "Anu": [
+    "Ravi's daughter",
+    "granddaughter",
+    "pot",
+    "ಅನು",
+    "अनु"
+   ],
+   "Pune": [
+    "पुणे",
+    "ಪುಣೆ"
+   ]
+  }
+ },
+ "p_priya": {
+  "keywords": "Priya bahu Ravi ki patni बहू प्रिया Pune English teacher daughter-in-law",
+  "aliases": {
+   "Priya": [
+    "bahu",
+    "daughter-in-law",
+    "प्रिया",
+    "Ravi's wife"
+   ],
+   "Ravi": [
+    "beta",
+    "son",
+    "रवि"
+   ],
+   "Pune": [
+    "पुणे"
+   ]
+  }
+ },
+ "p_anu": {
+  "keywords": "Anu granddaughter pota poti ಮೊಮ್ಮಗಳು अनु पोती Ravi Priya class 6 Pune Bharatanatyam birthday",
+  "aliases": {
+   "Anu": [
+    "अनु",
+    "ಅನು",
+    "granddaughter",
+    "poti",
+    "ಮೊಮ್ಮಗಳು",
+    "पोती"
+   ],
+   "Amma": [
+    "अम्मा",
+    "ಅಮ್ಮ",
+    "grandmother",
+    "dadi",
+    "nani"
+   ],
+   "Ravi": [
+    "रवि",
+    "ರವಿ",
+    "father",
+    "papa"
+   ],
+   "Priya": [
+    "प्रिया",
+    "ಪ್ರಿಯಾ",
+    "mother",
+    "mummy"
+   ],
+   "Pune": [
+    "पुणे",
+    "ಪುಣೆ"
+   ],
+   "Bharatanatyam": [
+    "भरतनाट्यम",
+    "ಭರತನಾಟ್ಯ",
+    "dance"
+   ]
+  }
+ },
+ "p_meena": {
+  "keywords": "Meena daughter beti बेटी मीना Amma's daughter Mysuru Suresh Rohan Canara Bank",
+  "aliases": {
+   "Meena": [
+    "beti",
+    "बेटी",
+    "मीना",
+    "Amma's daughter"
+   ],
+   "Suresh": [
+    "Meena's husband",
+    "सुरेश"
+   ],
+   "Rohan": [
+    "Meena's son",
+    "रोहन"
+   ],
+   "Mysuru": [
+    "Mysore",
+    "मैसूर",
+    "ಮೈಸೂರು"
+   ],
+   "Canara Bank": [
+    "कनारा बैंक",
+    "ಕೆನರಾ ಬ್ಯಾಂಕ್"
+   ]
+  }
+ },
+ "p_dr_sharma": {
+  "keywords": "Dr Anil Sharma doctor physician diabetologist sugar doctor BP doctor Jayanagar clinic डॉक्टर अनिल शर्मा शुगर का डॉक्टर ಡಾಕ್ಟರ್ ಅನಿಲ್ ಶರ್ಮಾ",
+  "aliases": {
+   "Dr. Anil Sharma": [
+    "Dr Anil Sharma",
+    "Anil Sharma",
+    "Dr. Sharma",
+    "डॉ. अनिल शर्मा",
+    "ಡಾ. ಅನಿಲ್ ಶರ್ಮಾ"
+   ],
+   "Sharma Clinic": [
+    "शर्मा क्लिनिक",
+    "ಶರ್ಮಾ ಕ್ಲಿನಿಕ್",
+    "doctor clinic"
+   ],
+   "Jayanagar": [
+    "जयनगर",
+    "ಜಯನಗರ"
+   ],
+   "Amma": [
+    "मां",
+    "ಅಮ್ಮ"
+   ]
+  }
+ },
+ "p_lakshmi": {
+  "keywords": "Lakshmi aunty neighbour Jayanagar grocery shopping Kiran grandson लक्ष्मी आंटी पड़ोसी लक्ष्मी ಲಕ್ಷ್ಮಿ ಆಂಟಿ ಪಕ್ಕದ ಮನೆ",
+  "aliases": {
+   "Lakshmi aunty": [
+    "Lakshmi aunty",
+    "Lakshmi auntie",
+    "लक्ष्मी आंटी",
+    "ಲಕ್ಷ್ಮಿ ಆಂಟಿ"
+   ],
+   "Kiran": [
+    "Kiran",
+    "किरण",
+    "ಕಿರಣ್",
+    "grandson"
+   ],
+   "Jayanagar 4th Block": [
+    "Jayanagar",
+    "जयनगर",
+    "ಜಯನಗರ"
+   ],
+   "Mangaluru": [
+    "Mangalore",
+    "मंगलुरु",
+    "ಮಂಗಳೂರು"
+   ]
+  }
+ },
+ "p_ramesh": {
+  "keywords": "Ramesh milkman doodhwala दूधवाला दूध milk bill Nandini toned milk दूध का बिल haalu halina kumar",
+  "aliases": {
+   "Ramesh": [
+    "milkman",
+    "doodhwala",
+    "दूधवाला",
+    "रमेश"
+   ],
+   "Nandini toned milk": [
+    "नंदिनी टोंड मिल्क",
+    "Nandini milk",
+    "नंदिनी दूध"
+   ]
+  }
+ },
+ "p_savitri": {
+  "keywords": "Savitri house help maid kaamwali bai सावित्री कामवाली बाई Tilak Nagar salary",
+  "aliases": {
+   "Savitri": [
+    "सावित्री",
+    "kaamwali bai",
+    "maid",
+    "house help"
+   ],
+   "Tilak Nagar": [
+    "तिलक नगर"
+   ]
+  }
+ },
+ "p_priest": {
+  "keywords": "Venkatesh Bhat temple priest pujari Ganesha temple puja Tuesday वेंकटेश भट्ट पुजारी मंदिर वेंकटेश भट गणेश मंदिर पूजा",
+  "aliases": {
+   "Venkatesh Bhat": [
+    "Venkatesh",
+    "Bhat",
+    "वेंकटेश भट्ट",
+    "ವೆಂಕಟೇಶ್ ಭಟ್"
+   ],
+   "Ganesha temple": [
+    "Ganesha mandir",
+    "गणेश मंदिर",
+    "ಗಣೇಶ ದೇವಸ್ಥಾನ"
+   ]
+  }
+ },
+ "p_kamala": {
+  "keywords": "Kamala friend dost सहेली कमला Amma oldest friend college Lucknow Malleswaram Bengaluru ಕಮಲಾ ಸ್ನೇಹಿತೆ",
+  "aliases": {
+   "Kamala": [
+    "कमला",
+    "ಕಮಲಾ"
+   ],
+   "Amma": [
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Lucknow": [
+    "लखनऊ",
+    "ಲಕ್ನೋ"
+   ],
+   "Malleswaram": [
+    "मल्लेश्वरम",
+    "ಮಲ್ಲೇಶ್ವರಂ"
+   ],
+   "Bengaluru": [
+    "बेंगलुरु",
+    "ಬೆಂಗಳೂರು"
+   ]
+  }
+ },
+ "m_metformin_old": {
+  "keywords": "metformin sugar ki dawai शुगर की दवा diabetes dawai medicine amma night dose मधुमेह",
+  "aliases": {
+   "Metformin": [
+    "मेटफॉर्मिन",
+    "metformin 250 mg",
+    "sugar ki dawai",
+    "शुगर की दवा"
+   ],
+   "Dr. Sharma": [
+    "Dr Sharma",
+    "डॉ. शर्मा",
+    "doctor sharma"
+   ],
+   "amma": [
+    "मां",
+    "mummy",
+    "mom"
+   ]
+  }
+ },
+ "m_metformin": {
+  "keywords": "metformin sugar ki dawai शुगर की दवा मधुमेह diabetes medicine dawa amma night dose",
+  "aliases": {
+   "Metformin": [
+    "मेटफॉर्मिन",
+    "sugar ki dawai",
+    "शुगर की दवा"
+   ],
+   "Amma": [
+    "अम्मा",
+    "maa",
+    "mother"
+   ],
+   "Dr. Sharma": [
+    "डॉ. शर्मा",
+    "doctor sharma"
+   ]
+  }
+ },
+ "m_amlodipine": {
+  "keywords": "Amlodipine BP dawai blood pressure ki goli BP ki dawai amlodipine 5mg ब्लड प्रेशर की दवा अमलोडिपिन",
+  "aliases": {
+   "Amlodipine": [
+    "अमलोडिपिन",
+    "BP ki dawai",
+    "blood pressure ki dawai"
+   ],
+   "Amma": [
+    "अम्मा",
+    "maa",
+    "mummy"
+   ]
+  }
+ },
+ "m_vitamin_d": {
+  "keywords": "vitamin D3 sachet विटामिन डी3 vitamin d ki dawai Sunday dawa milk doodh 60000 IU",
+  "aliases": {
+   "Vitamin D3": [
+    "विटामिन डी3",
+    "Vitamin D",
+    "vitamin d sachet",
+    "D3 sachet"
+   ],
+   "Amma": [
+    "अम्मा",
+    "amma"
+   ]
+  }
+ },
+ "m_volini": {
+  "keywords": "Volini spray knee pain dawai ghutne ka dard मालिश स्प्रे घुटना दर्द वोलिनी",
+  "aliases": {
+   "Volini spray": [
+    "Volini",
+    "वोलिनी स्प्रे",
+    "Volini spray"
+   ],
+   "amma": [
+    "mom",
+    "मां",
+    "अम्मा"
+   ]
+  }
+ },
+ "m_eye_drops": {
+  "keywords": "eye drops आँख की दवा aankh ki dawa Refresh Tears dry eyes sukhi aankh kannada kan dawa ಕಣ್ಣಿನ ಹನಿ",
+  "aliases": {
+   "Refresh Tears": [
+    "Refresh Tears eye drops",
+    "आँख की दवा",
+    "aankh ki dawa",
+    "ಕಣ್ಣಿನ ಹನಿ"
+   ],
+   "Nethradhama eye hospital": [
+    "Nethradhama",
+    "नेत्रधाम"
+   ],
+   "amma": [
+    "माँ",
+    "maa",
+    "ಅಮ್ಮ"
+   ]
+  }
+ },
+ "r_bhajans": {
+  "keywords": "morning bhajans 6 am routine subah bhajan sunna Venkatesa Suprabhatam Hanuman Chalisa subah ki puja ಬೆಳಿಗ್ಗೆ ಭಜನೆ ಸುಪ್ರಭಾತ",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "M.S. Subbulakshmi": [
+    "MS Subbulakshmi",
+    "एम.एस. सुब्बुलक्ष्मी",
+    "ಎಂ.ಎಸ್. ಸುಬ್ಬುಲಕ್ಷ್ಮಿ"
+   ],
+   "Venkatesa Suprabhatam": [
+    "सुप्रभातम",
+    "suprabhatam",
+    "ವೆಂಕಟೇಶ ಸುಪ್ರಭಾತ"
+   ],
+   "Hanuman Chalisa": [
+    "हनुमान चालीसा",
+    "hanuman chalisa",
+    "ಹನುಮಾನ್ ಚಾಲೀಸಾ"
+   ],
+   "Maga": [
+    "मगा",
+    "ಮಗ",
+    "maga",
+    "beta"
+   ]
+  }
+ },
+ "r_milk": {
+  "keywords": "milkman doodh milk delivery Ramesh doodhwala दूध रमेश गेट 7 am morning routine",
+  "aliases": {
+   "Ramesh": [
+    "milkman",
+    "doodhwala",
+    "doodh wala",
+    "रमेश"
+   ],
+   "Amma": [
+    "amma",
+    "अम्मा"
+   ]
+  }
+ },
+ "r_maid": {
+  "keywords": "maid Savitri kaam wali bai schedule 10 baje काम वाली बाई सावित्री routine Savitri ki timing",
+  "aliases": {
+   "Savitri": [
+    "maid",
+    "kaam wali bai",
+    "सावित्री",
+    "ಸಾವಿತ್ರಿ"
+   ]
+  }
+ },
+ "r_temple": {
+  "keywords": "Tuesday puja temple Ganesha mandir Lakshmi aunty mangalvar mangalavara ಮಂಗಳವಾರ ಗಣೇಶ ದೇವಸ್ಥಾನ मंगलवार मंदिर पूजा Amma routine",
+  "aliases": {
+   "Amma": [
+    "Mom",
+    "Mother",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Lakshmi aunty": [
+    "Lakshmi aunty",
+    "लक्ष्मी आंटी",
+    "ಲಕ್ಷ್ಮಿ ಆಂಟಿ"
+   ],
+   "Ganesha temple": [
+    "Ganesha mandir",
+    "गणेश मंदिर",
+    "ಗಣೇಶ ದೇವಸ್ಥಾನ"
+   ]
+  }
+ },
+ "r_walk": {
+  "keywords": "amma evening walk shaam ki sair walking park Jayanagar 4th Block parkinfo routine ಸಂಜೆ ನಡಿಗೆ shaam walk ghumna",
+  "aliases": {
+   "Amma": [
+    "mother",
+    "maa",
+    "ಅಮ್ಮ"
+   ],
+   "Jayanagar 4th Block park": [
+    "Jayanagar park",
+    "4th Block park",
+    "जयनगर पार्क"
+   ]
+  }
+ },
+ "r_ravi_call": {
+  "keywords": "Ravi evening call ravi phone call amma 8 pm ravi ka call shaam ko फोन रवि शाम रात की दवा night tablet reminder",
+  "aliases": {
+   "Ravi": [
+    "beta",
+    "son"
+   ],
+   "Amma": [
+    "mother",
+    "mom"
+   ]
+  }
+ },
+ "r_serial": {
+  "keywords": "nightly TV serial Anupamaa 9 pm routine raat ko serial Star Plus टीवी सीरियल अनुपमा रात 9 बजे",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "mom",
+    "maa",
+    "अम्मा",
+    "ammaa"
+   ],
+   "Anupamaa": [
+    "अनुपमा",
+    "Anupama"
+   ],
+   "Star Plus": [
+    "स्टार प्लस"
+   ]
+  }
+ },
+ "r_ekadashi": {
+  "keywords": "Ekadashi ekadashi fasting vrat upvas एकादशी व्रत उपवास ekadashi ka vrat amma fast no rice",
+  "aliases": {
+   "amma": [
+    "mother",
+    "मां",
+    "अम्मा"
+   ],
+   "Ekadashi": [
+    "एकादशी",
+    "ekadashi vrat",
+    "fasting day"
+   ],
+   "sabudana khichdi": [
+    "साबूदाना खिचड़ी",
+    "sabudana"
+   ]
+  }
+ },
+ "pref_tuesday_food": {
+  "keywords": "amma food preference onion garlic Tuesday no onion no lehsun mangal ko pyaz lehsun nahi pyaaz lahsun मंगलवार प्याज लहसुन",
+  "aliases": {
+   "amma": [
+    "mom",
+    "maa",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "onion": [
+    "pyaz",
+    "pyaaz",
+    "प्याज",
+    "ಈರುಳ್ಳಿ"
+   ],
+   "garlic": [
+    "lehsun",
+    "lahsun",
+    "लहसुन",
+    "ಬೆಳ್ಳುಳ್ಳಿ"
+   ]
+  }
+ },
+ "pref_coffee": {
+  "keywords": "filter coffee coffee preference kaapi ಕಾಫಿ कॉफी फिल्टर कॉफी less sugar chai morning evening amma drink",
+  "aliases": {
+   "amma": [
+    "mother",
+    "maa",
+    "ಅಮ್ಮ",
+    "अम्मा"
+   ],
+   "South Indian filter coffee": [
+    "filter coffee",
+    "kaapi",
+    "ಫಿಲ್ಟರ್ ಕಾಫಿ",
+    "फिल्टर कॉफी"
+   ]
+  }
+ },
+ "pref_music": {
+  "keywords": "gaana songs amma favourite music puraane gaane old Hindi film songs Lata Mangeshkar Mohammed Rafi Lag Jaa Gale पुराने गाने लता मंगेशकर मोहम्मद रफ़ी लग जा गले",
+  "aliases": {
+   "amma": [
+    "mother",
+    "maa",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Lata Mangeshkar": [
+    "लता मंगेशकर",
+    "Lata didi",
+    "ಲತಾ ಮಂಗೇಶ್ಕರ್"
+   ],
+   "Mohammed Rafi": [
+    "मोहम्मद रफ़ी",
+    "Rafi sahab",
+    "ರಫಿ"
+   ],
+   "Lag Jaa Gale": [
+    "लग जा गले",
+    "Lag Ja Gale",
+    "ಲಗ್ ಜಾ ಗಲೇ"
+   ]
+  }
+ },
+ "pref_name": {
+  "keywords": "amma address name what to call her madam first name naam kaise bulaye अम्मा नाम मैडम कैसे बुलाएं amma ko kya bulaye</keywords>\n<parameter name=\"entities\">[{\"name\": \"amma\", \"aliases\": [\"Amma\", \"अम्मा\", \"mother\"], \"type\": \"person\"}]",
+  "aliases": {}
+ },
+ "pref_ringtone": {
+  "keywords": "ringtone preference phone sound awaaz ringtone pasand loud ringtone soft flute bansuri ringtone medium volume</keywords>\n<parameter name=\"entities\">[{\"name\": \"amma\", \"type\": \"person\", \"aliases\": [\"mom\", \"maa\", \"अम्मा\", \"ಅಮ್ಮ\"]}]",
+  "aliases": {}
+ },
+ "pref_speech": {
+  "keywords": "amma speaking style slow simple Hindi English बोलने का तरीका धीरे धीरे sahi bolne ka tarika dheere dheere Maga preference",
+  "aliases": {
+   "amma": [
+    "अम्मा",
+    "amma",
+    "mother"
+   ],
+   "Maga": [
+    "मगा",
+    "Maga",
+    "son"
+   ]
+  }
+ },
+ "pref_sweets": {
+  "keywords": "favourite sweet Mysore pak sugar festival sweet amma pasand mithai ಸಿಹಿ ಮೈಸೂರು ಪಾಕ್ ಮೈಸೂರ್ ಪಾಕ್ ಶುಗರ್ ಇಷ್ಟ ಮಿಠಾಯಿ",
+  "aliases": {
+   "amma": [
+    "mother",
+    "maa",
+    "అమ్మ",
+    "अम्मा"
+   ],
+   "Mysore pak": [
+    "मैसूर पाक",
+    "ಮೈಸೂರು ಪಾಕ್",
+    "mysore pak sweet"
+   ]
+  }
+ },
+ "f_address": {
+  "keywords": "amma address ghar pata vilasa home location Jayanagar Bengaluru ವಿಳಾಸ ಮನೆ ವಿಳಾಸ ghar ka pata",
+  "aliases": {
+   "amma": [
+    "mother",
+    "maa",
+    "ಅಮ್ಮ",
+    "अम्मा"
+   ],
+   "Amma's home": [
+    "ghar",
+    "house",
+    "ಮನೆ",
+    "घर",
+    "address"
+   ],
+   "Ganesha temple": [
+    "ganesha mandir",
+    "ಗಣೇಶ ದೇವಾಲಯ",
+    "गणेश मंदिर"
+   ],
+   "Jayanagar 4th Block": [
+    "Jayanagar",
+    "ಜಯನಗರ",
+    "जयनगर"
+   ]
+  }
+ },
+ "f_spectacles": {
+  "keywords": "reading spectacles chashma चश्मा ಕನ್ನಡಕ location drawer wooden cabinet TV almari",
+  "aliases": {
+   "amma": [
+    "mom",
+    "mother",
+    "मां",
+    "अम्मा"
+   ],
+   "reading spectacles": [
+    "chashma",
+    "चश्मा",
+    "ಕನ್ನಡಕ",
+    "reading glasses"
+   ],
+   "wooden cabinet": [
+    "almari",
+    "अलमारी",
+    "cabinet near TV"
+   ]
+  }
+ },
+ "f_spare_keys": {
+  "keywords": "spare keys house keys Amma extra chabi ghar ki chabi duplicate key Lakshmi aunty neighbour",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "Mummy",
+    "Maa"
+   ],
+   "Lakshmi aunty": [
+    "Lakshmi aunty next door",
+    "Lakshmi auntie",
+    "लक्ष्मी आंटी",
+    "ಲಕ್ಷ್ಮಿ ಆಂಟಿ"
+   ],
+   "House keys": [
+    "spare keys",
+    "chabi",
+    "चाबी",
+    "ಕೀಲಿ ಕೈ"
+   ]
+  }
+ },
+ "f_bank": {
+  "keywords": "amma savings account SBI bank Jayanagar pension credit bank account ಬ್ಯಾಂಕ್ ಖಾತೆ बैंक खाता पेंशन पैसा",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "ಅಮ್ಮ",
+    "अम्मा"
+   ],
+   "SBI Jayanagar branch": [
+    "SBI",
+    "State Bank of India",
+    "Jayanagar branch",
+    "ಎಸ್‌ಬಿಐ",
+    "एसबीआई"
+   ],
+   "Pension": [
+    "pension",
+    "ಪಿಂಚಣಿ",
+    "पेंशन"
+   ]
+  }
+ },
+ "f_scam_sms": {
+  "keywords": "fake SMS SBI scam KYC link fraud संदिग्ध एसएमएस धोखा घोटाला SBI नकली मैसेज",
+  "aliases": {
+   "Amma": [
+    "अम्मा",
+    "amma"
+   ],
+   "SBI": [
+    "State Bank of India",
+    "एसबीआई",
+    "bank"
+   ]
+  }
+ },
+ "f_next_appt": {
+  "keywords": "amma doctor appointment Dr Sharma sugar test fasting डॉक्टर शर्मा अपॉइंटमेंट शुगर टेस्ट डॉक्टर अपॉइंटमेंट ವೈದ್ಯರ ಅಪಾಯಿಂಟ್ಮೆಂಟ್ appointment kab hai",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "मम्मी",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Dr. Sharma": [
+    "Dr Sharma",
+    "डॉ. शर्मा",
+    "डॉक्टर शर्मा",
+    "ಡಾ. ಶರ್ಮಾ"
+   ]
+  }
+ },
+ "f_wifi": {
+  "keywords": "wifi password router internet code fridge paper ganesha magnet vaifai password इंटरनेट पासवर्ड wifi ka password fridge par kagaz</keywords>\n<parameter name=\"facts\">[{\"text\": \"Amma's WiFi password is written on a paper stuck on the fridge with the Ganesha magnet.\", \"kind\": \"fact\", \"importance\": 3, \"entities\": [\"Amma\", \"WiFi\", \"Ganesha magnet\", \"fridge\"], \"keywords\": \"wifi password fridge ganesha magnet paper internet code\", \"valid_from\": \"2026-11-01\"}]",
+  "aliases": {
+   "Amma": [
+    "अम्मा",
+    "amma"
+   ],
+   "WiFi": [
+    "vaifai",
+    "wifi",
+    "इंटरनेट",
+    "internet"
+   ],
+   "Ganesha magnet": [
+    "गणेश मैग्नेट",
+    "ganesha magnet"
+   ],
+   "fridge": [
+    "फ्रिज",
+    "fridge"
+   ]
+  }
+ },
+ "f_emergency": {
+  "keywords": "emergency contact ravi lakshmi aunty ambulance 108 aapatkaal emergency number madad helpline ambulance nambar",
+  "aliases": {
+   "Ravi": [
+    "Ravi beta",
+    "Ravi"
+   ],
+   "Lakshmi aunty": [
+    "Lakshmi aunty next door",
+    "Lakshmi auntie",
+    "लक्ष्मी आंटी"
+   ],
+   "Ambulance": [
+    "108",
+    "ambulance number",
+    "एम्बुलेंस"
+   ]
+  }
+ },
+ "f_blood_group": {
+  "keywords": "blood group khoon ka group amma blood type B positive बी पॉजिटिव खून का ग्रुप रक्त समूह",
+  "aliases": {
+   "amma": [
+    "mom",
+    "mother",
+    "maa",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ]
+  }
+ },
+ "ep_1105_dr_sharma": {
+  "keywords": "amma doctor visit Dr Sharma sugar test fasting sugar 182 night sugar tablet dose increased Jayanagar clinic follow up डॉक्टर शर्मा शुगर की दवा अम्मा वैद्य ಡಾಕ್ಟರ್ ಶರ್ಮಾ ಶುಗರ್ ಮಾತ್ರೆ",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Dr. Sharma": [
+    "Dr Sharma",
+    "डॉक्टर शर्मा",
+    "ಡಾಕ್ಟರ್ ಶರ್ಮಾ"
+   ],
+   "Sharma Clinic": [
+    "शर्मा क्लिनिक",
+    "Jayanagar clinic",
+    "ಶರ್ಮಾ ಕ್ಲಿನಿಕ್"
+   ],
+   "Jayanagar": [
+    "जयनगर",
+    "ಜಯನಗರ"
+   ],
+   "night sugar tablet": [
+    "night sugar ki dawai",
+    "रात की शुगर की दवा",
+    "शुगर की दवा",
+    "sugar tablet"
+   ]
+  }
+ },
+ "ep_1107_diwali_shopping": {
+  "keywords": "Diwali shopping Jayanagar 4th Block diyas rangoli saree Meena Lakshmi दिवाली शॉपिंग जयनगर दीपावली खरीदारी ದೀಪಾವಳಿ ಶಾಪಿಂಗ್ diwali kharidi jayanagar shopping",
+  "aliases": {
+   "amma": [
+    "अम्मा",
+    "ಅಮ್ಮ",
+    "mother"
+   ],
+   "Lakshmi": [
+    "लक्ष्मी",
+    "ಲಕ್ಷ್ಮಿ"
+   ],
+   "Meena": [
+    "मीना",
+    "ಮೀನಾ"
+   ],
+   "Jayanagar 4th Block shopping complex": [
+    "Jayanagar 4th Block",
+    "जयनगर",
+    "ಜಯನಗರ"
+   ]
+  }
+ },
+ "ep_1107_meena_call": {
+  "keywords": "Meena Suresh Rohan Mysuru Diwali visit Sunday Amma family call मीना सुरेश रोहन दिवाली ಮೀನಾ ದೀಪಾವಳಿ",
+  "aliases": {
+   "Meena": [
+    "Meena",
+    "मीना",
+    "ಮೀನಾ"
+   ],
+   "Suresh": [
+    "Suresh",
+    "सुरेश",
+    "ಸುರೇಶ್"
+   ],
+   "Rohan": [
+    "Rohan",
+    "रोहन",
+    "ರೋಹನ್",
+    "beta",
+    "son"
+   ],
+   "Mysuru": [
+    "Mysuru",
+    "Mysore",
+    "मैसूर",
+    "ಮೈಸೂರು"
+   ],
+   "Diwali": [
+    "Diwali",
+    "दिवाली",
+    "ದೀಪಾವಳಿ"
+   ]
+  }
+ },
+ "ep_1108_diwali": {
+  "keywords": "Diwali Deepavali diyas Meena Suresh Mysuru Mysore pak visit family दिवाली मीना सुरेश दिये Diwali ki sweets Mysore pak</keywords>\n<parameter name=\"entities\">[{\"name\":\"Meena\",\"type\":\"person\",\"aliases\":[\"Meena aunty\",\"मीना\"]},{\"name\":\"Suresh\",\"type\":\"person\",\"aliases\":[\"सुरेश\"]},{\"name\":\"Mysuru\",\"type\":\"place\",\"aliases\":[\"Mysore\",\"मैसूरु\"]},{\"name\":\"Mysore pak\",\"type\":\"food\",\"aliases\":[\"mysore pak\",\"मैसूर पाक\"]},{\"name\":\"Diwali\",\"type\":\"event\",\"aliases\":[\"Deepavali\",\"दिवाली\"]}]",
+  "aliases": {}
+ },
+ "ep_1108_ravi_video": {
+  "keywords": "Diwali video call Pune Ravi Priya Anu lehenga rangoli दिवाली वीडियो कॉल diwali video call pink lehenga peacock rangoli",
+  "aliases": {
+   "Ravi": [
+    "Ravi",
+    "रवि"
+   ],
+   "Priya": [
+    "Priya",
+    "प्रिया"
+   ],
+   "Anu": [
+    "Anu",
+    "अनु"
+   ],
+   "Pune": [
+    "Pune",
+    "पुणे"
+   ],
+   "Diwali": [
+    "Diwali",
+    "दिवाली",
+    "Deepavali"
+   ]
+  }
+ },
+ "ep_1109_meena_leaves": {
+  "keywords": "Meena Suresh Mysuru trip blue pashmina shawl forgotten guest room ಮೀನಾ ಸುರೇಶ್ ಮೈಸೂರು ಶಾಲು meena ki shawl bhool gayi शॉल भूल गई मीना",
+  "aliases": {
+   "Meena": [
+    "Meena",
+    "मीना",
+    "ಮೀನಾ"
+   ],
+   "Suresh": [
+    "Suresh",
+    "सुरेश",
+    "ಸುರೇಶ್"
+   ],
+   "Mysuru": [
+    "Mysuru",
+    "Mysore",
+    "मैसूरु",
+    "ಮೈಸೂರು"
+   ],
+   "blue pashmina shawl": [
+    "pashmina shawl",
+    "blue shawl",
+    "शॉल",
+    "ಶಾಲು"
+   ],
+   "guest room": [
+    "guest room",
+    "गेस्ट रूम",
+    "ಅತಿಥಿ ಕೊಠಡಿ"
+   ]
+  }
+ },
+ "ep_1109_maid_leave": {
+  "keywords": "Savitri maid kaam wali bai बाई सावित्री maid leave Tumakuru village chhutti छुट्टी",
+  "aliases": {
+   "Savitri": [
+    "maid",
+    "kaam wali bai",
+    "bai",
+    "सावित्री"
+   ],
+   "Amma": [
+    "amma",
+    "अम्मा"
+   ],
+   "Tumakuru": [
+    "Tumakuru village",
+    "तुमकुरु"
+   ]
+  }
+ },
+ "ep_1110_temple": {
+  "keywords": "ganesha temple amma lakshmi tuesday puja prasad kesari bath mandir ganpati गणेश मंदिर पूजा प्रसाद केसरी बाथ ganesha gudi",
+  "aliases": {
+   "amma": [
+    "mother",
+    "अम्मा",
+    "amma"
+   ],
+   "Lakshmi": [
+    "लक्ष्मी"
+   ],
+   "Venkatesh Bhat": [
+    "priest",
+    "पुजारी",
+    "वेंकटेश भट"
+   ],
+   "Ganesha temple": [
+    "Ganesha mandir",
+    "गणेश मंदिर",
+    "ganesha gudi"
+   ],
+   "kesari bath": [
+    "kesari baath",
+    "केसरी बाथ",
+    "sheera prasad"
+   ]
+  }
+ },
+ "ep_1110_ravi_call": {
+  "keywords": "Ravi call Anu Bharatanatyam dance annual day school rehearsal ರವಿ ಅನು ನೃತ್ಯ रवि अनु भरतनाट्यम डांस स्कूल एनुअल डे",
+  "aliases": {
+   "Ravi": [
+    "ರವಿ",
+    "रवि"
+   ],
+   "Anu": [
+    "ಅನು",
+    "अनु"
+   ]
+  }
+ },
+ "ep_1111_grocery": {
+  "keywords": "grocery shopping More supermarket Jayanagar kirana saamaan kharidi ಕಿರಾಣಿ ಅಂಗಡಿ ಖರೀದಿ Lakshmi toor dal ragi sabudana",
+  "aliases": {
+   "amma": [
+    "mother",
+    "ಅಮ್ಮ",
+    "अम्मा"
+   ],
+   "Lakshmi": [
+    "लक्ष्मी",
+    "ಲಕ್ಷ್ಮಿ"
+   ],
+   "More supermarket Jayanagar": [
+    "More",
+    "मोर सुपरमार्केट",
+    "ಮೋರ್ ಸೂಪರ್ಮಾರ್ಕೆಟ್"
+   ]
+  }
+ },
+ "ep_1111_kamala_call": {
+  "keywords": "Kamala call phone baat college Lucknow friend dost कमला फोन बात लखनऊ kamala phone call friend visit",
+  "aliases": {
+   "Kamala": [
+    "Kamala friend",
+    "कमला"
+   ],
+   "Lucknow": [
+    "लखनऊ"
+   ],
+   "amma": [
+    "Amma"
+   ]
+  }
+ },
+ "ep_1112_knee_pain": {
+  "keywords": "amma right knee pain ghutne ka dard Volini spray घुटने का दर्द वोलिनी मोंड़ी नोविये ನೋವು hot water bag Bengaluru cold morning",
+  "aliases": {
+   "Amma": [
+    "mother",
+    "maa",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Lakshmi": [
+    "लक्ष्मी",
+    "ಲಕ್ಷ್ಮಿ"
+   ],
+   "Volini spray": [
+    "Volini",
+    "वोलिनी",
+    "pain relief spray"
+   ],
+   "Bengaluru": [
+    "Bangalore",
+    "बेंगलुरु",
+    "ಬೆಂಗಳೂರು"
+   ]
+  }
+ },
+ "ep_1112_maid_back": {
+  "keywords": "Savitri savitri ki village visit groundnuts mungaphali Thursday amma gift sheng kadalekai Savitri ಸಾವಿತ್ರಿ ಕಡಲೆಕಾಯಿ सावित्री मूंगफली",
+  "aliases": {
+   "Savitri": [
+    "सावित्री",
+    "ಸಾವಿತ್ರಿ"
+   ],
+   "Amma": [
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ]
+  }
+ },
+ "ep_1113_dr_sharma": {
+  "keywords": "amma clinic visit Dr Sharma follow-up sugar BP fasting sugar evening walk doctor visit Sharma Clinic डॉक्टर शर्मा शुगर बीपी sugar ki dawai",
+  "aliases": {
+   "Amma": [
+    "mother",
+    "maa",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Dr. Sharma": [
+    "डॉक्टर शर्मा",
+    "Sharma doctor"
+   ],
+   "Sharma Clinic": [
+    "शर्मा क्लिनिक",
+    "Sharma clinic"
+   ]
+  }
+ },
+ "ep_1113_ravi_call": {
+  "keywords": "Ravi call phone Amma good news doctor visit glucometer sugar check home रवि फोन शुगर मीटर ravi phone kare sugar meter",
+  "aliases": {
+   "amma": [
+    "Amma",
+    "mother",
+    "अम्मा",
+    "ammaa"
+   ],
+   "Ravi": [
+    "रवि",
+    "Ravi beta"
+   ],
+   "glucometer": [
+    "sugar testing machine",
+    "sugar meter",
+    "शुगर मीटर",
+    "glucose meter"
+   ]
+  }
+ },
+ "ep_1114_scam_call_ravi": {
+  "keywords": "KYC message fraud SMS link OTP Ravi scam call bank Amma blocked number धोखाधड़ी KYC ka message ठगी OTP kisi ko mat batana",
+  "aliases": {
+   "Amma": [
+    "Mom",
+    "Maa",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Ravi": [
+    "Ravi beta",
+    "रवि",
+    "ರವಿ"
+   ]
+  }
+ },
+ "ep_1114_meena_call": {
+  "keywords": "Meena call Mysuru blue shawl Rohan maths exam 92 मीना फोन नीला शॉल रोहन गणित मीना कॉल",
+  "aliases": {
+   "Meena": [
+    "Meena",
+    "मीना"
+   ],
+   "Rohan": [
+    "Rohan",
+    "रोहन"
+   ],
+   "Mysuru": [
+    "Mysuru",
+    "Mysore",
+    "मैसूर",
+    "ಮೈಸೂರು"
+   ],
+   "blue shawl": [
+    "blue shawl",
+    "नीला शॉल",
+    "ನೀಲಿ ಶಾಲು"
+   ]
+  }
+ },
+ "ep_1114_serial": {
+  "keywords": "Anupamaa TV serial ಅನುಪಮಾ अनुपमा serial dekha TV dekhna amma tv show emotional episode",
+  "aliases": {
+   "Amma": [
+    "mother",
+    "maa",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Anupamaa": [
+    "अनुपमा",
+    "ಅನುಪಮಾ",
+    "Anupama"
+   ]
+  }
+ },
+ "ep_1115_lakshmi_lunch": {
+  "keywords": "Lakshmi Sunday lunch bisi bele bath curd rice Kiran Mangaluru lunch invitation ಊಟ ಲಕ್ಷ್ಮಿ ಭಾನುವಾರ ಊಟ ಲಕ್ಷ್ಮಿ ಮನೆ ರವಿವಾರ खाना लक्ष्मी संडे लंच किरण",
+  "aliases": {
+   "Lakshmi": [
+    "Lakshmi",
+    "लक्ष्मी",
+    "ಲಕ್ಷ್ಮಿ"
+   ],
+   "Kiran": [
+    "Kiran",
+    "किरण",
+    "ಕಿರಣ್",
+    "Lakshmi's grandson"
+   ],
+   "Mangaluru": [
+    "Mangalore",
+    "मंगलुरु",
+    "ಮಂಗಳೂರು"
+   ],
+   "bisi bele bath": [
+    "bisibelebath",
+    "बिसी बेले बाथ",
+    "ಬಿಸಿ ಬೇಳೆ ಬಾತ್"
+   ],
+   "curd rice": [
+    "thayir sadam",
+    "दही चावल",
+    "ಮೊಸರನ್ನ"
+   ]
+  }
+ },
+ "ep_1115_ravi_call": {
+  "keywords": "Ravi call Hyderabad office trip ravi phone late night 9:30 Christmas family visit beta aaraam ravi ka phone हैदराबाद रवि कॉल क्रिसमस परिवार आना Ravi Hyderabad kaam Christmas ki chutti",
+  "aliases": {
+   "Ravi": [
+    "beta",
+    "bete",
+    "Ravi beta",
+    "रवि"
+   ],
+   "Hyderabad": [
+    "हैदराबाद"
+   ],
+   "Amma": [
+    "amma",
+    "अम्मा",
+    "mother"
+   ]
+  }
+ },
+ "ep_1116_priya_call": {
+  "keywords": "aloo paratha recipe Priya tiffin Anu ajwain amchur आलू पराठा रेसिपी आलू पराठा नुस्खा Priya ki recipe",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "mom"
+   ],
+   "Priya": [
+    "Priya"
+   ],
+   "Anu": [
+    "Anu"
+   ]
+  }
+ },
+ "ep_1116_glucometer": {
+  "keywords": "glucometer Accu-Chek sugar test machine BP sugar check ग्लूकोमीटर शुगर मशीन sugar ki machine Kiran Ravi parcel",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "अम्मा"
+   ],
+   "Ravi": [
+    "रवि"
+   ],
+   "Kiran": [
+    "किरण"
+   ],
+   "Lakshmi": [
+    "लक्ष्मी"
+   ],
+   "Accu-Chek glucometer": [
+    "glucometer",
+    "sugar testing machine",
+    "ग्लूकोमीटर",
+    "शुगर मशीन"
+   ]
+  }
+ },
+ "ep_1116_lonely": {
+  "keywords": "amma lonely afternoon akela ekelatana ಒಂಟಿತನ अकेलापन Meena visit Ravi Hyderabad Lata Mangeshkar songs Lakshmi tea",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Meena": [
+    "मीना",
+    "ಮೀನಾ"
+   ],
+   "Ravi": [
+    "रवि",
+    "ರವಿ"
+   ],
+   "Maga": [
+    "maga",
+    "मगा",
+    "ಮಗ"
+   ],
+   "Lakshmi": [
+    "लक्ष्मी",
+    "ಲಕ್ಷ್ಮಿ"
+   ],
+   "Lata Mangeshkar": [
+    "लता मंगेशकर",
+    "ಲತಾ ಮಂಗೇಶ್ಕರ್"
+   ],
+   "Hyderabad": [
+    "हैदराबाद",
+    "ಹೈದರಾಬಾದ್"
+   ]
+  }
+ },
+ "ep_1117_missed_tablet": {
+  "keywords": "metformin missed dose night tablet sugar ki dawai shugar ki dawa bhool gayi double dose Ravi advice",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "mother",
+    "maa",
+    "अम्मा"
+   ],
+   "Ravi": [
+    "Ravi",
+    "रवि",
+    "Ravi beta"
+   ],
+   "Metformin": [
+    "metformin",
+    "sugar ki dawai",
+    "शुगर की दवा",
+    "ಮೆಟ್ಫಾರ್ಮಿನ್"
+   ]
+  }
+ },
+ "ep_1117_temple": {
+  "keywords": "Ganesha temple visit Lakshmi Karthika Deepotsava 1001 lamps donation 501 rupees priest Venkatesh Bhat गणेश मंदिर कार्तिक दीपोत्सव अम्मा मंदिर",
+  "aliases": {
+   "amma": [
+    "Amma",
+    "अम्मा",
+    "amma"
+   ],
+   "Lakshmi": [
+    "लक्ष्मी"
+   ],
+   "Ganesha temple": [
+    "Ganesha mandir",
+    "गणेश मंदिर",
+    "ganapathi temple"
+   ],
+   "Venkatesh Bhat": [
+    "priest",
+    "पुजारी",
+    "Venkatesh"
+   ],
+   "Karthika Deepotsava": [
+    "कार्तिक दीपोत्सव",
+    "Karthika Deepotsavam",
+    "1001 lamps festival"
+   ]
+  }
+ },
+ "ep_1118_sugar_check": {
+  "keywords": "fasting sugar reading glucometer blood sugar amma sugar check शुगर खून में शुगर sugar ka test Accu-Chek glucometer sugar 142",
+  "aliases": {
+   "amma": [
+    "mother",
+    "मां",
+    "अम्मा",
+    "Amma"
+   ],
+   "Accu-Chek glucometer": [
+    "glucometer",
+    "sugar machine",
+    "शुगर मशीन",
+    "Accu-Chek"
+   ]
+  }
+ },
+ "ep_1118_kamala_visit": {
+  "keywords": "Kamala lunch Malleswaram Mohammed Rafi songs Riya wedding Lucknow कमला रफ़ी शादी कमला लंच Kamala ka lunch Riya shaadi Lucknow ki shaadi",
+  "aliases": {
+   "Kamala": [
+    "Kamala aunty",
+    "कमला",
+    "Kamala ji"
+   ],
+   "Riya": [
+    "Kamala's granddaughter",
+    "रिया"
+   ],
+   "Malleswaram": [
+    "मल्लेश्वरम"
+   ],
+   "Lucknow": [
+    "लखनऊ"
+   ],
+   "Mohammed Rafi": [
+    "Rafi",
+    "रफ़ी",
+    "मोहम्मद रफ़ी"
+   ]
+  }
+ },
+ "ep_1118_wifi": {
+  "keywords": "WiFi router internet band ho gaya YouTube TV nahi chal raha Kiran restart इंटरनेट वाईफाई राउटर",
+  "aliases": {
+   "Kiran": [
+    "Lakshmi's grandson",
+    "grandson",
+    "पोता",
+    "ಮೊಮ್ಮಗ"
+   ],
+   "Lakshmi": [
+    "Lakshmi amma",
+    "लक्ष्मी",
+    "ಲಕ್ಷ್ಮಿ"
+   ],
+   "WiFi router": [
+    "WiFi",
+    "राउटर",
+    "ರೂಟರ್",
+    "internet"
+   ],
+   "TV": [
+    "टीवी",
+    "ಟಿವಿ",
+    "television"
+   ]
+  }
+ },
+ "ep_1118_ravi_back": {
+  "keywords": "Ravi call phone Hyderabad airport office trip Pune flight ravi phone call Hyderabad se Ravi ka phone रवि फोन हैदराबाद एयरपोर्ट",
+  "aliases": {
+   "Ravi": [
+    "रवि",
+    "Ravi"
+   ],
+   "Hyderabad airport": [
+    "हैदराबाद एयरपोर्ट",
+    "Hyderabad airport"
+   ],
+   "Pune": [
+    "पुणे",
+    "Pune"
+   ]
+  }
+ },
+ "ep_1119_milk_late": {
+  "keywords": "milkman Ramesh late doodhwala दूधवाला रमेश milk delivery late puncture scooter coffee",
+  "aliases": {
+   "Ramesh": [
+    "milkman",
+    "doodhwala",
+    "दूधवाला",
+    "रमेश"
+   ],
+   "amma": [
+    "अम्मा",
+    "mother"
+   ]
+  }
+ },
+ "ep_1119_savitri_advance": {
+  "keywords": "Savitri advance 2000 rupees school fees salary deduction सावित्री एडवांस स्कूल फीस Savitri advance ki fees ka paisa Savitri salary cut",
+  "aliases": {
+   "Amma": [
+    "amma",
+    "अम्मा"
+   ],
+   "Savitri": [
+    "सावित्री",
+    "Savitri"
+   ]
+  }
+ },
+ "ep_1119_anu_function": {
+  "keywords": "Anu school annual day Pune Bharatanatyam dance Priya video call maths olympiad certificate अनु स्कूल एनुअल डे अनु का डांस अनु मैथ्स ओलंपियाड Anu school function Priya call",
+  "aliases": {
+   "Anu": [
+    "अनु",
+    "Anu beta",
+    "granddaughter"
+   ],
+   "Priya": [
+    "प्रिया",
+    "Priya video call"
+   ],
+   "Amma": [
+    "अम्मा",
+    "amma"
+   ],
+   "Pune": [
+    "पुणे"
+   ]
+  }
+ },
+ "ep_1120_ekadashi": {
+  "keywords": "Ekadashi fast ekadashi vrat upvas एकादशी व्रत ekadashi upvas sabudana khichdi उपवास Friday fast kept fasting",
+  "aliases": {
+   "amma": [
+    "mother",
+    "Maa",
+    "अम्मा",
+    "ಅಮ್ಮ"
+   ],
+   "Ekadashi fast": [
+    "Ekadashi vrat",
+    "एकादशी व्रत",
+    "ekadashi upvas"
+   ],
+   "sabudana khichdi": [
+    "साबूदाना खिचड़ी",
+    "sabudana khichdi"
+   ]
+  }
+ },
+ "ep_1120_photos": {
+  "keywords": "Anu annual day photos Ravi WhatsApp Bharatanatyam olympiad certificate print frame hall photo फोटो तस्वीर फ्रेम अनु",
+  "aliases": {
+   "Anu": [
+    "Anu",
+    "अनु"
+   ],
+   "Ravi": [
+    "Ravi",
+    "रवि"
+   ],
+   "Amma": [
+    "amma",
+    "अम्मा",
+    "ammaa"
+   ]
+  }
+ },
+ "ep_1120_ravi_call": {
+  "keywords": "Ravi family visit Bengaluru flight tickets December ravi aaye Bengaluru ticket booked family trip 23 December",
+  "aliases": {
+   "Ravi": [
+    "Ravi beta",
+    "रवि",
+    "Ravi phone"
+   ],
+   "Bengaluru": [
+    "Bangalore",
+    "बेंगलुरु",
+    "ಬೆಂಗಳೂರು"
+   ]
+  }
+ }
+}

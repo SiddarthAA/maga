@@ -90,11 +90,13 @@ STOP = _fset("""the a an is are was were be what when where who whom which how d
  aur toh ho na nahi bhi yeh ye vo voh woh tha thi the ji
  है का की के को क्या मेरी मेरा मेरे में से और तो भी""")
 ACK = _fset("""thank thanks you ok okay haan ha han hmm theek thik hai accha acha achha hello hi hey maga namaste bye good
- morning night dhanyavad shukriya yes no nahi sure fine great nice ji जी हाँ हां ठीक है धन्यवाद नमस्ते शुक्रिया अच्छा""")
+ morning night dhanyavad shukriya yes no nahi sure fine great nice ji beta beti जी हाँ हां ठीक है धन्यवाद नमस्ते शुक्रिया
+ अच्छा बेटा बेटी""")
 WEEKDAYS = {t: i for i, ws in enumerate(["monday somvar", "tuesday mangalvar", "wednesday budhvar", "thursday guruvar",
                                          "friday shukravar", "saturday shanivar", "sunday ravivar itvar"])
             for t in _fset(ws)}
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
+MONTH_WORDS = _fset("january february march april june july august september october november december")
 # relation word -> extra aliases, so "call my son" / "beta ko phone" link to the person
 RELATION_ALIASES = {
     "son": "beta बेटा", "daughter": "beti बेटी", "daughter-in-law": "bahu बहू", "son-in-law": "damad दामाद",
@@ -128,18 +130,27 @@ def time_range(toks: list[str], now: float, raw: str = "") -> tuple[float, float
         return day0 - DAY, day0
     if s & _fset("today aaj tonight morning आज ಇವತ್ತು"):
         return day0, day0 + DAY
+    if s & _fset("last pichli pichle पिछली पिछले") and s & _fset("time baar बार"):  # "last time": recent, newest first
+        return now - 30 * DAY, now
     if s & _fset("week hafte hafta हफ्ते सप्ताह"):
-        return day0 - 7 * DAY, now
+        return day0 - 13 * DAY, now  # "last week" said on a Saturday can mean 13 days back
     for t in toks:
         if t in WEEKDAYS:
             back = (d.weekday() - WEEKDAYS[t]) % 7 or 7
             return day0 - back * DAY, day0 - (back - 1) * DAY
-    m = re.search(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3})|([a-z]{3})[a-z]*\s+(\d{1,2})", raw.lower())
-    if m:
+    tz = d.astimezone().tzinfo
+    for m in re.finditer(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3})|([a-z]{3})[a-z]*\s+(\d{1,2})", raw.lower()):
         day, mon = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
         if mon in MONTHS and 1 <= int(day) <= 31:
-            a = datetime(d.year, MONTHS[mon], int(day), tzinfo=d.astimezone().tzinfo).timestamp()
+            a = datetime(d.year, MONTHS[mon], int(day), tzinfo=tz).timestamp()
             return a, a + DAY
+    for t in toks:  # a bare month: "in October"
+        if len(t) >= 3 and t[:3] in MONTHS and (t in MONTH_WORDS):
+            mo = MONTHS[t[:3]]
+            yr = d.year if mo <= d.month else d.year - 1
+            a = datetime(yr, mo, 1, tzinfo=tz)
+            b = datetime(yr + (mo == 12), mo % 12 + 1, 1, tzinfo=tz)
+            return a.timestamp(), b.timestamp()
     return None
 
 
@@ -209,8 +220,8 @@ class NS:
             self.PT = (sp.diags((1 / deg).astype(np.float32)) @ A).T.tocsr()
 
     # each channel returns fact rows, best first
-    def dense(self, q: np.ndarray, k: int = 50) -> list[int]:
-        s = self.E @ q
+    @staticmethod
+    def top(s: np.ndarray, k: int = 50) -> list[int]:
         top = np.argpartition(-s, k)[:k] if len(s) > k else np.arange(len(s))
         return top[np.argsort(-s[top])].tolist()
 
@@ -234,12 +245,13 @@ class NS:
                     hits[e] = max(hits.get(e, 0), n)
         return sorted(hits, key=lambda e: -hits[e])
 
-    def entity_facts(self, ents: list[int], k: int = 50) -> list[int]:
+    def entity_facts(self, ents: list[int], sim: np.ndarray, k: int = 50) -> list[int]:
+        """Facts mentioning the linked entities: most entities matched first, then by query similarity."""
         count: dict[int, int] = defaultdict(int)
         for e in ents:
             for f in self.ent_facts.get(e, ()):
                 count[f] += 1
-        return sorted(count, key=lambda f: (-count[f], -self.imp[f], -self.when[f]))[:k]
+        return sorted(count, key=lambda f: (-count[f], -sim[f]))[:k]
 
     def ppr(self, ents: list[int], dense_seeds: list[int], k: int = 50, alpha: float = 0.5, iters: int = 20) -> list[int]:
         """HippoRAG-2 style personalized PageRank: reset on linked entities (1) and dense top facts (0.05)."""
@@ -261,7 +273,7 @@ class NS:
     def in_window(self, rng: tuple[float, float], k: int = 50) -> list[int]:
         a, b = rng
         rows = np.nonzero((self.when >= a) & (self.when < b))[0]
-        return sorted(rows.tolist(), key=lambda f: (self.kind[f] not in DATED, -self.imp[f]))[:k]
+        return sorted(rows.tolist(), key=lambda f: (self.kind[f] not in DATED, -self.when[f]))[:k]
 
 
 # --- the engine -------------------------------------------------------------------
@@ -303,19 +315,20 @@ class Engine:
     # --- read path ---
     def retrieve_sync(self, tenant: str, user: str, query: str, budget_tokens: int = 800, *, now: float | None = None,
                       channels: tuple[str, ...] = CHANNELS, weights: dict | None = None, profile: bool = True,
-                      cut: float = 0.3, k: int | None = None, profile_tokens: int = 150, log: bool = True,
+                      cut: float = 0.6, k: int | None = None, profile_tokens: int = 150, rrf_k: int = 10, priors: bool = True,
+                      log: bool = True,
                       session: str | None = None) -> ContextPack:
         t0 = time.perf_counter()
         ns = self.ns(tenant, user)
         ns.fresh()
         now = time.time() if now is None else now
         toks = fold(query)
-        key = (tuple(toks), budget_tokens, channels, profile, cut, k, int(now // 60))
+        key = (tuple(toks), budget_tokens, channels, str(weights), profile, cut, k, rrf_k, priors, int(now // 60))
         pack = ns.memo.get(key)
         trace: dict = {"memo": pack is not None}
         if pack is None and ns.ids:
             pack = self._retrieve(ns, query, toks, budget_tokens, now, channels, weights or {}, profile, cut, k,
-                                  profile_tokens, trace)
+                                  profile_tokens, rrf_k, priors, trace)
             ns.memo[key] = pack
             if len(ns.memo) > 16:
                 ns.memo.popitem(last=False)
@@ -329,7 +342,8 @@ class Engine:
                  tokens=pack.tokens, memo=trace["memo"])
         return pack
 
-    def _retrieve(self, ns: NS, query, toks, budget, now, channels, weights, profile, cut, k, profile_tokens, trace):
+    def _retrieve(self, ns: NS, query, toks, budget, now, channels, weights, profile, cut, k, profile_tokens, rrf_k, priors,
+                  trace):
         t = time.perf_counter
         a = t()
         if not [x for x in toks if x not in ACK]:  # "thank you", "haan theek hai": no lookup, profile only
@@ -341,8 +355,6 @@ class Engine:
         if "bm25" in channels:
             ranked["bm25"] = ns.bm25(toks)
         ents = ns.link(toks) if ("entity" in channels or "graph" in channels) else []
-        if "entity" in channels:
-            ranked["entity"] = ns.entity_facts(ents)
         rng = time_range(toks, now, query) if "time" in channels else None
         if rng:
             ranked["time"] = ns.in_window(rng)
@@ -350,10 +362,13 @@ class Engine:
         if fut is not None:
             q = fut.result()
             c = t()
+            sim = ns.E @ q
             if "dense" in channels:
-                ranked["dense"] = ns.dense(q)
+                ranked["dense"] = ns.top(sim)
+            if "entity" in channels and ents:
+                ranked["entity"] = ns.entity_facts(ents, sim)
             if "graph" in channels:
-                ranked["graph"] = ns.ppr(ents, ns.dense(q, 5))
+                ranked["graph"] = ns.ppr(ents, ns.top(sim, 5))
             trace["embed_ms"] = (c - a) * 1000
         trace["search_ms"] = (t() - a) * 1000
         trace["entities"] = [ns.ent_name[e] for e in ents]
@@ -363,9 +378,9 @@ class Engine:
         for ch, rows in ranked.items():
             w = weights.get(ch, 1.0)
             for r, f in enumerate(rows):
-                score[f] += w / (60 + r + 1)
+                score[f] += w / (rrf_k + r + 1)
         temporal = rng is not None
-        for f in score:
+        for f in score if priors else ():
             kind = ns.kind[f]
             if kind in TAU:
                 score[f] *= 0.5 + 0.5 * np.exp(-max(0.0, now - ns.when[f]) / TAU[kind])
