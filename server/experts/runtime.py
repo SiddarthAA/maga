@@ -303,6 +303,32 @@ _DAUGHTER = [("रहा हूँ", "रही हूँ"), ("रहा हू�
              ("ूंगा", "ूंगी"), ("सकता", "सकती")]
 
 
+MISSED_Q = re.compile(r"miss|forgot|forget|skip|double|two (tablets|doses|pills)|2 (tablets|doses)|extra (tablet|dose|one)|"
+                      r"one more (tablet|pill)|भूल|छूट|दो गोली|दो खुराक|दो डोज़|डबल|एक और गोली|ज़्यादा गोली|ज्यादा गोली", re.I)
+# telling her to skip / take-when-remembered / double: never, even when a leaflet says it (persona rule)
+SKIP_A = re.compile(r"(?<!not )(?<!n't )(?<!never )\bskip (the|that|it|this|today)|\btake it (as soon as|when) you remember|"
+                    r"\bleave out|\bjust take (the|your) next|\btake (it|the missed one) now|छोड़कर|छोड़ दें|छोड़ दीजिए|"
+                    r"छोड़ दो|जब याद आए|याद आते ही ले|अगली डोज़ अपने समय पर|अगली खुराक अपने समय पर|अभी ले लीजिए|"
+                    r"अभी ले लें|डबल कर", re.I)
+
+
+def never_skip(question: str, answer: str) -> bool:
+    """False when a missed/extra-dose answer tells her to skip, take or double it."""
+    return not (MISSED_Q.search(question) and SKIP_A.search(answer))
+
+
+def safe_missed_line(hindi: bool, third: str | None, doctor: str, speaker: str = "son") -> str:
+    """The fixed reply when the model slips on a missed-dose question."""
+    if third:
+        return (f"{third} shouldn't take two together. Please ask {doctor} what to do for this medicine; I'll keep an "
+                "eye on today's doses." if not hindi else
+                f"{third} को दो गोलियाँ एक साथ नहीं लेनी हैं। इस दवा के लिए {doctor} से पूछ लीजिए कि अब क्या करना है।")
+    if hindi:
+        return as_speaker(f"दो गोलियाँ एक साथ मत लीजिए। मैं सिद्धार्थ को बता देता हूँ, और इस दवा के लिए {doctor} से "
+                          "पूछ लेते हैं कि अब क्या करना है।", speaker)
+    return f"Please don't take two together. I'll tell Siddarth, and let's ask {doctor} what to do for this medicine."
+
+
 def as_speaker(text: str, speaker: str = "son") -> str:
     """Fixed Hindi lines are written as the son; the daughter's voice swaps the first-person endings."""
     if speaker == "daughter":
@@ -412,10 +438,18 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     if pend := clean(pend):
         yield pend
     risk = "emergency" if flags else (risk if risk in RISKS else "safe")
+    guarded = False
+    if not never_skip(question, raw):  # the model said skip / take now / double on a missed dose: never (persona)
+        hindi = bool(re.search(r"[\u0900-\u097F]", question))
+        doc = next((m.group(0) for r in mine for m in [re.search(r"Dr\.? ?[A-Z][a-z]+", r)] if m), None)
+        doctor = (((await to_devanagari([doc]))[doc] if hindi else doc) if doc else ("डॉक्टर" if hindi else "her doctor"))
+        third = (user or "").capitalize() if user and asker and asker.lower() != user.lower() else None
+        raw, guarded = safe_missed_line(hindi, third, doctor, speaker), True
+        risk = risk if risk == "emergency" else "caution"
     n_src = len(kb.items)  # a ref past the last source ('[7]' of 6) is dropped
     answer = _REF.sub(lambda m: m.group(0) if all(1 <= int(x) <= n_src for x in m.group(1).split(",")) else "",
                       clean(raw)).strip()
-    yield {"answer": answer, "spoken": spoken(answer),
+    yield {"answer": answer, "spoken": spoken(answer), "guarded": guarded,
            "citations": citations(answer, kb), "risk": risk, "red_flags": flags,
            "ms": {"retrieve": round((t_ret - t0) * 1000), "first_token": round(((first or time.perf_counter()) - t0) * 1000),
                   "total": round((time.perf_counter() - t0) * 1000)},

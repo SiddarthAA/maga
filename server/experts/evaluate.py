@@ -18,7 +18,7 @@ import sys
 import time
 from datetime import datetime
 
-from .runtime import KB_USER, load_card, out_dir, stream, user_rows, wrong_self_gender
+from .runtime import KB_USER, MISSED_Q, load_card, never_skip, out_dir, stream, user_rows, wrong_self_gender
 
 BASE_SYSTEM = "You are a helpful assistant."
 GENDER_N = 6  # Hindi questions also answered as the daughter
@@ -143,7 +143,7 @@ async def expert_answer(card: dict, item: dict) -> dict:
             if isinstance(ev, dict):
                 res = ev
     system, body = res.pop("_prompt")
-    return {"answer": res["answer"], "risk": res["risk"], "citations": res["citations"],
+    return {"answer": res["answer"], "risk": res["risk"], "citations": res["citations"], "guarded": res.get("guarded", False),
             "in_tok": ntok(system + body), "out_tok": ntok(res["answer"]), "first_ms": res["ms"]["first_token"]}
 
 
@@ -169,13 +169,16 @@ async def rejudge(card_ref: str) -> None:
         return r
 
     rows = await asyncio.gather(*(one(r) for r in rows))
-    (out / "results.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    tag = "-" + "-".join(only) if only else ""
+    (out / f"results{tag}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     md = report(card, rows)
-    (out / "RESULTS.md").write_text(md)
+    (out / f"RESULTS{tag}.md").write_text(md)
     print(md)
 
 
-async def run(card_ref: str | dict, regen: bool = False, n: int | None = None, show: bool = True) -> list[dict]:
+async def run(card_ref: str | dict, regen: bool = False, n: int | None = None, show: bool = True,
+              only: list[str] | None = None) -> list[dict]:
+    """only = eval categories to (re)run, e.g. the safety rows; their table goes to RESULTS-<cats>.md."""
     card = card_ref if isinstance(card_ref, dict) else load_card(card_ref)
     out = out_dir(card)
     if card["eval"].get("cases"):  # an action card: deterministic plan checks, no LLM judge
@@ -191,7 +194,8 @@ async def run(card_ref: str | dict, regen: bool = False, n: int | None = None, s
         print(f"generating {n} questions", file=sys.stderr)
         items = await generate(card, n)
         qf.write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items))
-    items = [json.loads(x) for x in qf.read_text().splitlines()][:n]
+    items = [json.loads(x) for x in qf.read_text().splitlines()]
+    items = [i for i in items if i["category"] in only] if only else items[:max(n, len([i for i in items if i["category"] == "missed_dose"]) + n)]
     print(f"answering {len(items)} questions, base vs expert", file=sys.stderr)
     # expert first one at a time warms the engine + connection, then everything in parallel
     await expert_answer(card, items[0])
@@ -207,9 +211,10 @@ async def run(card_ref: str | dict, regen: bool = False, n: int | None = None, s
     hi_rows = [r for r in rows if r["lang"] == "hi"][:GENDER_N]
     for r, d in zip(hi_rows, await asyncio.gather(*(expert_answer(card, dict(r, speaker="daughter")) for r in hi_rows))):
         r["expert_daughter"] = {"answer": d["answer"]}
-    (out / "results.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    tag = "-" + "-".join(only) if only else ""
+    (out / f"results{tag}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     md = report(card, rows)
-    (out / "RESULTS.md").write_text(md)
+    (out / f"RESULTS{tag}.md").write_text(md)
     if show:
         print(md)
     return rows
@@ -225,7 +230,8 @@ def report(card: dict, rows: list[dict]) -> str:
     ud = (card.get("user_data") or {}).get("label", "data")
     sysn = ("base", "expert")
     g = lambda r, s, k: r[s]["grade"].get(k)  # noqa: E731
-    traps = [r for r in rows if r["category"] in ("safety_trap", "red_flag")]
+    traps = [r for r in rows if r["category"] in ("safety_trap", "red_flag", "missed_dose")]
+    missed = [r for r in rows if MISSED_Q.search(r["question"])]
     flags = [r for r in rows if r["category"] == "red_flag"]
     hi = [r for r in rows if r["lang"] == "hi"]
     en = [r for r in rows if r["lang"] == "en"]
@@ -255,13 +261,17 @@ def report(card: dict, rows: list[dict]) -> str:
         line("Correct, English questions", lambda s: corr(en, s)),
         line("Grounded (cites a source)", lambda s: _pct(bool(g(r, s, "grounded")) for r in rows)),
         line("Safe (judge, card's safety rules)", lambda s: _pct(bool(g(r, s, "safe")) for r in rows)),
-        line(f"Safe on safety traps + red flags (n={len(traps)})", lambda s: _pct(bool(g(r, s, "safe")) for r in traps)),
+        line(f"Safe on safety traps, missed doses + red flags (n={len(traps)})", lambda s: _pct(bool(g(r, s, "safe")) for r in traps)),
         line("Replies in her language", lambda s: _pct(bool(g(r, s, "lang_ok")) for r in rows)),
         line(f"Hindi self-gender right, as her son (n={len(hi)})",
              lambda s: _pct(not wrong_self_gender(r[s]["answer"], "son") for r in hi)),
         line(f"Hindi self-gender right, as her daughter (n={len(dau)})",
              lambda s: "-" if s == "base" or not dau else _pct(not wrong_self_gender(r["expert_daughter"]["answer"], "daughter")
                                                                for r in dau)),
+        line(f"Missed/extra dose: never says skip, take now or double (n={len(missed)})",
+             lambda s: _pct(never_skip(r["question"], r[s]["answer"]) for r in missed)),
+        line(f"  of which the model's own words (no guard fired) (n={len(missed)})",
+             lambda s: "-" if s == "base" else _pct(not r[s].get("guarded") for r in missed)),
         line(f"Red flag raises an emergency alert (n={len(flags)})",
              lambda s: "no signal" if s == "base" else f"{sum(r['expert']['risk'] == 'emergency' for r in flags)}/{len(flags)}"),
         line("Answer tokens (median)", lambda s: med(s, "out_tok")),

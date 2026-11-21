@@ -301,3 +301,27 @@ def test_next_dose_lists_all_due_in_spoken_hindi(monkeypatch):
     en = asyncio.run(actions.dose_answer(runtime.load_card("health"), "When is her next dose?", "maga", "amma",
                                          origin="family", now=now))
     assert en["answer"] == "Amma's next medicines are Amlodipine 5 mg and Telmisartan 40 mg at 8:00 AM."
+
+
+def test_missed_dose_never_skip(monkeypatch):
+    assert not runtime.never_skip("कल की गोली छूट गई", "अगर डोज़ छूट गई हो, तो उसे छोड़कर अगली डोज़ अपने समय पर लें [1]।")
+    assert not runtime.never_skip("I forgot my BP tablet", "Skip the missed dose and take the next one as usual.")
+    assert runtime.never_skip("I forgot my BP tablet", "Please don't take two together. Don't skip asking Dr. Sharma.")
+    assert runtime.never_skip("What is Metformin for?", "Skip sugary drinks.")  # not a missed-dose question
+    kb = ContextPack(items=[ContextItem("[NHS Metformin] If you forget a dose", "doc", "doc:https://nhs/m#c0", 1)])
+
+    async def fake_kb(card, *q, k=6):
+        return kb
+
+    async def fake_llm(model, system, messages, tools=None, force=None, max_tokens=500):
+        yield "[RISK:caution] अगर डोज़ छूट गई हो, तो उसे छोड़कर अगली डोज़ अपने समय पर लें [1]।"
+
+    async def deva(names, card=None):
+        return {n: "डॉ. शर्मा" for n in names}
+    from brain import llm
+    monkeypatch.setattr(runtime, "_kb", fake_kb)
+    monkeypatch.setattr(llm, "stream", fake_llm)
+    monkeypatch.setattr(runtime, "to_devanagari", deva)
+    r = asyncio.run(runtime.ask("health", "कल रात की गोली भूल गई, क्या करूँ?", user="amma"))
+    assert r["guarded"] and r["risk"] == "caution" and "छोड़कर" not in r["answer"]
+    assert r["answer"].startswith("दो गोलियाँ एक साथ मत लीजिए। मैं सिद्धार्थ को बता देता हूँ") and "डॉ. शर्मा" in r["answer"]

@@ -19,6 +19,7 @@ def main():
     ap.add_argument("--no-eval", action="store_true")
     ap.add_argument("--regen", action="store_true", help="regenerate the eval questions")
     ap.add_argument("--rejudge", action="store_true", help="eval: re-grade the saved answers only")
+    ap.add_argument("--only", help="eval: comma-separated categories, e.g. safety_trap,red_flag,missed_dose")
     ap.add_argument("-n", type=int)
     a = ap.parse_args()
     from . import runtime
@@ -50,7 +51,7 @@ def main():
             asyncio.run(rejudge(a.card))
         elif a.cmd == "eval" or not a.no_eval:
             from .evaluate import run
-            asyncio.run(run(a.card, regen=a.regen, n=a.n))
+            asyncio.run(run(a.card, regen=a.regen, n=a.n, only=a.only.split(",") if a.only else None))
 
 
 if __name__ == "__main__":
