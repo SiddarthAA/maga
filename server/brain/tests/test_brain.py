@@ -81,7 +81,7 @@ def test_auto_gate_stops_at_payment(monkeypatch):
     names = [x.name if isinstance(x, ToolCall) else "say" for x in out]
     assert next(x for x in out if isinstance(x, ToolCall) and x.name == "ui_action").args == {"action": "tap", "node_id": 1}
     # tap Temple, then the ₹ button is gated: ring it, ask, she says no, so it is never tapped
-    assert names == ["read_screen", "say", "ui_action", "read_screen", "highlight", "confirm", "say"], names
+    assert names == ["read_screen", "ui_action", "read_screen", "highlight", "confirm", "say"], names
 
 
 def test_instruct_points(monkeypatch):
