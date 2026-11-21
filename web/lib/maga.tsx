@@ -129,13 +129,14 @@ export const WHY: Record<string, string> = {
 export const loadTraces = (user: string, limit = 50) => api<Trace[]>(`/users/${user}/context-traces?limit=${limit}`);
 
 /** Family tasks (contracts 'Family tasks'): the son asks, Maga does it on her phone, he approves Book/Pay. */
-export type TaskState = "queued" | "running" | "needs_approval" | "done" | "declined" | "failed" | "offline";
+export type TaskState = "queued" | "running" | "needs_approval" | "done" | "declined" | "failed" | "offline" | "cancelled";
 export type Task = {
   id: string; user: string; expert: string; request: string; state: TaskState; ts?: number;
   steps: { ts: number; text: string }[]; approval?: { question: string; detail?: string; fare?: string | number }; result?: unknown; error?: string;
 };
 export const LIVE: TaskState[] = ["queued", "running", "needs_approval"];
 export const getTask = (id: string) => api<Task>(`/v1/tasks/${encodeURIComponent(id)}`);
+export const cancelTask = (id: string) => api(`/v1/tasks/${encodeURIComponent(id)}/cancel`, "POST", {});
 export const answerTask = (id: string, approved: boolean) => api(`/v1/tasks/${encodeURIComponent(id)}/approve`, "POST", { approved });
 export const listTasks = (user: string, limit = 6) => api<Task[]>(`/users/${user}/tasks?limit=${limit}`);
 

@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Car, Check, LoaderCircle, Pill, PlayCircle, ShoppingBasket } from "lucide-react";
+import { Car, Check, LoaderCircle, Pill, PlayCircle, ShoppingBasket, Square } from "lucide-react";
 import {
-  answerTask, clock, getTask, listTasks, LIVE, normOnboarding, api, useParents,
+  answerTask, cancelTask, clock, getTask, listTasks, LIVE, normOnboarding, api, useParents,
   type OnboardStep, type Parent, type Task,
 } from "@/lib/maga";
 import { cn } from "@/lib/utils";
@@ -30,7 +30,7 @@ export const guess = (t: string): Expert | null =>
 
 const STATE_WORDS: Record<Task["state"], [string, "ok" | "check" | "alert" | "quiet"]> = {
   queued: ["Sending to her phone", "quiet"], running: ["Working on her phone", "check"], needs_approval: ["Waiting for your OK", "check"],
-  done: ["Done", "ok"], declined: ["You said no", "quiet"], failed: ["Didn't work", "alert"], offline: ["Her phone is offline", "alert"],
+  done: ["Done", "ok"], declined: ["You said no", "quiet"], failed: ["Didn't work", "alert"], offline: ["Her phone is offline", "alert"], cancelled: ["Stopped", "quiet"],
 };
 /** A finished task's result in plain words: a ride reads as a sentence, anything else as labelled parts. */
 const resultText = (r: unknown): string => {
@@ -67,10 +67,40 @@ export function Approval({ t, name, onAnswered, compact }: { t: Task; name: stri
   );
 }
 
+/** Her phone's screen for this task (GET /v1/tasks/{id}/screen), refreshed every second while it runs; hidden until one exists. */
+function LiveScreen({ id, name, live }: { id: string; name: string; live: boolean }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const pull = () => {
+      const url = `/api/v1/tasks/${encodeURIComponent(id)}/screen?t=${Date.now()}`;
+      const img = new Image(); // preload, then swap, so the frame never flickers
+      img.onload = () => { if (!stop) setSrc(url); };
+      img.src = url;
+    };
+    pull();
+    const timer = live ? setInterval(pull, 1000) : undefined;
+    return () => { stop = true; if (timer) clearInterval(timer); };
+  }, [id, live]);
+  if (!src) return null;
+  return (
+    <figure className="m-0 justify-self-center">
+      <div className="w-[150px] rounded-[24px] bg-[#0d1020] p-[5px] shadow-[0_18px_40px_-20px_rgba(31,37,71,.55)]">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={`${name}'s phone screen during this task`} className="block w-full rounded-[19px]" />
+      </div>
+      <figcaption className="mt-2 flex items-center justify-center gap-1.5 text-[13px] text-muted-foreground">
+        {live && <span className="dot size-1.5 bg-bad" aria-hidden />}{name}&rsquo;s phone{live ? ", live" : ""}
+      </figcaption>
+    </figure>
+  );
+}
+
 /** One task, live: steps as they arrive, the approval when it's needed, then a plain ending. */
 function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled: () => void }) {
   const [t, setT] = useState<Task | null>(null);
   const [lost, setLost] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const settled = useRef(false);
   const load = async () => {
     const x = await getTask(id);
@@ -85,12 +115,20 @@ function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (lost && !t) return <p className="mt-4 text-[15px] text-bad">Lost track of this task. It may still finish on her phone; check the list below in a moment.</p>;
   if (!t) return <div className="mt-4 h-24 animate-pulse rounded-xl bg-secondary" />;
-  const [words, tone] = STATE_WORDS[t.state];
+  const [words, tone] = STATE_WORDS[t.state] ?? ["", "quiet"];
   const live = t.state === "queued" || t.state === "running";
+  const stop = async () => { setStopping(true); await cancelTask(t.id); await load(); setStopping(false); };
   return (
     <section className="mt-5 rounded-[18px] border border-border bg-background p-5" aria-live="polite" aria-label="Task progress">
-      <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium">&ldquo;{t.request}&rdquo;</p><Chip tone={tone}>{words}</Chip></div>
-      <ol className="mt-4 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">&ldquo;{t.request}&rdquo;</p>
+        <span className="flex items-center gap-2">
+          <Chip tone={tone}>{words}</Chip>
+          {LIVE.includes(t.state) && <button onClick={stop} disabled={stopping} className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium ring-1 ring-border hover:bg-bad-bg hover:text-bad"><Square className="size-3" aria-hidden />{stopping ? "Stopping…" : "Stop"}</button>}
+        </span>
+      </div>
+      <div className="mt-4 grid gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
+      <ol className="space-y-2.5">
         {t.steps.map((s, i) => {
           const last = i === t.steps.length - 1 && live;
           return (
@@ -102,8 +140,11 @@ function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled
         })}
         {!t.steps.length && live && <li className="flex gap-3 text-[15px] text-muted-foreground"><LoaderCircle className="size-5 animate-spin text-highlight" aria-hidden />Telling {name} first, then starting on her phone…</li>}
       </ol>
+      <LiveScreen id={t.id} name={name} live={LIVE.includes(t.state)} />
+      </div>
       {t.state === "needs_approval" && <div className="mt-4"><Approval t={t} name={name} onAnswered={load} /></div>}
       {t.state === "done" && <p className="mt-4 rounded-xl bg-good-bg px-4 py-3 text-[15px] text-good">{resultText(t.result) || `Done. Maga told ${name}.`}</p>}
+      {t.state === "cancelled" && <p className="mt-4 rounded-xl bg-secondary px-4 py-3 text-[15px]">Stopped. Maga told {name}.</p>}
       {t.state === "declined" && <p className="mt-4 rounded-xl bg-secondary px-4 py-3 text-[15px]">You said no, so Maga stopped and told {name} kindly.</p>}
       {t.state === "offline" && <p className="mt-4 rounded-xl bg-bad-bg px-4 py-3 text-[15px] text-bad">{name}&rsquo;s phone isn&rsquo;t connected right now, so nothing was sent. Try again when her phone is on.</p>}
       {t.state === "failed" && <p className="mt-4 rounded-xl bg-bad-bg px-4 py-3 text-[15px] text-bad">{t.error || "Something went wrong on her phone."} Nothing was booked or paid. You can ask again.</p>}
