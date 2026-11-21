@@ -383,7 +383,8 @@ class NS:
                 if not relations and set(toks[i:i + n]) & RELATION_WORDS:
                     continue
                 for e in (*self.alias.get(span, ()), *self.alias.get(f"{user}|{span}", ())):
-                    hits[e] = max(hits.get(e, 0), n)
+                    # a whole-name match beats a name part: "Ravi" is Ravi, not Ravi Kumar
+                    hits[e] = max(hits.get(e, 0), n + 0.5 * (span == " ".join(fold(self.ent_name[e]))))
         return sorted(hits, key=lambda e: -hits[e])
 
     def entity_facts(self, ents: list[int], sim: np.ndarray, k: int = 50) -> list[int]:
@@ -665,7 +666,10 @@ class Engine:
             for label, owner, ns in sources:
                 if label == "member" or not ns.ids:
                     continue
-                for f in ns.profile_rows:
+                rows = ns.profile_rows
+                if route and intent in ("medicine", "health") and q is not None:  # the medicine she asked about first
+                    rows = sorted(rows, key=lambda f: -float(ns.E[f] @ q))
+                for f in rows:
                     if ns.kind[f] in pk and ns.until[f] > now and not add(self._item(ns, f, 1.0), owner, ns.ids[f], cap):
                         break
         if route and spec.get("doses"):  # "did I take my medicine?": today's status per medicine, no LLM
@@ -715,12 +719,17 @@ class Engine:
             sim = ns.E[acts] @ q if q is not None else np.zeros(len(acts), np.float32)
             lo, hi = float(sim.min()), float(sim.max())
             hit = set(ranked.get("bm25", ())) | {f for e in ents for f in ns.ent_facts.get(e, ())}
+            topical = any(t not in REF_FILLER for t in toks)  # "do that again" has no topic: newest wins
             scored = []
             for i, f in enumerate(acts):
                 m = ns.meta[f]
                 ref = m.get("ref") or {}
                 age_h = max(0.0, now - ns.when[f]) / 3600
-                sc = 0.35 / (1 + age_h / 24) + 0.35 * ((sim[i] - lo) / (hi - lo) if hi > lo else 0) + 0.2 * (f in hit)
+                fresh = 1 / (1 + age_h / 24)
+                if topical:
+                    sc = 0.3 * fresh + 0.4 * ((sim[i] - lo) / (hi - lo) if hi > lo else 0) + 0.25 * (f in hit)
+                else:
+                    sc = fresh
                 if rng and rng[0] <= ns.when[f] < rng[1]:
                     sc += 0.3
                 if want and _ref_type(m.get("tool"), ref) in want:
@@ -848,7 +857,8 @@ class Engine:
         observed = _ts(meta.get("ts")) or time.time()
         vf, vt = _ts(meta.get("valid_from")), _ts(meta.get("valid_to"))
         imp = float(meta.get("importance") or IMPORTANCE.get(kind, 3))
-        emb = embedder().docs([text + (" | " + kw if kw else "")])[0]
+        emb = meta.pop("_emb", None)  # bulk imports may bring a precomputed embedding
+        emb = embedder().docs([text + (" | " + kw if kw else "")])[0] if emb is None else np.asarray(emb, np.float32)
         ns = self.ns(tenant, self.target(tenant, user, kind, meta))
         speaker = user if ns.household else ""
         keep = {k: v for k, v in meta.items() if k not in ("keywords", "relations")} | {"by": user}
@@ -1074,6 +1084,9 @@ class Engine:
 REF_TYPES = {"youtube": _fset("video vidio youtube song gaana bhajan movie chalisa वीडियो गाना भजन"),
              "link": _fset("link url website message लिंक"), "contact": _fset("call phone baat कॉल फ़ोन"),
              "maps": _fset("map maps place cab auto ride route rasta jagah जगह रास्ता कैब")}
+REF_FILLER = (STOP | ACK | R_AGAIN | R_THAT | R_WALA | EPISODIC | T_LAST | _fset(
+    """do it play open show karo kar kare lagao laga chalao kholo dikhao phir se please wapas jo dekha suna tha
+    फिर से करो लगाओ दिखाओ खोलो चलाओ जो देखा सुना"""))
 PART_HOURS = {"morning": (4, 12), "afternoon": (12, 16), "evening": (16, 21), "night": (21, 28)}
 
 

@@ -709,6 +709,174 @@ def relation_cases():
     return out
 
 
+def adversarial():
+    """Look-alike names, code-mix/aliases, changed facts (newest wins), past references to exact actions."""
+    d = json.load(open(HERE / "data/adversarial.json"))
+    root = WORK / f"adversarial_{EMB}"
+    shutil.rmtree(root, ignore_errors=True)
+    eng = Engine(root)
+    eng.extract = False
+    eng.log = False
+    for w in d["writes"]:
+        eng.write_sync("adv", "amma", w.get("text", ""), w["kind"], dict(w["meta"]))
+    now = datetime.fromisoformat(d["now"]).timestamp()
+    rows, lat = [], []
+    for rep in range(5):
+        for q in d["questions"]:
+            eng.ns("adv", "amma").memo.clear()
+            embedder().query.cache_clear()
+            p = eng.retrieve_sync("adv", "amma", q["q"], 800, now=now)
+            lat.append(p.ms)
+            if rep:
+                continue
+            first = p.items[0].text if p.items else ""
+            stale = [a for a in q.get("absent", []) for i in p.items if a in i.text and "valid until" not in i.text
+                     and "outdated" not in i.text]
+            ok = q["expect"] in first and not stale
+            rows.append({"id": q["id"], "cat": q["cat"], "ok": ok, "intent": p.trace.get("intent"), "first": first[:120],
+                         "stale": stale})
+    cats = sorted({r["cat"] for r in rows})
+    res = {"n": len(rows), "top1": st.mean(r["ok"] for r in rows), "p50": pct(lat, 50), "p95": pct(lat, 95),
+           "by_cat": {c: {"n": sum(r["cat"] == c for r in rows), "top1": st.mean(r["ok"] for r in rows if r["cat"] == c)}
+                      for c in cats}, "rows": rows}
+    print(f"adversarial: top-1 {res['top1']:.3f} over {res['n']}; p50 {res['p50']:.2f} p95 {res['p95']:.2f} ms")
+    for c, v in res["by_cat"].items():
+        print(f"  {c:20s} {v['top1']:.2f} (n={v['n']})")
+    for r in rows:
+        if not r["ok"]:
+            print("  miss", r["id"], r["intent"], r["first"], r["stale"])
+    json.dump(res, open(OUT / f"adversarial_{EMB}.json", "w"), ensure_ascii=False, indent=1)
+
+
+def _rss_mb() -> float:
+    for line in open("/proc/self/status"):
+        if line.startswith("VmRSS"):
+            return int(line.split()[1]) / 1024
+    return 0.0
+
+
+def scale_recall():
+    """Recall and latency on the Maga set when her file also holds 10k / 50k / 100k other memories (real LoCoMo
+    turns and their real embeddings, resampled with a little noise), all through the default routed pack."""
+    import numpy as np
+    rng = np.random.default_rng(0)
+    texts, E = [], []
+    for f in sorted((WORK / f"locomo_{EMB}" / "locomo").glob("c*.db")):
+        import sqlite3
+        db = sqlite3.connect(f)
+        for t, e in db.execute("select text, emb from fact"):
+            texts.append(t)
+            E.append(np.frombuffer(e, np.float32))
+        db.close()
+    E = np.vstack(E)
+    d = json.load(open(SEED))
+    qs = d["questions"]
+    now = datetime.fromisoformat(d["now"]).timestamp()
+    res = {"embedder": EMB, "base_items": len(d["items"]), "sizes": {}}
+    from context.engine import _tx, fold
+    for n in (0, 10_000, 50_000, 100_000):
+        eng, _ = seed(WORK / f"scale_recall_{EMB}")
+        ns = eng.ns("bench", "amma")
+        if n:
+            idx = rng.integers(0, len(texts), n)
+            V = E[idx] + rng.normal(0, 0.02, (n, E.shape[1])).astype(np.float32)
+            V /= np.linalg.norm(V, axis=1, keepdims=True)
+            ts = now - rng.random(n) * 730 * DAY_S
+            with _tx(ns.db) as db:
+                cur = db.execute("select max(id) from fact").fetchone()[0]
+                db.executemany("insert into fact(id,text,keywords,kind,src,importance,observed,emb,meta) values(?,?,?,?,?,?,?,?,?)",
+                               [(cur + i + 1, texts[j], "", "episode", f"noise:{i}", 2.0, float(ts[i]), V[i].tobytes(), None)
+                                for i, j in enumerate(idx)])
+                db.executemany("insert into fact_fts(rowid, body) values(?,?)",
+                               [(cur + i + 1, " ".join(fold(texts[j]))) for i, j in enumerate(idx)])
+            ns.dirty = True
+        t = time.perf_counter()
+        ns.fresh()
+        load = (time.perf_counter() - t) * 1000
+        r = evaluate(eng, qs, now, 800, reps=3)
+        res["sizes"][n] = {"recall": r["recall"], "tokens": r["tokens"], "p50": r["p50"], "p95": r["p95"],
+                           "load_ms": load, "rss_mb": _rss_mb()}
+        print(f"{n:>7,} extra memories: recall {r['recall']:.3f} tokens {r['tokens']:.0f} p50 {r['p50']:.2f} "
+              f"p95 {r['p95']:.2f} ms, cold load {load:.0f} ms, process RSS {_rss_mb():.0f} MB", flush=True)
+        ns.db.close()
+    shutil.rmtree(WORK / f"scale_recall_{EMB}", ignore_errors=True)
+    json.dump(res, open(OUT / f"scale_recall_{EMB}.json", "w"), indent=1)
+
+
+def households():
+    """1,000 households x 3 people (2 elders + a guardian) in one engine: isolation, switch latency, RAM, disk."""
+    import random
+    import numpy as np
+    root = WORK / f"households_{EMB}"
+    shutil.rmtree(root, ignore_errors=True)
+    eng = Engine(root, cache_size=50)
+    eng.extract = False
+    eng.log = False
+    em = embedder()
+    tmpl = {  # one real embedding per sentence shape; names/meds differ per household (keyword channel)
+        "med": em.docs(["Amma takes Metformin 500 mg at night after dinner for diabetes."])[0],
+        "person": em.docs(["Siddarth is Amma's son. Phone: +91 90000 00001."])[0],
+        "routine": em.docs(["Morning bhajans every day at 7 am."])[0],
+        "episode": em.docs(["Conversation: Amma said she took her BP tablet after breakfast."])[0]}
+    noise = np.random.default_rng(1)
+    jitter = lambda v: (lambda x: x / np.linalg.norm(x))(v + noise.normal(0, 0.03, v.shape).astype(np.float32))  # noqa: E731
+    H, t0 = 1000, time.perf_counter()
+    rss0 = _rss_mb()
+    for h in range(H):
+        hid, elders = f"h{h}", [f"u{h}a", f"u{h}b"]
+        eng.set_household("many", hid, [{"user": f"g{h}", "name": f"Guardian{h}"}] +
+                          [{"user": u, "name": f"Elder{u}"} for u in elders])
+        for u in elders:
+            eng.write_sync("many", u, "", "person", {"id": f"{u}-son", "name": f"Son{h}", "relation": "son",
+                                                     "phone": f"+91 9{h:04d}{u[-1]}0000", "_emb": jitter(tmpl["person"])})
+            eng.write_sync("many", u, "", "medication", {"id": f"{u}-m", "name": f"Med{u}", "dose": "500 mg",
+                                                         "times": ["21:00"], "_emb": jitter(tmpl["med"])})
+            eng.write_sync("many", u, "", "routine", {"id": f"{u}-r", "title": f"Bhajan{u}", "schedule": "7 am",
+                                                      "_emb": jitter(tmpl["routine"])})
+            eng.write_sync("many", u, f"Conversation: {u} took Med{u} after breakfast.", "episode",
+                           {"_emb": jitter(tmpl["episode"])})
+    build_s = time.perf_counter() - t0
+    users = [f"u{h}{x}" for h in range(H) for x in "ab"]
+    random.seed(0)
+    leaks, checked, lat_cold = 0, 0, []
+    for u in random.sample(users, 300):
+        h = u[1:-1]
+        for q in ("Which medicines do I take?", "Call my son.", "What did I do today?"):
+            embedder().query.cache_clear()
+            p = eng.retrieve_sync("many", u, q, 800)
+            lat_cold.append(p.ms)
+            checked += 1
+            for it in p.items:  # every item must be this household's, and never the other elder's medicine/routine
+                hs = set(re.findall(r"(?:Son|Guardian|u)(\d+)", it.text))
+                other = re.search(rf"(?:Med|Bhajan)u{h}([ab])\b", it.text)
+                if hs - {h} or (other and f"u{h}{other.group(1)}" != u):
+                    leaks += 1
+    hot = random.sample(users, 40)
+    lat_warm = []
+    for i in range(400):
+        u = hot[i % 40]
+        eng.ns("many", u).memo.clear()
+        embedder().query.cache_clear()
+        lat_warm.append(eng.retrieve_sync("many", u, "Which medicines do I take?", 800).ms)
+    rss_lru = _rss_mb()
+    big = Engine(root, cache_size=5000)
+    big.log = False
+    for u in users:
+        big.ns("many", u).fresh()
+    rss_all = _rss_mb()
+    disk = sum(f.stat().st_size for f in root.rglob("*.db")) / 1e6
+    res = {"households": H, "people": H * 3, "files": len(list(root.rglob("*.db"))), "build_s": build_s,
+           "queries_checked": checked, "leaked_items": leaks,
+           "random_user_p50": pct(lat_cold, 50), "random_user_p95": pct(lat_cold, 95),
+           "warm_p50": pct(lat_warm, 50), "warm_p95": pct(lat_warm, 95),
+           "rss_start_mb": rss0, "rss_lru50_mb": rss_lru, "rss_all_hot_mb": rss_all,
+           "per_namespace_kb": (rss_all - rss_lru) * 1024 / max(1, len(users) - 50), "disk_mb": disk}
+    print(json.dumps(res, indent=1))
+    json.dump(res, open(OUT / f"households_{EMB}.json", "w"), indent=1)
+    shutil.rmtree(root, ignore_errors=True)
+
+
 if __name__ == "__main__":
     {"keywords": gen_keywords, "maga": maga, "locomo": locomo, "qa": qa, "scale": scale, "episodic": episodic,
-     "tenants": tenants, "household": household, "events": gen_events}[sys.argv[1]]()
+     "tenants": tenants, "household": household, "events": gen_events, "adversarial": adversarial,
+     "scale_recall": scale_recall, "households": households}[sys.argv[1]]()

@@ -1,0 +1,210 @@
+{
+ "n": 23,
+ "top1": 1,
+ "p50": 6.434519018512219,
+ "p95": 9.930260013788939,
+ "by_cat": {
+  "code-mix + aliases": {
+   "n": 4,
+   "top1": 1
+  },
+  "past references": {
+   "n": 8,
+   "top1": 1
+  },
+  "similar names": {
+   "n": 7,
+   "top1": 1
+  },
+  "updated facts": {
+   "n": 4,
+   "top1": 1
+  }
+ },
+ "rows": [
+  {
+   "id": "a01",
+   "cat": "similar names",
+   "ok": true,
+   "intent": "call",
+   "first": "Ravi is your son. Phone: +91 90000 11111. Also called: रवि, beta.",
+   "stale": []
+  },
+  {
+   "id": "a02",
+   "cat": "similar names",
+   "ok": true,
+   "intent": "call",
+   "first": "Ravi Kumar is your milkman. Phone: +91 90000 22222.",
+   "stale": []
+  },
+  {
+   "id": "a03",
+   "cat": "similar names",
+   "ok": true,
+   "intent": "call",
+   "first": "Ravindra is your tailor. Phone: +91 90000 33333.",
+   "stale": []
+  },
+  {
+   "id": "a04",
+   "cat": "similar names",
+   "ok": true,
+   "intent": "call",
+   "first": "Laxmi is your maid. Phone: +91 90000 55555.",
+   "stale": []
+  },
+  {
+   "id": "a05",
+   "cat": "similar names",
+   "ok": true,
+   "intent": "call",
+   "first": "Lakshmi is your neighbour. Phone: +91 90000 44444. Also called: Lakshmi aunty, लक्ष्मी.",
+   "stale": []
+  },
+  {
+   "id": "a06",
+   "cat": "similar names",
+   "ok": true,
+   "intent": "call",
+   "first": "Dr. Sharma is your doctor. Phone: +91 80 4000 1111.",
+   "stale": []
+  },
+  {
+   "id": "a07",
+   "cat": "similar names",
+   "ok": true,
+   "intent": "call",
+   "first": "Sharma ji is your grocer. Phone: +91 90000 66666. Also called: kirana wale Sharma ji.",
+   "stale": []
+  },
+  {
+   "id": "a08",
+   "cat": "code-mix + aliases",
+   "ok": true,
+   "intent": "call",
+   "first": "Ravi is your son. Phone: +91 90000 11111. Also called: रवि, beta.",
+   "stale": []
+  },
+  {
+   "id": "a09",
+   "cat": "code-mix + aliases",
+   "ok": true,
+   "intent": "call",
+   "first": "Ravi is your son. Phone: +91 90000 11111. Also called: रवि, beta.",
+   "stale": []
+  },
+  {
+   "id": "a10",
+   "cat": "code-mix + aliases",
+   "ok": true,
+   "intent": "call",
+   "first": "Ravi Kumar is your milkman. Phone: +91 90000 22222.",
+   "stale": []
+  },
+  {
+   "id": "a11",
+   "cat": "code-mix + aliases",
+   "ok": true,
+   "intent": "call",
+   "first": "Lakshmi is your neighbour. Phone: +91 90000 44444. Also called: Lakshmi aunty, लक्ष्मी.",
+   "stale": []
+  },
+  {
+   "id": "a12",
+   "cat": "updated facts",
+   "ok": true,
+   "intent": "medicine",
+   "first": "amma takes Metformin 500 mg at 21:00.",
+   "stale": []
+  },
+  {
+   "id": "a13",
+   "cat": "updated facts",
+   "ok": true,
+   "intent": "medicine",
+   "first": "amma takes Telmisartan 40 mg at 08:30, for blood pressure.",
+   "stale": []
+  },
+  {
+   "id": "a14",
+   "cat": "updated facts",
+   "ok": true,
+   "intent": "routine",
+   "first": "Amma's spare house key is now with Laxmi the maid; Lakshmi aunty gave it back.",
+   "stale": []
+  },
+  {
+   "id": "a15",
+   "cat": "updated facts",
+   "ok": true,
+   "intent": "general",
+   "first": "amma takes Metformin 500 mg at 21:00.",
+   "stale": []
+  },
+  {
+   "id": "a16",
+   "cat": "past references",
+   "ok": true,
+   "intent": "reference",
+   "first": "[Fri 20 Nov 07:10] amma: Played 'Hanuman Chalisa by Hariharan' on YouTube (Hariharan Official) [ref type=youtube id=HC-H",
+   "stale": []
+  },
+  {
+   "id": "a17",
+   "cat": "past references",
+   "ok": true,
+   "intent": "reference",
+   "first": "[Thu 19 Nov 07:05] amma: Played 'Shree Hanuman Chalisa' on YouTube (T-Series) [ref type=youtube id=HC-TSERIES url=https:",
+   "stale": []
+  },
+  {
+   "id": "a18",
+   "cat": "past references",
+   "ok": true,
+   "intent": "conversational",
+   "first": "[Fri 20 Nov 18:30] amma: Played 'Lata Mangeshkar old songs' on YouTube (Saregama) [ref type=youtube id=LATA-OLD url=http",
+   "stale": []
+  },
+  {
+   "id": "a19",
+   "cat": "past references",
+   "ok": true,
+   "intent": "reference",
+   "first": "[Fri 20 Nov 11:00] amma: Opened the link 'Temple timings for Karthika Deepam', sent by Siddarth [ref type=link url=https",
+   "stale": []
+  },
+  {
+   "id": "a20",
+   "cat": "past references",
+   "ok": true,
+   "intent": "reference",
+   "first": "[Sat 21 Nov 12:00] amma: Opened the link 'Pension form download', sent by Ravi [ref type=link url=https://example.org/pe",
+   "stale": []
+  },
+  {
+   "id": "a21",
+   "cat": "past references",
+   "ok": true,
+   "intent": "reference",
+   "first": "[Sat 21 Nov 07:00] amma: Played 'Venkatesa Suprabhatam - M.S. Subbulakshmi' on YouTube (Saregama) [ref type=youtube id=S",
+   "stale": []
+  },
+  {
+   "id": "a22",
+   "cat": "past references",
+   "ok": true,
+   "intent": "reference",
+   "first": "[Sat 21 Nov 17:30] amma: Looked up 'Jayadeva Hospital' [ref type=maps query=Jayadeva Hospital, Bannerghatta Road].",
+   "stale": []
+  },
+  {
+   "id": "a23",
+   "cat": "past references",
+   "ok": true,
+   "intent": "reference",
+   "first": "[Sat 21 Nov 17:30] amma: Looked up 'Jayadeva Hospital' [ref type=maps query=Jayadeva Hospital, Bannerghatta Road].",
+   "stale": []
+  }
+ ]
+}
