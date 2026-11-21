@@ -256,32 +256,29 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
                   "Stop before Book: ask her 'बुक कर दूँ?' / 'Shall I book it?' and wait for her yes"]
         if night:
             steps.insert(1, "It's late: tell Siddarth before booking (alert_family, severity info)")
-        steps += ["After booking: share the trip (driver, car number, live location) with Siddarth",
-                  "When it arrives: check the number plate and driver photo match the app before getting in"]
+        steps += ["After booking: share the trip (driver, car number, live location) with Siddarth"]
     else:
         steps = ["Ask her where she wants to go (a saved place or an address); never guess"]
+    # spoken = the plan only. The night warning and Book confirmation are brain's (risk=caution says it's late);
+    # the number-plate check is said after Book (plan.after_booking).
     hp = (place.get("hi") or place["name"]) if place else None
-    vh = card["vehicles"][veh].get("hi", veh)
+    label_hi = f"{apps[app].get('hi', app)} {card['vehicles'][veh].get('hi', veh)}"
     if not place:
         answer = ("आपको कहाँ जाना है? जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ।" if hindi else
                   "Where would you like to go? Tell me the place or address and I'll find a ride.")
     elif hindi:
-        answer = (f"{hp} के लिए {label} देख रहा हूँ" + (f", लगभग {fare} लगेंगे" if fare else "") + "। "
-                  + ("रात हो गई है, इसलिए ऑटो की जगह कैब ठीक रहेगी, और सिद्धार्थ को बता दूँगा। " if swapped and night else
-                     "रात हो गई है, सिद्धार्थ को बता दूँगा। " if night else
-                     "आराम के लिए कैब ठीक रहेगी। " if comfort else "")
-                  + "बुक करने से पहले आपसे पूछूँगा। गाड़ी आने पर नंबर प्लेट ज़रूर मिला लीजिए।")
+        answer = f"{hp} के लिए {label_hi} देख रहा हूँ" + (f", लगभग {fare} लगेंगे" if fare else "") + "।"
     else:
-        answer = (f"Looking for an {label} to {place['name']}" + (f" (about {fare})" if fare else "") + ". "
-                  + ("It's late, so a cab is safer than an auto, and I'll let Siddarth know. " if swapped and night else
-                     "It's late, so I'll let Siddarth know. " if night else
-                     "A cab will be more comfortable for you. " if comfort else "")
-                  + "I'll ask you before booking; when it arrives, check the number plate matches the app.")
+        answer = f"Looking for an {label} to {place['name']}" + (f", about {fare}" if fare else "") + "."
+    after = (("गाड़ी आने पर नंबर प्लेट और ड्राइवर की फ़ोटो ऐप से मिला लीजिए। मैं ट्रिप सिद्धार्थ को भेज रहा हूँ।" if hindi else
+              "When it arrives, check the number plate and the driver's photo match the app. I'm sending the trip to "
+              "Siddarth.") if place else None)
     return {"answer": answer, "spoken": answer, "citations": [], "risk": "caution" if night or not place else "safe",
             "plan": {"app": app, "package": apps[app]["package"], "pickup": "current location",
                      "drop": (place.get("address") or place["name"]) if place else None,
                      "place": place["name"] if place else None, "vehicle": veh, "vehicle_label": label,
-                     "est_fare": fare, "steps": steps, "stop_before": "Book"},
+                     "est_fare": fare, "steps": steps, "stop_before": "Book", "after_booking": after,
+                     "night": night, "comfort": comfort},
             "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
 
 

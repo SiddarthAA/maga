@@ -17,9 +17,9 @@ sources:
 household_kinds: [place]
 
 apps:
-  uber: {package: com.ubercab, words: [uber, उबर], auto: Uber Auto, mini: Uber Go}
-  ola: {package: com.olacabs.customer, words: [ola, ओला], auto: Ola Auto, mini: Ola Mini}
-  rapido: {package: com.rapido.passenger, words: [rapido, रैपिडो], auto: Rapido Auto, mini: Rapido Cab Economy}
+  uber: {hi: उबर, package: com.ubercab, words: [uber, उबर], auto: Uber Auto, mini: Uber Go}
+  ola: {hi: ओला, package: com.olacabs.customer, words: [ola, ओला], auto: Ola Auto, mini: Ola Mini}
+  rapido: {hi: रैपिडो, package: com.rapido.passenger, words: [rapido, रैपिडो], auto: Rapido Auto, mini: Rapido Cab Economy}
 default_app: uber    # the only ride app on her allowed list
 
 vehicles:   # fare estimate = base + per_km x km (Bengaluru, rough, shown as a +-15% range)
