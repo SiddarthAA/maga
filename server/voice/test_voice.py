@@ -59,7 +59,7 @@ def _fake_stt(script):
 
 async def _run_fake(script):
     async def audio():
-        yield bytes(3200)
+        yield _tone(100)
         await asyncio.sleep(0.3)
     return [(t.final, t.text, t.english) async for t in _fake_stt(script).stream(audio(), "hi-IN", session="test")]
 
@@ -112,8 +112,10 @@ def _pool_stt(pairs: list[tuple[list, list]], fallback=True):
 
 async def _utterances(stt, n, gap=0.3):
     async def audio():
+        yield bytes(3200 * 5)          # silence alone never opens a session
+        await asyncio.sleep(gap)
         for _ in range(n):
-            yield bytes(3200)
+            yield _tone(100)
             await asyncio.sleep(gap)
     return [(t.text, t.english) async for t in stt.stream(audio(), "hi-IN", session="test") if t.final]
 
@@ -127,7 +129,7 @@ def test_sessions():
     # one session per utterance: 3 utterances open 3 pairs (+1 spare kept ready)
     stt, opened = _pool_stt([ok])
     assert asyncio.run(_utterances(stt, 3)) == [("रवि को फ़ोन लगाओ।", "Call Ravi.")] * 3
-    assert opened["translate"] >= 3, opened
+    assert 3 <= opened["translate"] <= 4, opened  # 3 utterances + the spare kept ready; none for the silence
     # Sarvam's 1800 s cap mid-utterance: reconnect and replay, no failover
     stt, _ = _pool_stt([([cap], [cap]), ok])
     assert asyncio.run(_utterances(stt, 1)) == [("रवि को फ़ोन लगाओ।", "Call Ravi.")]

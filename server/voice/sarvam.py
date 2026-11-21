@@ -189,10 +189,13 @@ class SarvamSTT:
         task = asyncio.create_task(reader())
         try:
             while not state["eof"]:
-                c = await src.get()      # no socket while she's silent: wait for the next utterance's first audio
+                c = await src.get()      # no socket while she's silent: wait for the next utterance's first voice
                 if c is None:
                     break
                 turn.extend(c)
+                if peak(c) < LOUD // 2:  # silence or room noise: keep the last second as pre-roll and wait
+                    del turn[:-32000]
+                    continue
                 state["cut"] = 0
                 via = "sarvam"
                 if time.monotonic() < self._breaker_until:
