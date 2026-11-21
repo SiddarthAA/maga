@@ -198,6 +198,22 @@ DO_ON_PHONE = re.compile(r"\b(open|close|turn (on|off)|switch (on|off)|enable|di
 PHONE_WORDS = re.compile(r"\b(phone|mobile|screen|app|button|setting)s?\b|फ़ोन|फोन|मोबाइल|स्क्रीन", re.I)
 
 
+# "What is this / which medicine is this / read this": she wants Maga to look, so the camera opens at once. On the Pixel the
+# fast model answered "please show me a photo" in words and only opened the camera on her next turn.
+LOOK = re.compile(r"\bwhat('?s| is) (this|that|it)\b|\bwhich (medicine|tablet|pill|medication) is (this|it)\b|"
+                  r"\bread (this|it)\b|\bwhat does (this|it) say\b|\blook at (this|it)\b|\bcan you see (this|it)\b|"
+                  r"(ये|यह|इस|इसमें|ये वाली) ?(क्या|कौन)|कौन ?सी (दवा|दवाई|गोली|tablet)|(ये|यह|इसे) पढ़|पढ़ (के|कर) (सुनाओ|बताओ)|"
+                  r"क्या लिखा (है|हुआ)|\b(ye|yeh|ise) (kya|kaun)\b|\bkaun ?si (dawa|dawai|davai|goli)\b|\b(ye|yeh|ise) padh", re.I)
+MEDICINE = re.compile(r"medicine|tablet|pill|medication|strip|दवा|दवाई|गोली|dawa|dawai|davai|goli", re.I)
+CAMERA_NOTE = ("This is the picture from her camera. Tell her simply what it is. If it is a medicine, say its name and what it is "
+               "usually for, and what her memory notes say about it; never a dose. If it isn't what she asked about, say so kindly.")
+
+
+def wants_look(turn: Turn) -> bool:
+    text = f"{turn.text}\n{turn.native}"
+    return bool(LOOK.search(text)) and not HOWTO.search(text)
+
+
 def phone_task(turn: Turn) -> tuple[str | None] | None:
     """(target package or None,) if this is a how-to / do-it about the phone itself, else None."""
     text = f"{turn.text}\n{turn.native}"
@@ -399,7 +415,19 @@ class LLMBrain:
                 call = ToolCall(_id(), "alert_family", {"severity": "critical", "summary": f"Emergency: she said \"{turn.native or turn.text}\" ({verdict.reason})"})
                 yield call
                 await self._wait(call)
-            if mode in ("instruct", "auto") and verdict.risk == "safe" and (task := phone_task(turn)):
+            if verdict.risk == "safe" and wants_look(turn):  # rule route: open the camera now, then the strong model looks
+                yield (line := lines["camera_medicine" if MEDICINE.search(f"{turn.text} {turn.native}") else "camera"])
+                said += line
+                call = ToolCall(_id(), "open_camera_and_capture", {"purpose": turn.text})
+                yield call
+                did.append(call.name)
+                r = await self._wait(call)
+                if not (img := r.data.get("jpeg_b64") if r.ok else None):
+                    yield lines["camera_failed"]
+                    return
+                msgs[-1]["content"] = msgs[-1]["content"] + [{"image": img}, {"text": CAMERA_NOTE}]
+                strong = True  # falls through to the normal loop, on the strong model, with the picture attached
+            elif mode in ("instruct", "auto") and verdict.risk == "safe" and (task := phone_task(turn)):
                 did.append("guide" if mode == "instruct" else "ui_task")  # rule route, like the call gate: no LLM decides
                 loop = self._instruct if mode == "instruct" else self._auto
                 async for x in loop(turn, turn.text, p, {}, task[0]):
@@ -466,9 +494,7 @@ class LLMBrain:
                     parts.append({"tool_result": (c.id, json.dumps({"ok": r.ok, **data}, ensure_ascii=False)[:4000])})
                     if img:  # the strong model looks at the picture
                         strong = True
-                        parts += [{"image": img}, {"text": "This is the picture from her camera. Tell her simply what it is. "
-                                                           "If it is a medicine, say its name and what it is usually for, and what her "
-                                                           "memory notes say about it; never a dose."}]
+                        parts += [{"image": img}, {"text": CAMERA_NOTE}]
                 msgs.append({"role": "user", "content": parts})
                 names = {c.name for c in calls}
                 if names <= NO_FOLLOWUP or (text.strip() and names <= NO_FOLLOWUP | QUIET):

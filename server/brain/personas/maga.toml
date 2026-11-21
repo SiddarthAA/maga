@@ -54,6 +54,9 @@ app_blocked = "अम्मा, {app} खोलने की इजाज़त 
 app_failed = "माफ़ कीजिए अम्मा, {app} अभी नहीं खुल पाया।"
 unclear = "अम्मा, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।"
 guide_done = "हो गया अम्मा, शाबाश!"
+camera_medicine = "ठीक है अम्मा, camera खोलता हूँ, दवाई सामने रखिए।"
+camera = "ठीक है अम्मा, camera खोलता हूँ, जो दिखाना है वो सामने रखिए।"
+camera_failed = "माफ़ कीजिए अम्मा, photo नहीं आ पाई। एक बार फिर से पूछिए।"
 
 [lines.en-IN]
 handover = "Amma, this part is about money or a PIN, so please do it yourself. I've shown you the button."
@@ -73,3 +76,6 @@ app_blocked = "Amma, the family has kept {app} switched off for now. Please ask 
 app_failed = "Sorry Amma, I couldn't open {app} just now."
 unclear = "Amma, I can't see this clearly, let's try once more."
 guide_done = "That's it, Amma. Well done!"
+camera_medicine = "Okay Amma, I'm opening the camera. Hold the medicine in front of it."
+camera = "Okay Amma, I'm opening the camera. Hold it in front of it."
+camera_failed = "Sorry Amma, the photo didn't come through. Please ask me once more."

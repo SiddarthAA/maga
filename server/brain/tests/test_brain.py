@@ -317,3 +317,30 @@ def test_guide_never_ends_silently(monkeypatch):
     # [POINT:none] with no words -> one 'can't see' line and one more look, then it points; [DONE] alone -> a closing line
     assert "अम्मा, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।" in seq and "highlight" in seq, seq
     assert seq[-1] == "हो गया अम्मा, शाबाश!", seq
+
+
+def test_what_is_this_opens_camera_first(monkeypatch):
+    def fn(model, tools, force, msgs):
+        assert model == "strong", "no words-only fast reply before the camera"
+        assert any("image" in part for part in msgs[-1]["content"])
+        yield "अम्मा, यह Bisleri पानी की बोतल है, दवाई नहीं।"
+    scripted(monkeypatch, fn)
+    dev = lambda c: ToolResult(c.id, True, {"jpeg_b64": "/9j/AA=="} if c.name == "open_camera_and_capture" else {})
+    t = Turn("maga", "amma", "s1", "Which medicine is this?", "hi-IN", 0, "यह कौन सी दवाई है?")
+    b = brain()
+
+    async def go(turn, device):
+        out = []
+        async for x in b.respond(turn, ContextPack(), "instruct", Verdict("safe")):
+            out.append(x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", device(x))
+        return out
+    out = asyncio.run(go(t, dev))
+    assert [x.name if isinstance(x, ToolCall) else x for x in out] == [
+        "ठीक है अम्मा, camera खोलता हूँ, दवाई सामने रखिए।", "open_camera_and_capture", "अम्मा, यह Bisleri पानी की बोतल है, दवाई नहीं।"], out
+    out = asyncio.run(go(t, lambda c: ToolResult(c.id, False, {"error": "timeout"})))  # no picture: say so, no model call
+    assert out[-1] == "माफ़ कीजिए अम्मा, photo नहीं आ पाई। एक बार फिर से पूछिए।"
+    look = lambda text, native="": B.wants_look(Turn("maga", "amma", "s", text, "hi-IN", 0, native))
+    assert look("What is this?") and look("x", "ये पढ़ो") and look("x", "ye kya hai") and look("Read this for me")
+    assert not look("How do I read this message?") and not look("Call Ravi") and not look("What is the time?")
