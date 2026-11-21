@@ -13,7 +13,7 @@ import logging
 import os
 import time
 import uuid
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from time import perf_counter
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -32,6 +32,7 @@ DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
 LOUD = 800  # peak amplitude that counts as her voice (for ttfa's start point)
+WARM_EVERY_S = 60  # while a session is open, keep OpenAI's connection + prompt cache and Sarvam's TLS warm
 EPISODE_IDLE_S = 90  # a conversation ends after this much quiet (or on disconnect); then it becomes an episode
 
 # ponytail: canned per-language lines, addressed to "amma"; move into the persona pack if a second tenant needs them
@@ -54,6 +55,39 @@ def accepted(fn, **kw) -> dict:
     return {k: v for k, v in kw.items() if k in params}
 
 
+# --- warm-up: the first turn after a quiet spell shouldn't pay for cold connections ---------------
+
+LIVE = {"sessions": 0, "warmed": 0.0}
+
+
+async def warm(v, engine: bool = True):
+    """One throwaway brain turn (imports, TLS, OpenAI prompt cache for the persona prefix, both models),
+    Sarvam TLS + cached acks, and the embedder. Never raises."""
+    LIVE["warmed"] = time.time()
+    t = perf_counter()
+    try:
+        if engine:
+            await v.engine.retrieve("maga", "amma", "hello", 100)
+        if hasattr(v.tts, "warm"):
+            await v.tts.warm("hi-IN")
+        turn = Turn(tenant="maga", user="amma", session="warmup", text="Hello", lang="hi-IN", ts=time.time(), native="नमस्ते")
+        async with aclosing(v.brain.respond(turn, ContextPack(), "instruct", Verdict("safe"))) as it:
+            async for x in it:
+                if isinstance(x, ToolCall):
+                    break
+        getattr(v.brain, "history", {}).pop("warmup", None)
+        mark("warmup", "warm", (perf_counter() - t) * 1000)
+    except Exception:
+        log.exception("warm-up failed; next turn may be slower")
+
+
+async def keep_warm(v):
+    while True:
+        await asyncio.sleep(WARM_EVERY_S / 2)
+        if LIVE["sessions"] and time.time() - LIVE["warmed"] >= WARM_EVERY_S:
+            await warm(v, engine=False)
+
+
 def peak(pcm: bytes) -> int:
     a = array.array("h", pcm[: len(pcm) & ~1])
     return max(max(a), -min(a)) if a else 0
@@ -67,7 +101,7 @@ class Session:
         self.lang, self.mode = u.get("lang", "hi-IN"), u.get("mode", "instruct")
         self.voice = str(store.settings(tenant, user).get("voice", ""))
         self.audio: asyncio.Queue[bytes | None] = asyncio.Queue()
-        self.pending: dict[str, asyncio.Future] = {}
+        self.pending: dict[str, tuple[str, asyncio.Future]] = {}  # tool call id -> (tool name, result)
         self.turn_task: asyncio.Task | None = None
         self.tasks: set[asyncio.Task] = set()
         self.history: list[str] = []
@@ -108,6 +142,9 @@ class Session:
         else:
             await self.on_frame(first)
         log.info("session %s %s/%s mode=%s lang=%s", self.id, self.tenant, self.user, self.mode, self.lang)
+        LIVE["sessions"] += 1
+        if time.time() - LIVE["warmed"] >= WARM_EVERY_S:  # she just opened the app: warm while she starts talking
+            self.spawn(warm(self.v, engine=False))
         self.spawn(self.listen())
         await self.state("listening")
         try:
@@ -119,6 +156,7 @@ class Session:
         except WebSocketDisconnect:
             pass
         finally:
+            LIVE["sessions"] -= 1
             for t in [*self.tasks, self.turn_task]:
                 if t:
                     t.cancel()
@@ -163,12 +201,18 @@ class Session:
                 self.turn_task.cancel()
                 await self.state("listening")
         elif t in ("tool_result", "screen", "image"):
-            fut = self.pending.get(msg.get("id"))
+            _, fut = self.pending.get(msg.get("id"), (None, None))
             if fut and not fut.done():
                 if t == "tool_result":
                     fut.set_result(ToolResult(msg["id"], bool(msg.get("ok")), msg.get("data") or {}))
                 else:
                     fut.set_result(ToolResult(msg["id"], True, {k: v for k, v in msg.items() if k not in ("type", "id")}))
+        elif t == "ui_event":  # app-side pointer events: settle a pending highlight early
+            ev = msg.get("event")
+            if ev in ("tapped", "tapped_other", "target_gone"):
+                for cid, (name, fut) in list(self.pending.items()):
+                    if name == "highlight" and not fut.done():
+                        fut.set_result(ToolResult(cid, ev == "tapped", {"tapped": ev == "tapped", "event": ev}))
         elif t == "notification":
             self.spawn(self.on_notification(msg))
         elif t == "start":
@@ -256,6 +300,7 @@ class Session:
                     native=tr.text, lang=self.lang, ts=time.time())
         self.history.append(f"{self.user}: {turn.text}")
         self.alerted, self.replied = False, False
+        LIVE["warmed"] = time.time()  # a real turn warms everything too
         await self.state("thinking")
         if ACK_AFTER_S and hasattr(self.v.tts, "ack"):
             self.spawn(self.ack_later())
@@ -363,7 +408,7 @@ class Session:
             return ToolResult(call.id, False, {"error": "blocked by family settings", "allowed_apps": allowed})
         if call.name in DEVICE_TOOLS or call.name == "confirm":
             fut = asyncio.get_running_loop().create_future()
-            self.pending[call.id] = fut
+            self.pending[call.id] = (call.name, fut)
             try:
                 if call.name == "confirm":  # ask out loud, then on screen
                     await self.say(a.get("question", ""))

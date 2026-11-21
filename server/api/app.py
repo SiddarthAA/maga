@@ -5,6 +5,7 @@ Run: cd server && uv run uvicorn api.app:app --port 8700 --env-file ../.env
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ValidationError
 
 from . import store, stubs
-from .session import Session
+from .session import Session, keep_warm, warm
 
 log = logging.getLogger("api")
 
@@ -88,20 +89,27 @@ async def remember(table: str, row: dict):
         log.exception("context write failed for %s:%s", table, row["id"])
 
 
-async def warm(v):
-    """Load the embedder and pre-synthesize the 'haan maa' acks so the first turn isn't the slow one."""
+
+async def forget(table: str, row: dict):
+    """Deleted row -> the engine stops returning it: engine.forget if it has one, else a superseding tombstone write."""
+    kind, e = KINDS[table][0], app.state.v.engine
     try:
-        await v.engine.retrieve("maga", "amma", "hello", 100)
-        if hasattr(v.tts, "warm"):
-            await v.tts.warm("hi-IN")  # disk-cached after the first run
+        if hasattr(e, "forget"):
+            r = e.forget(row["tenant"], row["user"], kind, row["id"])
+            if inspect.isawaitable(r):
+                await r
+        else:
+            what = row.get("name") or row.get("title")
+            await e.write(row["tenant"], row["user"], f"{what} was removed from {row['user']}'s {table}.", kind,
+                          {"id": row["id"], "deleted": True})
     except Exception:
-        log.exception("warm-up failed; first turn will be slower")
+        log.exception("context forget failed for %s:%s", table, row["id"])
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.v = stubs.load()
-    app.state.warm = asyncio.create_task(warm(app.state.v))
+    app.state.warm = [asyncio.create_task(warm(app.state.v)), asyncio.create_task(keep_warm(app.state.v))]
     for table, i in store.init():
         await remember(table, store.one(f"select * from {table} where id=?", i))
     yield
@@ -200,9 +208,10 @@ def _patch(table, tenant, user, i, patch: dict, bg: BackgroundTasks):
     return row
 
 
-def _delete(table, tenant, user, i):
-    if not store.delete(table, tenant=tenant, user=user, id=i):
-        raise HTTPException(404, f"{KINDS[table][0]} not found")
+def _delete(table, tenant, user, i, bg: BackgroundTasks):
+    row = _get(table, tenant, user, i)
+    store.delete(table, tenant=tenant, user=user, id=i)
+    bg.add_task(forget, table, row)
     return {"ok": True}
 
 
@@ -231,8 +240,8 @@ def patch_person(tenant: str, user: str, pid: int, bg: BackgroundTasks, patch: d
 
 
 @app.delete(P + "/{pid}")
-def delete_person(tenant: str, user: str, pid: int):
-    return _delete("people", tenant, user, pid)
+def delete_person(tenant: str, user: str, pid: int, bg: BackgroundTasks):
+    return _delete("people", tenant, user, pid, bg)
 
 
 @app.get(R)
@@ -256,8 +265,8 @@ def patch_routine(tenant: str, user: str, rid: int, bg: BackgroundTasks, patch: 
 
 
 @app.delete(R + "/{rid}")
-def delete_routine(tenant: str, user: str, rid: int):
-    return _delete("routines", tenant, user, rid)
+def delete_routine(tenant: str, user: str, rid: int, bg: BackgroundTasks):
+    return _delete("routines", tenant, user, rid, bg)
 
 
 # --- settings, consent, alerts -------------------------------------------------

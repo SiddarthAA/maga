@@ -142,3 +142,20 @@ def test_slow_reply_gets_an_ack_first(client, monkeypatch):
     kinds = [(k, m) if k == "bytes" else k for k, m in out]
     i = kinds.index("audio_start")
     assert kinds[i:i + 3] == ["audio_start", ("bytes", 20), "audio_end"] and kinds.index("say") > i
+
+
+def test_ui_event_tap_settles_highlight(client, monkeypatch):
+    seen = {}
+
+    async def respond(self, turn, context, mode, verdict):
+        yield stubs.ToolCall(id="h1", name="highlight", args={"node_id": 3, "hint": "green button"})
+        seen["result"] = self.results.pop("h1", None)
+        yield "shabaash"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        frames(ws, lambda k, m: k == "tool")
+        ws.send_json({"type": "ui_event", "event": "tapped", "node_id": 3, "app": "x"})
+        frames(ws, done)
+    assert seen["result"].ok and seen["result"].data["tapped"] is True

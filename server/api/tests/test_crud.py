@@ -18,6 +18,7 @@ def test_seed_and_people_crud_feeds_context(client):
     assert last[3] == "person" and "Meena is amma's daughter" in last[2] and "+91 1" in last[2]
     assert client.patch(f"{B}/users/amma/people/{p['id']}", json={"aliases": "x"}).status_code == 422
     assert client.delete(f"{B}/users/amma/people/{p['id']}").json()["ok"]
+    assert engine.written[-1][3:] == ("person", {"id": p["id"], "deleted": True})  # tombstone supersedes the fact
     assert client.get(f"{B}/users/amma/people/{p['id']}").status_code == 404
 
 
