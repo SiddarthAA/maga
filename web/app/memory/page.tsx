@@ -1,8 +1,8 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { MoreHorizontal, Plus } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { api, clock, dayName, useParents } from "@/lib/maga";
+import { api, clock, dayName, pronoun, useParents } from "@/lib/maga";
 import { PageTitle, ParentTabs } from "../ui";
 
 type D = Record<string, unknown>;
@@ -19,17 +19,18 @@ const SECTIONS: Record<string, Section> = {
   medications: { key: "medications", list: "profile/medications", item: "profile/medications", line: (d) => [`${s(d.name)} ${s(d.dose)}`, cap(join(s(d.times) && `at ${s(d.times)}`, d.food, d.purpose && `for ${s(d.purpose)}`))] },
   conditions: { key: "conditions", list: "profile/conditions", item: "profile/conditions", line: (d) => [cap(s(d.name)), s(d.notes)] },
   doctors: { key: "doctors", list: "profile/doctors", item: "profile/doctors", line: (d) => [s(d.name), cap(join(d.speciality, d.clinic, d.phone))] },
+  places: { key: "places", list: "profile/places", item: "profile/places", line: (d) => [s(d.name), cap(join(d.address, s(d.aliases) && `also called ${s(d.aliases)}`, d.notes))] },
   routines: { key: "routines", list: "routines", item: "routines", flat: true, line: (d) => [s(d.title), cap(join(d.schedule, d.details))] },
   preferences: { key: "preferences", list: "profile/preferences", item: "profile/preferences", line: (d) => [cap(s(d.text)), ""] },
   memory: { key: "memory", list: "memory?limit=80", item: "memory", flat: true, readonly: true, line: (d) => [s(d.text), d.ts ? `${dayName(Number(d.ts))}, ${clock(Number(d.ts))}` : ""] },
 };
 const GROUPS: [string, string[]][] = [
   ["People", ["people", "relations"]], ["Medicines", ["medications"]], ["Health", ["conditions", "doctors"]],
-  ["Routines and likes", ["routines", "preferences"]], ["Recent memories", ["memory"]],
+  ["Places she goes", ["places"]], ["Routines and likes", ["routines", "preferences"]], ["Recent memories", ["memory"]],
 ];
 const HIDDEN = new Set(["id", "tenant", "user", "spoken"]);
 // the engine mirrors profile rows and keeps whole conversations; those live in their own sections
-const SKIP_MEMORY = new Set(["person", "relation", "medication", "condition", "doctor", "routine", "preference", "episode"]);
+const SKIP_MEMORY = new Set(["person", "relation", "medication", "condition", "doctor", "routine", "preference", "place", "episode"]);
 
 function Row({ sec, base, it, onChange }: { sec: Section; base: string; it: Item; onChange: () => void }) {
   const [editing, setEditing] = useState(false);
@@ -64,6 +65,28 @@ function Row({ sec, base, it, onChange }: { sec: Section; base: string; it: Item
   );
 }
 
+/** Add a place she goes (Rides uses these to find 'the temple' or 'Dr. Sharma's clinic'). */
+function AddPlace({ base, onAdded }: { base: string; onAdded: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ name: "", address: "", aliases: "" });
+  const [err, setErr] = useState("");
+  const save = async () => {
+    const ok = await api(`${base}/profile/places`, "POST", { name: f.name.trim(), address: f.address.trim(), aliases: f.aliases.split(",").map((a) => a.trim()).filter(Boolean) });
+    if (!ok) { setErr("Couldn't save the place. The backend may not have places yet; try again once it does."); return; }
+    setF({ name: "", address: "", aliases: "" }); setErr(""); setOpen(false); onAdded();
+  };
+  if (!open) return <button className="btn-quiet mt-3" onClick={() => setOpen(true)}><Plus className="size-4" aria-hidden />Add a place</button>;
+  return (
+    <form className="mt-3 grid gap-3 rounded-xl bg-secondary p-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save(); }}>
+      <label className="field"><span>Place</span><input className="input" autoFocus value={f.name} placeholder="Temple" onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+      <label className="field"><span>Also called</span><input className="input" value={f.aliases} placeholder="mandir, मंदिर" onChange={(e) => setF({ ...f, aliases: e.target.value })} /></label>
+      <label className="field sm:col-span-2"><span>Address</span><input className="input" value={f.address} placeholder="Hanuman Mandir, 4th Cross, Jayanagar" onChange={(e) => setF({ ...f, address: e.target.value })} /></label>
+      {err && <p role="alert" className="text-[15px] text-bad sm:col-span-2">{err}</p>}
+      <div className="flex gap-2 sm:col-span-2"><button className="btn-primary" disabled={!f.name.trim()}>Save place</button><button type="button" className="btn-quiet" onClick={() => setOpen(false)}>Cancel</button></div>
+    </form>
+  );
+}
+
 export default function Memory() {
   const { parent } = useParents();
   const [items, setItems] = useState<Record<string, Item[] | null>>({});
@@ -89,10 +112,11 @@ export default function Memory() {
           const loading = keys.some((k) => items[k] === undefined);
           return (
             <section key={title} className="panel mb-6 break-inside-avoid p-5 sm:p-6" aria-labelledby={`g-${title}`}>
-              <h2 id={`g-${title}`} className="font-display text-[20px] font-semibold">{title}</h2>
-              {loading ? <p className="mt-3 text-muted-foreground">Reading…</p> : rows.length === 0 ? <p className="mt-3 text-muted-foreground">Nothing here yet.</p> : (
+              <h2 id={`g-${title}`} className="font-display text-[20px] font-semibold">{parent ? title.replace(" she ", ` ${pronoun(parent).she} `) : title}</h2>
+              {loading ? <p className="mt-3 text-muted-foreground">Reading…</p> : rows.length === 0 ? <p className="mt-3 text-muted-foreground">{keys.includes("places") ? `No places yet. Add the temple or the doctor's clinic, and Maga can book a ride there.` : "Nothing here yet."}</p> : (
                 <ul className="rows mt-2">{rows.map(({ sec, it }) => <Row key={`${sec.key}-${it.id}`} sec={sec} base={base} it={it} onChange={load} />)}</ul>
               )}
+              {keys.includes("places") && base && <AddPlace base={base} onAdded={load} />}
             </section>
           );
         })}

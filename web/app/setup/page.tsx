@@ -8,9 +8,11 @@ import { PageTitle } from "../ui";
 
 type MedIn = { name: string; dose: string; time: string; food: string; purpose: string };
 type PersonIn = { name: string; relation: string; phone: string };
+type PlaceIn = { name: string; address: string; aliases: string };
 type Pair = { code: string; expires_at?: number; qr_payload: string; placeholder?: boolean };
 
-const STEPS = ["Who", "Language and mode", "Medicines", "Family", "Pair phone"];
+const STEPS = ["Who", "Language and mode", "Medicines", "Family", "Places", "Pair phone"];
+const PAIR = STEPS.length - 1;
 const LANGS = [["hi-IN", "हिन्दी", "Hindi"], ["en-IN", "English", "English"], ["kn-IN", "ಕನ್ನಡ", "Kannada"]];
 const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "parent";
 
@@ -60,6 +62,7 @@ export default function Setup() {
   const [mode, setMode] = useState<"instruct" | "auto">("instruct");
   const [meds, setMeds] = useState<MedIn[]>([{ name: "", dose: "", time: "08:00", food: "after breakfast", purpose: "" }]);
   const [people, setPeople] = useState<PersonIn[]>([{ name: "Siddarth", relation: "son", phone: "" }]);
+  const [places, setPlaces] = useState<PlaceIn[]>([{ name: "", address: "", aliases: "" }]);
   const [paired, setPaired] = useState<{ id: string; name: string; direct?: boolean } | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -74,15 +77,17 @@ export default function Setup() {
     await Promise.all([
       ...meds.filter((m) => m.name.trim()).map((m) => api(`/users/${id}/profile/medications`, "POST", { name: m.name, dose: m.dose, times: [m.time], food: m.food, purpose: m.purpose })),
       ...people.filter((p) => p.name.trim()).map((p) => api(`/users/${id}/people`, "POST", p)),
+      // places are optional; the route may not exist yet on an older backend, which just skips them
+      ...places.filter((p) => p.name.trim()).map((p) => api(`/users/${id}/profile/places`, "POST", { name: p.name, address: p.address, aliases: p.aliases.split(",").map((a) => a.trim()).filter(Boolean) })),
     ]);
-    setSaving(false); setPaired({ id, name }); setStep(4);
+    setSaving(false); setPaired({ id, name }); setStep(PAIR);
   };
 
   return (
     <>
       {paired?.direct ? <PageTitle title={`Pairing ${paired.name}'s phone`} lede={`${paired.name} is already set up. One scan connects the phone.`} /> : <>
-      <PageTitle title="Set up a parent" lede="Four short steps, then one scan on their phone. You can change everything later." />
-      <ol className="mb-6 grid grid-cols-5 gap-2" aria-label="Steps">
+      <PageTitle title="Set up a parent" lede="A few short steps, then one scan on their phone. You can change everything later." />
+      <ol className="mb-6 grid grid-cols-6 gap-2" aria-label="Steps">
         {STEPS.map((s, i) => (
           <li key={s} aria-current={i === step ? "step" : undefined} className="min-w-0">
             <div className={cn("h-1 rounded-full", i <= step ? "bg-highlight" : "bg-border")} />
@@ -95,11 +100,11 @@ export default function Setup() {
       </ol></>}
       {step === 0 && !paired && !!parents?.length && (
         <p className="mb-4 text-[15px] text-muted-foreground">Already set up: {parents.map((p, i) => (
-          <span key={p.id}>{i > 0 && ", "}<button className="font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground" onClick={() => { setPaired({ id: p.id, name: p.name, direct: true }); setStep(4); }}>pair {p.name}&apos;s phone</button></span>
+          <span key={p.id}>{i > 0 && ", "}<button className="font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground" onClick={() => { setPaired({ id: p.id, name: p.name, direct: true }); setStep(PAIR); }}>pair {p.name}&apos;s phone</button></span>
         ))}.</p>
       )}
-      {step < 4 && (
-        <form className="panel p-6 sm:p-8" onSubmit={(e) => { e.preventDefault(); if (step === 3) finish(); else setStep(step + 1); }}>
+      {step < PAIR && (
+        <form className="panel p-6 sm:p-8" onSubmit={(e) => { e.preventDefault(); if (step === PAIR - 1) finish(); else setStep(step + 1); }}>
           {step === 0 && <div className="max-w-[420px]">
             <h2 className="font-display text-[25px] font-semibold">What does the family call them?</h2>
             <p className="mt-1 text-muted-foreground">Maga uses this name when it talks to you about them.</p>
@@ -140,14 +145,27 @@ export default function Setup() {
               </div>))}</div>
             <button type="button" className="btn-quiet mt-4" onClick={() => setPeople([...people, { name: "", relation: "", phone: "" }])}><Plus className="size-4" />Add a person</button>
           </div>}
+          {step === 4 && <div>
+            <h2 className="font-display text-[25px] font-semibold">Where does {who} go? <span className="font-sans text-[15px] font-normal text-muted-foreground">Optional</span></h2>
+            <p className="mt-1 text-muted-foreground">So that &lsquo;take me to the temple&rsquo; or &lsquo;book a cab to the doctor&rsquo; knows where to go.</p>
+            <div className="mt-5 space-y-3">{places.map((p, i) => (
+              <div key={i} className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_1.6fr_1fr_auto]">
+                {(["name", "address", "aliases"] as const).map((k) => (
+                  <label key={k} className="field"><span>{{ name: "Place", address: "Address", aliases: "Also called" }[k]}</span>
+                    <input className="input" value={p[k]} placeholder={{ name: "Temple", address: "Hanuman Mandir, 4th Cross, Jayanagar", aliases: "mandir, मंदिर" }[k]} onChange={(e) => setPlaces(places.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)))} /></label>
+                ))}
+                <button type="button" className="grid size-11 place-items-center rounded-xl text-muted-foreground hover:bg-secondary" aria-label="Remove place" onClick={() => setPlaces(places.filter((_, j) => j !== i))}><X className="size-4" /></button>
+              </div>))}</div>
+            <button type="button" className="btn-quiet mt-4" onClick={() => setPlaces([...places, { name: "", address: "", aliases: "" }])}><Plus className="size-4" />Add a place</button>
+          </div>}
           {error && <p role="alert" className="mt-4 text-bad">{error}</p>}
           <div className="mt-8 flex flex-wrap items-center gap-3 border-t border-border pt-5">
-            <button className="btn-primary" disabled={(step === 0 && !name.trim()) || saving}>{step === 3 ? (saving ? "Saving…" : `Save and pair ${who}'s phone`) : "Continue"}</button>
+            <button className="btn-primary" disabled={(step === 0 && !name.trim()) || saving}>{step === PAIR - 1 ? (saving ? "Saving…" : `Save and pair ${who}'s phone`) : "Continue"}</button>
             {step > 0 && <button type="button" className="btn-quiet" onClick={() => setStep(step - 1)}>Back</button>}
           </div>
         </form>
       )}
-      {step === 4 && paired && <>
+      {step === PAIR && paired && <>
         <PairPanel id={paired.id} name={paired.name} />
         <button className="btn-quiet mt-4" onClick={() => { setPaired(null); setStep(0); setName(""); }}>Set up someone else</button>
       </>}
