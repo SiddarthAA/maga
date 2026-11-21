@@ -30,4 +30,7 @@ def make_tts():
     if p == "aws":
         from .aws import AwsTTS
         return AwsTTS()
+    if p == "elevenlabs":
+        from .eleven import ElevenTTS
+        return ElevenTTS()
     raise ValueError(f"unknown TTS_PROVIDER {p!r}")

@@ -91,3 +91,22 @@ Every failover logs a `stt_failover` stage with the error.
 
 - Sarvam has `voice_cloning` and `voice_cloning_streaming` clients in the SDK (Instant Voice Cloning, ₹2 per 1,000 chars, beta): a short reference clip gives a voice id. This is the natural next step for 'the son's voice', with consent (DECISIONS #10 says only after the core works).
 - Speech-to-speech (OpenAI Realtime, Gemini Live) would collapse STT, brain and TTS into one hop, but it loses the English pivot and the context and guard steps between hops, and Hindi voice quality is weaker than Bulbul's. Not for tonight.
+
+## 6. Per-turn language and ElevenLabs live (DECISIONS 35, 39)
+
+**Language per turn:** the caption socket now runs `mode=codemix` (Hindi in Devanagari, English words in Latin), and each final's `Transcript.lang` comes from the script of its words: `en-IN` if fewer than 20% of the words are Devanagari, else Hindi. `lang='auto'` opens the sockets as hi-IN.
+- I measured Sarvam's own `language_code=auto` first. It took the short Hindi "रवि को फ़ोन लगाओ" for English and returned "Ravi ko phone lagao.", so its detection isn't used.
+- The fixed hi-IN `transcribe` mode, the old caption socket, writes English speech in Devanagari ("प्लीज कॉल रवि एंड टेल हिम…"). Codemix fixes that.
+- Results with lang=auto: two English clips → `en-IN`, Latin captions, English pivot unchanged. Three Hindi/Hinglish clips → `hi-IN`, e.g. "Ravi को phone लगाओ।", "Dr. Sharma के साथ मेरी appointment कब है?".
+- The OpenAI fallback does the same, with `languages=["hi","en"]` on auto, and skips translation for English turns.
+
+**ElevenLabs as a live TTS** (`voice/eleven.py`): set `TTS_PROVIDER=elevenlabs`, `ELEVENLABS_VOICE_ID` (default George; Alice = `Xb7hH8MSUJpSbSDYk0k2`) and `ELEVENLABS_MODEL` (default `eleven_flash_v2_5`). It streams `pcm_16000` clause by clause through the same cache and `normalize_for_tts`, sends `language_code` on flash/turbo, and falls back to Sarvam per clause. Measured on this laptop:
+
+| | value |
+|---|---|
+| First byte per clause, flash_v2_5, George / Alice (API) | **188-208 ms** (Sarvam bulbul: 250-365 ms) |
+| First audio after the first LLM token (fake LLM, 4 chars per 25 ms) | 239-241 ms for a short first clause; ~460 ms when the first clause is a 37-char sentence |
+| First byte per clause, multilingual_v2, George | 277 ms |
+| Cached clause / ack | 0.25-0.33 ms / 0.16 ms |
+| Forced failure (bad voice id) → Sarvam speaks it | 1.4 s cold; `warm()` now also warms the Sarvam fallback |
+| ElevenLabs characters spent testing | 130 (4,505 of 10,000 used in total) |

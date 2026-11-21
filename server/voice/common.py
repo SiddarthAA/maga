@@ -126,7 +126,7 @@ class ClauseTTS:
 
     async def _synth(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
         text = normalize_for_tts(text, lang)
-        path = cache_path(self.name, self.model, voice, lang, self.pace, self.temperature, text)
+        path = cache_path(self.name, self.model, voice, lang, self.cache_key(), text)
         if path.exists():
             yield path.read_bytes()
             return
@@ -146,6 +146,10 @@ class ClauseTTS:
                     yield b
             return
         path.write_bytes(bytes(out))  # only reached when the clause synthesized completely
+
+    def cache_key(self):
+        """Settings that change the sound; part of the cache key."""
+        return f"{self.pace}|{self.temperature}"
 
     async def _api(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
         raise NotImplementedError

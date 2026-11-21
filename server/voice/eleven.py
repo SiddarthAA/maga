@@ -1,0 +1,71 @@
+"""ElevenLabs as a live TTS provider (TTS_PROVIDER=elevenlabs; DECISIONS 39).
+
+Streams raw 16 kHz s16le (`output_format=pcm_16000`) clause by clause through the shared ClauseTTS (cache,
+normalize_for_tts, per-clause failover to Sarvam). Env: ELEVENLABS_VOICE_ID (default George, the son pick on the
+free tier; Alice = Xb7hH8MSUJpSbSDYk0k2 for the daughter; library voices work after a paid top-up),
+ELEVENLABS_MODEL (default eleven_flash_v2_5 for latency; eleven_multilingual_v2 for quality),
+ELEVENLABS_STABILITY / ELEVENLABS_SIMILARITY (voice lab: 0.7 / 0.75 base won for George).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from contextlib import aclosing
+from typing import AsyncIterator
+
+import httpx
+
+from .common import ClauseTTS
+
+GEORGE, ALICE = "JBFqnCBsd6RMkjVDRZzb", "Xb7hH8MSUJpSbSDYk0k2"
+LANG_CODE_MODELS = {"eleven_flash_v2_5", "eleven_turbo_v2_5"}  # models that take language_code (forces Hindi)
+
+
+class ElevenTTS(ClauseTTS):
+    name = "elevenlabs"
+
+    def __init__(self):
+        self.http = httpx.AsyncClient(timeout=30, limits=httpx.Limits(keepalive_expiry=600),
+                                      headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]})
+        self.model = os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5")
+        self.voice = os.environ.get("ELEVENLABS_VOICE_ID", GEORGE)
+        self.settings = {"stability": float(os.environ.get("ELEVENLABS_STABILITY", "0.7")),
+                         "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", "0.75")),
+                         "style": 0.0, "use_speaker_boost": True}
+        if os.environ.get("TTS_FALLBACK", "sarvam") != "none":  # a failed clause is spoken by Sarvam instead
+            from .sarvam import SarvamTTS
+            self.fallback = SarvamTTS()
+
+    def cache_key(self):
+        return json.dumps(self.settings, sort_keys=True)
+
+    async def stream(self, text, lang, voice=None, session="voice"):
+        # the user's saved voice may be a Sarvam name ("rahul_hi_conversational"); only an ElevenLabs id applies here
+        voice = voice if voice and re.fullmatch(r"[A-Za-z0-9]{20}", voice) else None
+        async with aclosing(super().stream(text, lang, voice, session)) as g:  # barge-in closes the HTTP stream too
+            async for b in g:
+                yield b
+
+    async def _api(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
+        body = {"text": text, "model_id": self.model, "voice_settings": self.settings}
+        if self.model in LANG_CODE_MODELS:
+            body["language_code"] = lang.split("-")[0]
+        if self.model.startswith("eleven_v3"):
+            body["voice_settings"] = {"stability": 0.5}
+        carry = b""
+        async with self.http.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream",
+                                    params={"output_format": "pcm_16000"}, json=body) as r:
+            if r.status_code != 200:
+                raise RuntimeError(f"elevenlabs {r.status_code}: {(await r.aread())[:200]!r}")
+            async for b in r.aiter_bytes():
+                b = carry + b
+                b, carry = (b, b"") if len(b) % 2 == 0 else (b[:-1], b[-1:])
+                if b:
+                    yield b
+
+    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None) -> None:
+        await self.http.get("https://api.elevenlabs.io/v1/models")  # opens TLS, spends no characters
+        await super().warm(lang, phrases)
+        if self.fallback:  # so a failover doesn't also pay Sarvam's cold TLS (measured 1.4 s cold)
+            await self.fallback.warm(lang, phrases)
