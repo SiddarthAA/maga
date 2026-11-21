@@ -734,3 +734,97 @@ def test_suggest_line(monkeypatch):
         yield
     monkeypatch.setattr(B.llm, "stream", down)
     assert asyncio.run(B.suggest_line("appa", "temple visit today", "en-IN")) == "Appa, temple visit today?"
+
+
+class FakeRide:
+    def __init__(self, plan, risk="safe", spoken="माँ, मंदिर के लिए Uber Auto देख रहा हूँ, लगभग ₹80 लगेंगे।"):
+        self.r = {"answer": "x", "spoken": spoken, "citations": [], "risk": risk, "plan": plan}
+
+    async def ask(self, name, question, tenant=None, user=None, lang=None):
+        assert name == "ride"
+        return self.r
+
+
+TEMPLE = {"app": "uber", "package": "com.ubercab", "pickup": "current location", "drop": "ISKCON Temple, Rajajinagar", "place": "Temple",
+          "vehicle": "auto", "vehicle_label": "Uber Auto", "est_fare": "₹80", "steps": ["open Uber", "set the drop to ISKCON Temple",
+          "pick Uber Auto", "Stop before Book: ask her and wait for her yes"], "stop_before": "Book"}
+RIDE_ON = ContextPack([ContextItem("Family settings: enabled experts: health, ride.", "settings", "settings", 1.0)])
+CHOOSE = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Uber Auto / 4 min / ₹80"}, {"id": 1, "text": "Uber Go / ₹140"},
+          {"id": 2, "text": "Book Uber Auto", "clickable": True}]}
+TRIP = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Driver: Ramesh Kumar ★4.9"}, {"id": 1, "text": "KA 01 AB 1234"},
+        {"id": 2, "text": "Arriving in 4 min"}]}
+
+
+def _ride_run(monkeypatch, expert, device, text="Call an auto to the temple", native="मंदिर के लिए ऑटो बुला दो", pack=RIDE_ON):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", expert)
+
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            screen = msgs[-1]["content"][0]["text"].split("Screen:")[1]
+            assert "Stop before the final Book" in msgs[-1]["content"][0]["text"]
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "booking", "say": ""} if "Book Uber Auto" in screen
+                           else {"action": "done", "risk": "none", "say": ""})
+        else:
+            raise AssertionError("no conversational LLM for a ride")
+    scripted(monkeypatch, fn)
+    return _go(brain(), text, native, "instruct", pack, device)
+
+
+def test_ride_books_only_on_her_yes(monkeypatch):
+    seen = iter([CHOOSE, TRIP, TRIP, TRIP])
+
+    def dev(c, yes=True):
+        if c.name == "read_screen":
+            return ToolResult(c.id, True, next(seen))
+        return ToolResult(c.id, True, {"confirmed": yes} if c.name == "confirm" else {})
+    out = _ride_run(monkeypatch, FakeRide(TEMPLE), dev)
+    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    assert seq[0] == "माँ, मंदिर के लिए उबर ऑटो देख रहा हूँ, लगभग ₹80 लगेंगे।" and seq[1] == "open_app", seq  # one calm line first
+    confirm = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm")
+    assert confirm.args["question"] == "माँ, उबर ऑटो बुक कर दूँ? लगभग ₹80 लगेंगे।"
+    book = [x for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    assert book and book[0].args["node_id"] == 2 and seq.index("confirm") < seq.index("ui_action")  # Book only after her yes
+    alert = next(x for x in out if isinstance(x, ToolCall) and x.name == "alert_family")
+    assert "KA 01 AB 1234" in alert.args["summary"] and "Ramesh Kumar" in alert.args["summary"] and alert.args["severity"] == "info"
+    assert seq[-1].startswith("बुक हो गया, माँ।") and "नंबर" in seq[-1]
+    # she says no: no Book tap, no trip alert
+    seen = iter([CHOOSE, TRIP])
+    out = _ride_run(monkeypatch, FakeRide(TEMPLE), lambda c: dev(c, yes=False))
+    assert "ui_action" not in names(out) and "alert_family" not in names(out) and out[-1] == "ठीक है माँ, मैंने रोक दिया।"
+
+
+def test_ride_without_the_app_never_fakes_it(monkeypatch):
+    dev = lambda c: ToolResult(c.id, False, {"error": "not installed"}) if c.name == "open_app" else \
+        ToolResult(c.id, True, {"confirmed": True} if c.name == "confirm" else {})
+    out = _ride_run(monkeypatch, FakeRide(TEMPLE), dev)
+    assert names(out) == ["say", "open_app", "confirm", "call_contact"], out
+    assert "नहीं है" in out[2].args["question"] and out[3].args == {"name": "Ravi"}  # offers the guardian, books nothing
+
+
+def test_ride_unknown_place_asks_and_night_tells_the_son(monkeypatch):
+    where = FakeRide({**TEMPLE, "drop": None, "place": None, "steps": ["ask her where"]}, risk="caution", spoken="माँ, कहाँ जाना है?")
+    out = _ride_run(monkeypatch, where, lambda c: ToolResult(c.id, True), text="Call a cab", native="गाड़ी बुला दो")
+    assert out == ["माँ, कहाँ जाना है?"]
+    night = FakeRide({**TEMPLE, "vehicle": "mini", "vehicle_label": "Uber Go", "est_fare": "₹160",
+                      "steps": ["after 8 PM: cab, tell Siddarth first", "Stop before Book"]}, risk="caution", spoken="")
+    seen = iter([CHOOSE, CHOOSE])
+    out = _ride_run(monkeypatch, night, lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": False}))
+    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    assert seq[:4] == ["माँ, Temple के लिए उबर Go देख रहा हूँ, लगभग ₹160 लगेंगे।", "माँ, रात हो गई है, इसलिए मैं कैब देख रहा हूँ और रवि को भी बता रहा हूँ।",
+                       "alert_family", "open_app"], seq
+    assert out[2].args["severity"] == "attention"
+
+
+def test_ride_only_when_enabled(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide(TEMPLE))
+
+    def fn(model, tools, force, msgs):
+        yield "ठीक है माँ।"
+    scripted(monkeypatch, fn)
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", ContextPack(), lambda c: ToolResult(c.id, True))
+    assert "open_app" not in names(out)  # ride not enabled: no ride flow
+    assert B.wants_ride(Turn("maga", "amma", "s", "Take me home", "hi-IN", 0)) and \
+        B.wants_ride(Turn("maga", "amma", "s", "x", "hi-IN", 0, "डॉक्टर साहब के पास जाना है, गाड़ी बुला दो"))
+    assert not B.wants_ride(Turn("maga", "amma", "s", "Where is the nearest temple?", "hi-IN", 0))
