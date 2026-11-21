@@ -608,3 +608,129 @@ def test_generic_play_resumes(monkeypatch):
     # state unknown and nothing resumed -> only then the normal turn searches
     assert asyncio.run(go(ContextPack(), "none")) == ["media_control", "भजन ढूँढ रहा हूँ।", "play_youtube"]
     assert B.generic_play("कोई वीडियो प्ले करो") and B.generic_play("play it again") and not B.generic_play("Play Hanuman Chalisa")
+
+
+class FakeExpertGallery:
+    """experts.ask for youtube / groceries / finance, recording what was asked."""
+    def __init__(self):
+        self.calls = []
+
+    async def ask(self, name, question, tenant=None, user=None, session=None):
+        self.calls.append(name)
+        return {"youtube": {"answer": "Gulab jamun recipe", "videos": [{"video_id": "AbCdEfGhIjK", "title": "Gulab Jamun Recipe | Nisha"}]},
+                "groceries": {"answer": "Open Blinkit, search 'Amul Taaza milk 1L', add 1 to cart, go to checkout."},
+                "finance": {"answer": "You spent Rs 12,450 this month.", "spoken": "माँ, इस महीने बारह हज़ार चार सौ पचास रुपये खर्च हुए।",
+                            "risk": "safe", "citations": ["sms:HDFC"]}}[name]
+
+
+def _go(b, text, native, mode, pack, device):
+    async def go():
+        t = Turn("maga", "amma", "s1", text, "hi-IN", 0, native)
+        out = []
+        async for x in b.respond(t, pack, mode, Verdict("safe")):
+            out.append(x.strip() if isinstance(x, str) else x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", device(x))
+        return out
+    return asyncio.run(go())
+
+
+def test_gallery_experts_route_only_when_enabled(monkeypatch):
+    import sys
+    gallery = FakeExpertGallery()
+    monkeypatch.setitem(sys.modules, "experts", gallery)
+    llm_calls = []
+
+    def fn(model, tools, force, msgs):
+        llm_calls.append(force or model)
+        if force == "act":  # groceries: the auto loop stops at the ₹ checkout button
+            screen = msgs[-1]["content"][0]["text"]
+            assert "Plan: Open Blinkit" in screen
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "none", "say": ""})
+        elif model == "fast" and len(msgs) == 1:
+            yield "ठीक है।"
+    scripted(monkeypatch, fn)
+    on = ContextPack([ContextItem("experts_enabled: health, youtube, groceries, finance", "settings", "settings", 1.0)])
+    ok = lambda c: ToolResult(c.id, True, {"confirmed": False} if c.name == "confirm" else {})
+    # youtube: the expert's exact video, no search
+    out = _go(brain(), "Show me the gulab jamun recipe", "गुलाब जामुन की रेसिपी दिखाओ", "auto", on, ok)
+    yt = [x for x in out if isinstance(x, ToolCall)][0]
+    assert yt.name == "play_youtube" and yt.args["video_id"] == "AbCdEfGhIjK" and out[0] == "अभी लगा रहा हूँ, माँ।"
+    # finance: the expert's spoken line as-is
+    assert _go(brain(), "How much did I spend this month?", "इस महीने कितना खर्च हुआ?", "auto", on, ok)[-1] == \
+        "माँ, इस महीने बारह हज़ार चार सौ पचास रुपये खर्च हुए।"
+    # groceries: plan -> auto loop on Blinkit -> the ₹ button needs her yes (she says no)
+    blinkit = {"app": "com.grofers.customerapp", "nodes": [{"id": 0, "text": "Amul Taaza 1L"}, {"id": 1, "text": "Cart"},
+               {"id": 2, "text": "Pay ₹56", "clickable": True}]}
+    dev = lambda c: ToolResult(c.id, True, blinkit if c.name == "read_screen" else {"confirmed": False} if c.name == "confirm" else {})
+    out = _go(brain(), "Order some milk", "दूध मंगवा दो", "instruct", on, dev)
+    assert out[0].startswith("ठीक है माँ, मैं ऑर्डर तैयार करता हूँ") and "confirm" in names(out) and "ui_action" not in names(out), out
+    assert gallery.calls == ["youtube", "finance", "groceries"]
+    # not enabled (default health only): the normal turn handles it, no expert asked
+    gallery.calls.clear()
+    _go(brain(), "Show me the gulab jamun recipe", "गुलाब जामुन की रेसिपी दिखाओ", "auto", ContextPack(), ok)
+    assert gallery.calls == [] and B.enabled_experts(ContextPack()) == {"health"}
+
+
+def test_youtube_falls_back_to_query(monkeypatch):
+    import sys
+
+    class NoVideo:
+        async def ask(self, name, question, tenant=None, user=None):
+            return {"answer": "no match"}
+    monkeypatch.setitem(sys.modules, "experts", NoVideo())
+    scripted(monkeypatch, lambda *a: iter(()))
+    on = ContextPack([ContextItem("experts_enabled: youtube", "settings", "settings", 1.0)])
+    out = _go(brain(), "Play bhajans", "भजन लगाओ", "auto", on, lambda c: ToolResult(c.id, True))
+    assert out == ["भजन लगा रहा हूँ, माँ।", ToolCall(out[1].id, "play_youtube", {"query": "Play bhajans"})]
+
+
+def test_past_references_and_repeat(monkeypatch):
+    def fn(model, tools, force, msgs):
+        if len(msgs) == 1:
+            yield "हनुमान चालीसा लगा रहा हूँ।"
+            yield ToolCall("y", "play_youtube", {"query": "Hanuman Chalisa"})
+    scripted(monkeypatch, fn)
+    b = brain()
+    played = lambda c: ToolResult(c.id, True, {"video_id": "AETFvQonfV8", "title": "Hanuman Chalisa | Gulshan Kumar"} if c.name == "play_youtube" else {})
+    _go(b, "Play Hanuman Chalisa", "हनुमान चालीसा लगाओ", "auto", ContextPack(), played)
+    # 'वो वाला वीडियो फिर से लगाओ' -> the exact video from the action log
+    out = _go(b, "Play that video again", "वो वाला वीडियो फिर से लगाओ", "auto", ContextPack(), played)
+    assert out[-1].name == "play_youtube" and out[-1].args["video_id"] == "AETFvQonfV8", out
+    # 'do that again' repeats the last action with its args
+    out = _go(b, "Do that again", "फिर से करो", "auto", ContextPack(), played)
+    assert out[0] == "ठीक है माँ, फिर से करता हूँ।" and out[1].name == "play_youtube" and out[1].args["video_id"] == "AETFvQonfV8"
+    # a reference item from the context (yesterday's video, another session)
+    ref = ContextPack([ContextItem("yesterday: played 'Morning Aarti' on YouTube (video_id=ZyXwVuTsRqP)", "reference", "r1", 1.0)])
+    out = _go(brain(), "Play the video from yesterday again", "जो कल देखा था वो वाला वीडियो लगाओ", "auto", ref, played)
+    assert out[-1].args == {"video_id": "ZyXwVuTsRqP", "title": "Morning Aarti", "query": "Morning Aarti"}
+
+
+def test_you_do_it_runs_one_task_in_auto(monkeypatch):
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            yield ToolCall("a", "act", {"action": "done", "risk": "none", "say": "हो गया।"})
+        elif not tools:
+            yield "[POINT:1:यहाँ] नेटवर्क दबाइए।"
+    scripted(monkeypatch, fn)
+    b = brain()
+    home = HOME
+    dev = lambda c: ToolResult(c.id, True, home if c.name == "read_screen" else {})
+    _go(b, "How do I turn off WiFi in Settings?", "सेटिंग्स में वाईफाई कैसे बंद करूँ?", "instruct", ContextPack(),
+        lambda c: ToolResult(c.id, *((False, {"error": "timeout"}) if c.name == "highlight" else (True, home if c.name == "read_screen" else {}))))
+    out = _go(b, "You do it", "तुम ही कर दो", "instruct", ContextPack(), dev)
+    assert out[0] == "ठीक है माँ, मैं कर देता हूँ।" and "हो गया।" in out and "highlight" not in names(out), out
+
+
+def test_suggest_line(monkeypatch):
+    async def stream(model, system, messages, tools=None, force=None, max_tokens=500):
+        assert "yes/no" in system and "माँ" in system
+        yield "Amma, सुबह के भजन लगा दूँ?"
+    monkeypatch.setattr(B.llm, "stream", stream)
+    assert asyncio.run(B.suggest_line("amma", "7 AM, she usually listens to bhajans")) == "Amma, सुबह के भजन लगा दूँ?"
+
+    async def down(*a, **k):
+        raise RuntimeError("x")
+        yield
+    monkeypatch.setattr(B.llm, "stream", down)
+    assert asyncio.run(B.suggest_line("appa", "temple visit today", "en-IN")) == "Appa, temple visit today?"

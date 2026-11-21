@@ -9,9 +9,10 @@ Models come from LLM_PROVIDER / LLM_FAST_MODEL / LLM_STRONG_MODEL (see brain/llm
 
 Also: confirm_answer(text) -> True/False/None for a spoken answer to a pending confirm ("हाँ", "ले ली", "I took it", "अभी नहीं");
 await summarize_day(elder, events) -> 5-6 English lines for the son's 8 PM Telegram; brain.expects_reply(session);
-brain.expert_answers(session) -> health-expert answers with citations for the family view.
+brain.expert_answers(session) -> health-expert answers with citations for the family view;
+await suggest_line(user, nudge, lang) -> one gentle yes/no suggestion in her language for proactive nudges.
 """
-from .brain import LLMBrain, confirm_answer, summarize_day  # noqa: F401  (backend: voice confirms, the 8 PM summary)
+from .brain import LLMBrain, confirm_answer, suggest_line, summarize_day  # noqa: F401  (backend: confirms, 8 PM summary, nudges)
 from .guard import RuleLLMGuard
 
 

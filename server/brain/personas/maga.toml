@@ -69,6 +69,9 @@ resume = "फिर से चला रहा हूँ, {addr}।"
 paused = "रोक दिया है, {addr}।"
 checking = "एक मिनट {addr}, देखकर बताता हूँ।"
 maps = "चलिए मैप्स में देखते हैं, {addr}।"
+do_it = "ठीक है {addr}, मैं कर देता हूँ।"
+groceries = "ठीक है {addr}, मैं ऑर्डर तैयार करता हूँ, पैसे देने से पहले आपसे पूछूँगा।"
+again = "ठीक है {addr}, फिर से करता हूँ।"
 dose_noted = "बहुत अच्छा {addr}, मैंने लिख लिया है।"
 
 [lines.en-IN]
@@ -96,6 +99,9 @@ resume = "Playing it again, {addr}."
 paused = "I've paused it, {addr}."
 checking = "One moment {addr}, let me check."
 maps = "Let's look it up in Maps, {addr}."
+do_it = "Okay {addr}, I'll do it for you."
+groceries = "Okay {addr}, I'll get the order ready and ask you before paying."
+again = "Okay {addr}, doing it again."
 dose_noted = "Very good {addr}, I've noted it down."
 
 # Hindi safety net: Latin words that slip into a hi-IN reply are rewritten in Devanagari before captions and TTS

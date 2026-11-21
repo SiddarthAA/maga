@@ -77,6 +77,7 @@ GUIDE = _tool("guide", "Teach her to do something on her phone herself: you poin
 DEEPER = _tool("think_deeper", "Hand this turn to a more thoughtful voice. Use it whenever she shares feelings (lonely, sad, worried), "
                "wants a real conversation, advice, an explanation or a story: anything beyond a greeting, a quick answer or an action "
                "she asked for. Call it at once, saying nothing, and call no other tool with it.")
+ACTION_TOOLS = {"play_youtube", "call_contact", "open_photos", "open_app", "open_maps", "media_control"}  # repeatable, referable
 NO_FOLLOWUP = {"call_contact", "play_youtube", "open_photos", "open_app", "open_maps", "media_control", "ui_task", "guide"}  # the action is the answer
 QUIET = {"alert_family", "remember"}  # no second round needed if the model already spoke
 
@@ -175,6 +176,10 @@ APPS = [
     (r"settings?|font|\btext\b.{0,15}(bigger|larger|smaller|size)|(bigger|larger) (text|letters)|letters|brightness|wi-?fi|"
      r"bluetooth|volume|ringtone|display|dark (mode|theme)|"
      r"battery|storage|language|mobile data|airplane|torch|flashlight", "com.android.settings", "Settings"),
+    (r"blinkit|ब्लिंकिट", "com.grofers.customerapp", "Blinkit"),
+    (r"zepto|ज़ेप्टो|जेप्टो", "com.zeptoconsumerapp", "Zepto"),
+    (r"instamart|swiggy", "in.swiggy.android", "Swiggy"),
+    (r"big ?basket", "com.bigbasket.mobileapp", "BigBasket"),
     (r"\bcall\b|\bdial|phone app|कॉल", "com.google.android.dialer", "Phone"),  # last: only when nothing above matched
 ]
 
@@ -356,6 +361,87 @@ def confirm_answer(text: str) -> bool | None:
     return None
 
 
+def enabled_experts(context: ContextPack | None) -> set[str]:
+    """Experts the family switched on for this user (backend sends 'experts_enabled: health, youtube' in a settings item);
+    default health only (DECISIONS 47)."""
+    for i in (context.items if context else []):
+        if i.kind in ("settings", "experts") and (m := re.search(r"experts?(?:_enabled)?\s*[:=]\s*\[?([^\]\n.;]*)", i.text, re.I)):
+            return {x.strip(" '\"").lower() for x in m.group(1).split(",") if x.strip(" '\"")}
+    return {"health"}
+
+
+MONEY = re.compile(r"खर्च|kharch|\bspen[dt]\b|expenses?|balance|बैलेंस|कितना पैसा|पैसे कितने|how much (money|did i|have i)|"
+                   r"bank statement|\bupi\b|transactions?|लेन-?देन|pension (credited|came|aayi)|पेंशन|बिल कितना", re.I)
+
+
+def wants_money(turn: Turn) -> bool:
+    text = f"{turn.text}\n{turn.native}"
+    return bool(MONEY.search(text) and (HEALTH_ASK.search(text) or re.search(r"कितना|कितने|kitna|how much|बताओ|batao", text, re.I)))
+
+
+GROCERY_VERB = re.compile(r"मंगवा|मँगवा|मंगा दो|मँगा दो|मंगाओ|ऑर्डर कर|order|\bbuy\b|खरीद|ले आओ|deliver|mangwa|manga do", re.I)
+GROCERY_ITEM = re.compile(r"दूध|milk|bread|ब्रेड|अंडे|eggs?|सब्ज़ी|सब्जी|vegetables?|fruits?|फल|आटा|atta|चावल|rice|दाल|\bdal\b|चीनी|"
+                          r"\bsugar\b|तेल|\boil\b|दही|curd|पनीर|paneer|biscuits?|बिस्कुट|चाय|\btea\b|groceries|grocery|राशन|ration|"
+                          r"blinkit|zepto|instamart|bigbasket", re.I)
+
+
+def wants_groceries(turn: Turn) -> bool:
+    text = f"{turn.text}\n{turn.native}"
+    return bool(GROCERY_VERB.search(text) and GROCERY_ITEM.search(text)) and not NOT_MAPS.search(re.sub(r"\bbook\b", "", text))
+
+
+YT_VERB = re.compile(r"\b(play|put on|show me|show)\b|लगाओ|लगा दो|लगाइए|चलाओ|चला दो|दिखाओ|दिखा दो|सुनाओ|सुना दो|प्ले कर|\b(lagao|laga do|chalao|dikhao|sunao)\b", re.I)
+YT_CONTENT = re.compile(r"bhajans?|भजन|recipe|रेसिपी|news|न्यूज़|समाचार|ख़बर|खबर|songs?|गाना|गाने|aarti|आरती|katha|कथा|kirtan|कीर्तन|satsang|सत्संग|"
+                        r"chalisa|चालीसा|serial|सीरियल|movie|film|फ़िल्म|फिल्म|pravachan|प्रवचन|comedy|youtube|यूट्यूब|video|वीडियो", re.I)
+
+
+def wants_youtube(turn: Turn) -> bool:
+    texts = [t for t in (turn.text, turn.native) if t]
+    text = "\n".join(texts)
+    return bool(YT_VERB.search(text) and YT_CONTENT.search(text)) and not any(generic_play(t) for t in texts)
+
+
+DO_IT = re.compile(r"(तुम|आप) (ही )?(कर दो|कर दीजिए|कर दीजिये|करो|कर देना)|\b(tum|aap) (hi )?kar do\b|\byou do it\b|"
+                   r"\b(can you|could you|please) do it( for me)?\b|\bdo it for me\b|ख़ुद कर दो|खुद कर दो", re.I)
+REPEAT = re.compile(r"\b(do (that|it) again|same again|repeat (that|it)|one more time|once more)\b|"
+                    r"(फिर से|दोबारा|एक बार और) (करो|कर दो|कीजिए)|वही (करो|कर दो)|\b(phir se|dobara) kar do\b", re.I)
+VIDEO_REF = re.compile(r"(वो|वही|उस|उसी) (वाला |वाली )?(वीडियो|भजन|गाना|बाला)|\bthat (same )?(video|song|bhajan|one)\b|"
+                       r"\bthe (video|song|bhajan) (from|we|i|you) |जो कल (देखा|सुना|लगाया)|\b(kal|wo|woh) wala (video|bhajan)\b", re.I)
+VIDEO_ID = re.compile(r"(?:video_id[\s=:'\"]+|youtu\.be/|[?&]v=|vnd\.youtube:)([\w-]{11})")
+
+
+def ref_video(context: ContextPack | None, log: list) -> dict | None:
+    """The video she means by 'वो वाला वीडियो': the last play in this brain's action log, else a reference/situation item."""
+    for c, data in reversed(log):
+        if c.name == "play_youtube" and (vid := c.args.get("video_id") or data.get("video_id")):
+            return {"video_id": vid, "title": c.args.get("title") or data.get("title") or c.args.get("query", "")}
+    for i in (context.items if context else []):
+        if i.kind in ("reference", "situation", "episode") and (m := VIDEO_ID.search(i.text)):
+            t = re.search(r"'([^']{3,80})'", i.text)
+            return {"video_id": m.group(1), "title": t.group(1) if t else ""}
+    return None
+
+
+GROCERY_EXPERTS = {"groceries", "grocery", "quickcommerce", "quick-commerce", "quick_commerce"}
+
+
+def youtube_pick(r: dict | None) -> tuple[str | None, str]:
+    """(video_id, title) from the YouTube expert's answer: explicit fields, a videos list, or a YouTube url in it."""
+    if not r:
+        return None, ""
+    if r.get("video_id"):
+        return str(r["video_id"]), str(r.get("title") or "")
+    for v in r.get("videos") or []:
+        if isinstance(v, dict) and (v.get("video_id") or v.get("id")):
+            return str(v.get("video_id") or v.get("id")), str(v.get("title") or "")
+    for c in [r.get("url"), *(r.get("citations") or []), r.get("answer")]:
+        text = c.get("url", "") if isinstance(c, dict) else str(c or "")
+        if m := VIDEO_ID.search(text):
+            title = c.get("title", "") if isinstance(c, dict) else str(r.get("title") or "")
+            return m.group(1), title
+    return None, ""
+
+
 def phone_task(turn: Turn) -> tuple[str | None] | None:
     """(target package or None,) if this is a how-to / do-it about the phone itself, else None."""
     text = f"{turn.text}\n{turn.native}"
@@ -493,6 +579,9 @@ class LLMBrain:
         self._waiters: dict[str, asyncio.Future] = {}
         self._expect: dict[str, bool] = {}  # ponytail: one bool per session, never evicted
         self.expert_log: dict[str, list] = defaultdict(list)
+        self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
+        self._pending_actions: dict[str, tuple] = {}
+        self.last_task: dict[tuple, tuple] = {}  # (tenant, user) -> (goal, app) of the last guide, for 'तुम ही कर दो'
         self.history: dict[str, list] = defaultdict(list)  # ponytail: per-session chat kept in RAM, never evicted
         try:  # the first request in a process pays ~1 s of connection setup: pay it at startup, not on "Hi Maga"
             self._warm = asyncio.get_running_loop().create_task(self.warm())
@@ -511,6 +600,10 @@ class LLMBrain:
     # --- tool results ----------------------------------------------------------
 
     def tool_result(self, session: str, result: ToolResult) -> None:
+        if (pend := self._pending_actions.pop(result.id, None)) and result.ok:  # what she can later say "do that again" to
+            log_ = self.actions[pend[0]]
+            log_.append((pend[1], dict(result.data)))
+            del log_[:-10]
         if (f := self._waiters.pop(result.id, None)) and not f.done():
             f.set_result(result)
         else:
@@ -575,8 +668,9 @@ class LLMBrain:
             q = f"{turn.text} (her words: {turn.native})"
         try:
             fn = experts.ask
-            call = fn(name, q, tenant=turn.tenant, user=turn.user) if inspect.iscoroutinefunction(fn) else \
-                asyncio.to_thread(fn, name, q, tenant=turn.tenant, user=turn.user)
+            kw = {k: v for k, v in dict(tenant=turn.tenant, user=turn.user, session=turn.session).items()
+                  if k in inspect.signature(fn).parameters or k in ("tenant", "user")}
+            call = fn(name, q, **kw) if inspect.iscoroutinefunction(fn) else asyncio.to_thread(fn, name, q, **kw)
             t0 = perf_counter()
             r = await asyncio.wait_for(call, timeout)
             mark(turn.session, "expert", (perf_counter() - t0) * 1000, expert=name)
@@ -586,7 +680,9 @@ class LLMBrain:
         get = (lambda k, d=None: r.get(k, d)) if isinstance(r, dict) else (lambda k, d=None: getattr(r, k, d))
         if isinstance(r, str):
             return {"answer": r, "citations": [], "risk": "safe"}
-        return {"answer": str(get("answer", "") or ""), "citations": list(get("citations", []) or []), "risk": str(get("risk", "safe") or "safe")}
+        out = {k: get(k) for k in ("video_id", "title", "url", "videos", "plan", "spoken") if get(k) is not None}
+        return {**out, "answer": str(get("answer", "") or ""), "citations": list(get("citations", []) or []),
+                "risk": str(get("risk", "safe") or "safe")}
 
     def expert_answers(self, session: str) -> list[dict]:
         """Expert answers given this session, with citations, for the family view: [{ts, user, question, answer, citations}]."""
@@ -606,6 +702,8 @@ class LLMBrain:
             async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p) if hi else self._turn(turn, context, mode, verdict):
                 if isinstance(x, ToolCall):
                     em = em or (x.name == "alert_family" and x.args.get("severity") == "critical")  # incl. an expert red flag
+                    if x.name in ACTION_TOOLS:
+                        self._pending_actions[x.id] = ((turn.tenant, turn.user), x)
                     if (out := ANYTAG.sub("", buf)).strip():
                         yield (last := (prev := _spaced(prev, out)))
                     buf = ""
@@ -657,6 +755,40 @@ class LLMBrain:
                 did.append("remember")
                 await self._wait(call)
                 return
+            safe, key, enabled = verdict.risk == "safe", (turn.tenant, turn.user), enabled_experts(context)
+            if safe and mode == "instruct" and DO_IT.search(f"{turn.text}\n{turn.native}") and \
+                    ((task := self.last_task.get(key)) or ((t := phone_task(turn)) and (task := (turn.text, t[0])))):
+                yield (line := lines["do_it"])  # one task in auto mode (payments still stop at the gate), then instruct again
+                said += line
+                did.append("ui_task")
+                async for x in self._auto(turn, task[0], p, {}, task[1]):
+                    said += x if isinstance(x, str) else ""
+                    yield x
+                return
+            if safe and VIDEO_REF.search(f"{turn.text}\n{turn.native}") and (v := ref_video(context, self.actions[key])):
+                yield (line := lines["play_bhajan" if re.search(r"bhajan|भजन|chalisa|aarti", v["title"], re.I) else "play_video"])
+                said += line
+                call = ToolCall(_id(), "play_youtube", {"video_id": v["video_id"], "title": v["title"], "query": v["title"]})
+                yield call
+                did.append(call.name)
+                await self._wait(call)
+                return
+            if safe and REPEAT.search(f"{turn.text}\n{turn.native}") and self.actions[key]:
+                last_call = self.actions[key][-1][0]
+                again = ToolCall(_id(), last_call.name, dict(last_call.args))
+                if again.name == "call_contact":  # a repeat call still asks first
+                    q = ToolCall(_id(), "confirm", {"question": lines["call_confirm"].format(name=again.args.get("name") or "")})
+                    yield q
+                    if not ((r := await self._wait(q)).ok and r.data.get("confirmed")):
+                        yield lines["call_declined"]
+                        return
+                else:
+                    yield (line := lines["again"])
+                    said += line
+                yield again
+                did.append(again.name)
+                await self._wait(again)
+                return
             act = media_intent(turn, context) if verdict.risk == "safe" else None
             if act == "try_play":  # media state unknown: try resuming first; search (normal turn) only if nothing plays
                 call = ToolCall(_id(), "media_control", {"action": "play"})
@@ -687,6 +819,29 @@ class LLMBrain:
                 did.append(call.name)
                 await self._wait(call)
                 return
+            if safe and enabled & GROCERY_EXPERTS and wants_groceries(turn):  # plan from the expert, then auto mode to the gate
+                yield (line := lines["groceries"])
+                said += line
+                ex = await self._expert_ready()
+                r = await self._ask_expert(ex, "groceries", turn) if ex else None
+                plan = (r or {}).get("answer", "")
+                goal = f"{turn.text}. Plan: {plan}" if plan else turn.text
+                did.append("ui_task")
+                async for x in self._auto(turn, goal, p, {}, (target_app(None, f"{plan}\n{turn.text}") or (None,))[0]):
+                    said += x if isinstance(x, str) else ""
+                    yield x
+                return
+            if safe and "youtube" in enabled and wants_youtube(turn):  # the YouTube expert picks the exact video
+                yield (line := lines["play_bhajan" if re.search(r"bhajan|भजन|chalisa|चालीसा|aarti|आरती", f"{turn.text} {turn.native}", re.I) else "play_video"])
+                said += line
+                ex = await self._expert_ready()
+                r = await self._ask_expert(ex, "youtube", turn) if ex else None
+                vid, title = youtube_pick(r)
+                call = ToolCall(_id(), "play_youtube", {"video_id": vid, "title": title, "query": title or turn.text} if vid else {"query": turn.text})
+                yield call
+                did.append(call.name)
+                await self._wait(call)
+                return
             if verdict.risk == "safe" and wants_look(turn):  # rule route: open the camera now, then the strong model looks
                 yield (line := lines["camera_medicine" if MEDICINE.search(f"{turn.text} {turn.native}") else "camera"])
                 said += line
@@ -699,18 +854,23 @@ class LLMBrain:
                     return
                 msgs[-1]["content"] = msgs[-1]["content"] + [{"image": img}, {"text": CAMERA_NOTE}]
                 strong = True  # falls through to the normal loop, on the strong model, with the picture attached
-            elif verdict.risk == "safe" and wants_health(turn) and (ex := await self._expert_ready()):
+            elif safe and (name := "finance" if "finance" in enabled and wants_money(turn) else
+                           "health" if "health" in enabled and wants_health(turn) else None) and (ex := await self._expert_ready()):
                 yield (line := lines["checking"])
                 said += line
-                r = await self._ask_expert(ex, "health", turn)
+                r = await self._ask_expert(ex, name, turn)
                 if r and r["risk"] == "emergency":  # red flag from the expert: the emergency flow below
                     verdict = Verdict("emergency", f"health expert red flag: {r['answer'][:120]}")
                     emergency = strong = True
                     msgs[-1] = {"role": "user", "content": [{"text": self._user_text(turn, context, verdict, p)}]}
                 elif r and r["answer"]:
-                    self.expert_log[turn.session].append({"ts": time.time(), "user": turn.user, "question": turn.native or turn.text,
-                                                          "answer": r["answer"], "citations": r["citations"]})
-                    did.append("health_expert")
+                    self.expert_log[turn.session].append({"ts": time.time(), "user": turn.user, "expert": name,
+                                                          "question": turn.native or turn.text, "answer": r["answer"], "citations": r["citations"]})
+                    did.append(f"{name}_expert")
+                    if (sp := r.get("spoken") or "") and len(sp) <= 320 and r["risk"] in ("safe", "low", "none", ""):
+                        said += sp  # the expert's own short spoken version: no rewrite call
+                        yield sp
+                        return
                     async for ev in self._llm(turn.session, self.fast, EXPERT_SAY.format(
                             lang=p["lang"].get(lang_key(turn.lang), turn.lang), addr=who(p, turn)["addr"],
                             escalate=EXPERT_SAFE if r["risk"] in ("safe", "low", "none", "") else EXPERT_CAUTION),
@@ -946,6 +1106,7 @@ class LLMBrain:
         pushed, so the arrow lands while she hears it). The app answers highlight only when she taps the ringed node;
         on the backend's 30 s timeout we repeat the hint once, simpler, then stop."""
         lines, lang = lines_for(p, turn), p["lang"].get(lang_key(turn.lang), turn.lang)
+        self.last_task[(turn.tenant, turn.user)] = (goal, app)
         done, steps = [], {}
         out.update(ok=False, why="step budget used up")
         async for x in self._start(turn, goal, app, p, steps):
@@ -1068,3 +1229,28 @@ async def summarize_day(elder: str, events: list, date: str | None = None, model
         log.warning("summarize_day fell back: %r", e)
     lines = [l.strip(" -•*") for l in text.strip().splitlines() if l.strip(" -•*")]
     return "\n".join(lines[:6]) if lines else "\n".join(i[:120] for i in items[:6])
+
+
+SUGGEST_SYS = """You are Maga, a caring grown-up son speaking to {addr}. Turn the nudge below into ONE gentle suggestion: a short yes/no
+question in {lang}, at most 14 words, warm and calm, no pressure, no lists. Example: "माँ, सुबह के भजन लगा दूँ?" {voice}"""
+
+
+async def suggest_line(user: str, nudge: str, lang: str = "hi-IN", tenant: str = "maga", model: str | None = None) -> str:
+    """For backend's proactive nudges (DECISIONS 46c): e.g. nudge='7 AM, she usually listens to bhajans' ->
+    'माँ, सुबह के भजन लगा दूँ?'. Falls back to a plain '<address>, <nudge>?' if the model is down."""
+    p = persona(tenant)
+    turn = Turn(tenant, user, "suggest", nudge, lang, time.time())
+    w, key = who(p, turn), lang_key(lang)
+    text = ""
+    try:
+        async for ev in llm.stream(model or llm.models()[0], SUGGEST_SYS.format(addr=w["addr"], lang=p["lang"].get(key, lang),
+                                   voice=p.get("voice_note", "") + talking_to(p, turn)),
+                                   [{"role": "user", "content": [{"text": f"Nudge: {nudge}"}]}], max_tokens=80):
+            if isinstance(ev, str):
+                text += ev
+    except Exception as e:
+        log.warning("suggest_line fell back: %r", e)
+    text = " ".join(text.split()).strip('"')
+    if not text:
+        text = f"{w['addr']}, {nudge.rstrip('?.।')}?"
+    return deva(text, p) if key == "hi-IN" else text
