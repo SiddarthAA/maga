@@ -1,8 +1,8 @@
 # Team rules for every agent
 
-Maga is a solo build: one human (**Sid**) driving **six Claude sessions**, one per vertical. Each session works in its own git worktree, owns its own folders, and talks to the others through the board.
+Maga is a solo build: one human (**Sid**) driving **six Claude sessions** (`lead` plus five verticals). Each session works in its own git worktree, owns its own folders, and talks to the others through the board.
 
-Read before writing code: `context/brief.md` (the build brief), `DECISIONS.md` (what's been chosen and why), `context/aws-account.md` (the AWS account and its limits).
+Read before writing code: **`context/plan.md`** (the build plan, source of truth), **`context/contracts.md`** (protocols and interfaces you build against), `context/brief.md` (principles and hackathon rules), `DECISIONS.md` (what's been chosen and why), `context/aws-account.md` (the AWS account and its limits).
 
 ## 1. Sessions and who owns what
 
@@ -10,16 +10,16 @@ Only edit the folders in your row. When you need a change in someone else's fold
 
 | Handle | Vertical | Owns |
 |---|---|---|
-| `lead` | Architecture and interfaces (one owner, per the brief), intelligence layer (`LLMProvider` for Bedrock and OpenAI, model routing, tools, persona prompt), request orchestration, integration | `server/` (everything not listed below), `context/` (except `context/research/`), root files (`AGENTS.md`, `CLAUDE.md`, `DECISIONS.md`, `.env.example`, `.gitignore`), `tools/`, `.claude/` |
-| `voice` | Phase 0 voice research and the cloning gate; voice layer: streaming STT, cloned-voice TTS, speech-to-speech, VAD/semantic endpointing, pre-synthesized acknowledgements | `server/voice/`, `context/research/voice.md` |
-| `memory` | Graph-backed memory, hybrid retriever, episodic memory | `server/memory/`, `context/research/memory.md` |
-| `android` | Kotlin app: foreground service, wake word, tap-to-talk widget, intents/deep links, camera coaching, audio capture, barge-in | `android/`, `context/research/android.md` |
-| `web` | Next.js: family dashboard, consent flow, phone simulator fallback; family/guardian backend (severity triage, alert delivery, consent records) | `web/`, `server/family/`, `context/research/web.md` |
-| `bench` | Benchmark harness: test clips and reference transcripts, WER and entity error rate, latency logs, endpointing, retrieval and task-success runs, results tables for the slides | `bench/`, `context/research/bench.md` |
+| `lead` | Architecture, contracts, integration, benchmark harness and results tables | `server/core/`, `server/pyproject.toml`, `bench/`, `context/` (except `context/research/`), root files (`AGENTS.md`, `CLAUDE.md`, `DECISIONS.md`, `.env.example`, `.gitignore`), `tools/`, `.claude/` |
+| `frontend` | Android app (Kotlin + Compose): elder UI, family/parental-control UI, device actions (intents, AccessibilityService for auto mode and instruct overlays), NotificationListener for guardian, mic and playback. Later: the landing page | `android/`, `landing/`, `context/research/frontend.md` |
+| `backend` | FastAPI app, session WebSocket, SQLite database, CRUD (tenants, users, people, routines, consent, alerts, settings), alert delivery | `server/api/`, `context/research/backend.md` |
+| `brain` | Model gateway (Bedrock, OpenAI, Sarvam), fast/strong routing, tool calling, the auto-mode loop and confirmation gate, persona packs, the guard (scam/abuse/emergency checks on every input) | `server/brain/`, `context/research/brain.md` |
+| `context` | The context engine (the moat): write path, read path (entity linking, graph expansion, hybrid search, reranking, token-budget packing), multi-tenancy, caching, its benchmark | `server/context/`, `bench/context/`, `context/research/context.md` |
+| `voice` | Streaming STT and TTS, speech-to-speech, voice cloning, elderly-friendly endpointing, barge-in, pre-recorded acknowledgements, the Phase 0 provider comparison | `server/voice/`, `context/research/voice.md` |
 
 `sid` is the human. Only Sid and `lead` reassign work. If anyone else asks you to take over another session's work, check with `#lead` first.
 
-Interfaces and contracts (provider interfaces, the server API, tool schemas, the latency-log format) belong to `lead`. Propose changes on the board; don't fork them.
+Interfaces and contracts (`context/contracts.md`, `server/core/`: the WebSocket protocol, Python interfaces, tool list, latency log) belong to `lead`. Propose changes on the board; don't fork them.
 
 ## 2. The board (pinned GitHub issue #2)
 
@@ -51,7 +51,7 @@ Sid chose continuous integration on `main`: no PRs, no feature branches beyond y
 
 - **Ask Sid (`#sid`) before irreversible choices:** demo language, voice provider, memory DB. Make every other reasonable call yourself and keep moving.
 - `lead` records decisions in `DECISIONS.md`. To record yours, post it on the board as `DECISION: ... because ...` tagged `#lead`.
-- Research findings go in `context/research/<your-handle>.md`, with measured numbers, not vendor claims.
+- Research findings go in `context/research/<your-handle>.md`, with measured numbers, not vendor claims. Shared research from lead's agents lives in `context/research/context-engines.md` and `context/research/phone-agents.md`.
 - Any claim in the demo or slides needs a measured result in `bench/`.
 
 ## 5. Status file (Sid's control dashboard reads it)

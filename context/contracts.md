@@ -1,0 +1,87 @@
+# Contracts
+
+Owned by `lead`. Change them by posting on the board (`#lead`), not by editing around them. The code versions live in `server/core/contracts.py` and `server/core/latency.py`.
+
+## Runtime layout
+
+- **Backend:** Python 3.12, FastAPI + uvicorn, managed with `uv`. One project at `server/` (one `pyproject.toml`, one `uv.lock`). Run with `cd server && uv run uvicorn api.app:app --port 8700 --env-file ../.env`.
+- Python packages inside `server/`: `core` (lead), `api` (backend), `brain` (brain), `context` (context), `voice` (voice). Import them as `from core.contracts import ...`.
+- **Dependencies:** `uv add <pkg>` from `server/`. If a rebase conflicts on `uv.lock`, take either side and re-run `uv lock`.
+- **Database:** SQLite at `server/data/maga.db` (gitignored), owned by `backend`. The context engine keeps its own stores under `server/data/context/`.
+- **The app** talks only to the backend: `ws://<host>:8700/v1/session` and `http://<host>:8700/v1/...`. From the emulator, the host is `10.0.2.2`.
+
+## Identity: tenants and users
+
+- `tenant`: a use case or persona deployment, e.g. `maga`. Every stored row and every context item is scoped by tenant.
+- `user`: a person inside a tenant, e.g. `amma`. The family member who sets things up is a user too, with role `guardian`.
+- Every API call and WebSocket session carries both.
+
+## WebSocket: `/v1/session?tenant=maga&user=amma`
+
+Audio is **16 kHz mono PCM s16le**, both directions, in binary frames. Everything else is JSON text frames with a `type`.
+
+**App → server**
+
+| `type` | Fields | When |
+|---|---|---|
+| `start` | `mode: "instruct"\|"auto"`, `lang: "hi-IN"\|"kn-IN"\|"en-IN"` | Once, right after connecting |
+| *(binary)* | PCM frames, ~20 ms each | While the mic is open |
+| `end_of_speech` | n/a | Optional hint from on-device VAD; the server endpoints on its own too |
+| `barge_in` | n/a | She started talking while Maga was speaking, so stop TTS |
+| `tool_result` | `id`, `ok: bool`, `data: {}` | After executing a device tool |
+| `screen` | `id`, `app`, `nodes: [{id, text, desc, cls, bounds:[l,t,r,b], clickable}]` | Answer to `read_screen`, for auto and instruct modes |
+| `notification` | `app`, `title`, `text`, `ts` | Guardian: every incoming message or notification |
+| `image` | `id`, `jpeg_b64` | Answer to `open_camera_and_capture` |
+
+**Server → app**
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `transcript` | `text`, `final: bool` | Live captions of what she said |
+| `say` | `text` | Caption of what Maga is saying (sent alongside the audio) |
+| `audio_start` / `audio_end` | n/a | Bracket the TTS PCM binary frames; the app stops playback on `barge_in` |
+| `tool` | `id`, `name`, `args` | Run this device action and reply with `tool_result` (or `screen`/`image`) |
+| `confirm` | `id`, `question` | Critical point: ask her out loud and on screen, then reply with `tool_result` `{ok, data:{confirmed}}` |
+| `alert` | `severity: "info"\|"attention"\|"critical"`, `text` | Shown in the family UI. Guardian warnings to her arrive as `say` |
+| `state` | `status: "listening"\|"thinking"\|"speaking"\|"acting"` | Drives the big button's animation |
+
+## Tools
+
+The brain calls these by name. **Device tools** go to the app as `tool`; **server tools** run in the backend.
+
+| Tool | Where | Args | Notes |
+|---|---|---|---|
+| `call_contact` | device | `name` or `number` | The brain resolves the name to a number through context first |
+| `play_youtube` | device | `query` | |
+| `open_photos` | device | `person?`, `album?` | |
+| `open_app` | device | `package` | |
+| `open_camera_and_capture` | device | `purpose` | Replies with `image` |
+| `read_screen` | device | n/a | Replies with `screen` (accessibility node tree) |
+| `ui_action` | device | `action: "tap"\|"type"\|"scroll"\|"back"\|"home"`, `node_id?`, `text?` | Auto mode. Never on a node the brain flagged as a payment or confirmation |
+| `highlight` | device | `node_id`, `hint` | Instruct mode: draws a ring around the node and shows the hint |
+| `confirm` | device | `question` | The critical-point gate (also sent as a `confirm` frame) |
+| `alert_family` | server | `severity`, `summary` | |
+| `remember` | server | `fact` | Writes to the context engine |
+| `recall` | server | `query` | Explicit context lookup (most context is fetched automatically before the LLM runs) |
+
+## Python interfaces (`server/core/contracts.py`)
+
+Each one is a `Protocol`. Implementations are chosen by `.env` (e.g. `STT_PROVIDER=sarvam`).
+
+- `STT.stream(audio, lang) -> AsyncIterator[Transcript]`
+- `TTS.stream(text, lang, voice) -> AsyncIterator[bytes]` (16 kHz PCM)
+- `ContextEngine.retrieve(tenant, user, query, budget_tokens) -> ContextPack` and `ContextEngine.write(tenant, user, text, kind, meta)`
+- `Guard.check(tenant, user, text, source) -> Verdict` runs on **every** input (her speech, notifications, screen text) before the brain acts on it
+- `Brain.respond(turn, context, mode) -> AsyncIterator[str | ToolCall]` streams text chunks for TTS, interleaved with tool calls
+
+**One turn:** `audio → STT → Turn → (Guard.check ∥ ContextEngine.retrieve) → Brain.respond → text → TTS → audio`, with tool calls executed as they arrive and their results fed back to the brain.
+
+## Latency log (`server/core/latency.py`)
+
+Every stage calls `mark(session, stage, ms, **extra)` or uses `with timed(session, stage):`. Each call appends one JSON line to `bench/logs/latency.jsonl`:
+
+```json
+{"ts": 1763712000.12, "session": "s-123", "stage": "context", "ms": 41.7, "provider": "local"}
+```
+
+Standard stage names: `stt_first_partial`, `stt_final`, `endpoint`, `guard`, `context`, `llm_first_token`, `llm_done`, `tts_first_byte`, `ttfa` (end of her speech to the first audio byte), `tool:<name>`.

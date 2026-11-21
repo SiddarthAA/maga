@@ -2,7 +2,7 @@
 
 @AGENTS.md
 
-Read `context/brief.md` (the build brief) and `DECISIONS.md` before writing code. AWS account details, limits and model IDs: `context/aws-account.md`.
+Read `context/plan.md` (the build plan, source of truth), `context/contracts.md` and `DECISIONS.md` before writing code; `context/brief.md` has the principles and hackathon rules. AWS account details, limits and model IDs: `context/aws-account.md`.
 
 <!-- BEGIN AWS Agent Toolkit rules -->
 # AWS Guidance
