@@ -476,6 +476,7 @@ dependencies = [
     { name = "onnxruntime" },
     { name = "openai" },
     { name = "pydantic" },
+    { name = "sarvamai" },
     { name = "scipy" },
     { name = "tokenizers" },
     { name = "uvicorn", extra = ["standard"] },
@@ -496,6 +497,7 @@ requires-dist = [
     { name = "onnxruntime", specifier = ">=1.32.0" },
     { name = "openai", specifier = ">=3.57.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "sarvamai", specifier = ">=0.1.48" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "tokenizers", specifier = ">=0.23.3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
@@ -915,6 +917,22 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/49/c5/0a5ce655109cb96b8dfad36908a4e108d15f5dc2eff8fbc3146c4312e704/s3transfer-0.19.3.tar.gz", hash = "sha256:8326acc3d056d7f7b8a37110c7d2aea41f67e83f6ae79cd3b5fbcca34c726406", size = 166087, upload-time = "2026-10-19T19:19:49.751Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e2/a4/88f9e10498759121060b8050a1554753dfc04df39bbbcc7aad9ecc8d9440/s3transfer-0.19.3-py3-none-any.whl", hash = "sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553", size = 90252, upload-time = "2026-10-19T19:19:48.309Z" },
+]
+
+[[package]]
+name = "sarvamai"
+version = "0.1.48"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+    { name = "typing-extensions" },
+    { name = "websockets" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/00/b3/ad5597ac688a16e85fdaebcbf7203260d2c45b27a0033279b05f77bd2845/sarvamai-0.1.48.tar.gz", hash = "sha256:ae05863bd7763e5187229b396cf7c9b84962c41bb3041ac4aeb4c7c1533d80eb", size = 286653, upload-time = "2026-11-19T20:26:30.065Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f0/c4/1858c1f3f7cfec4298bcbc552969a8a7187008fd02e3e1e5132ea8131291/sarvamai-0.1.48-py3-none-any.whl", hash = "sha256:8f991cb66dd5825ba54fb798a9f6781d8dfa02c1391d6876219b4875a856387a", size = 591833, upload-time = "2026-11-19T20:26:28.732Z" },
 ]
 
 [[package]]

@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "scipy>=1.18.1",
     "tokenizers>=0.23.3",
+    "sarvamai>=0.1.48",
     "uvicorn[standard]>=0.54.0",
 ]
 
