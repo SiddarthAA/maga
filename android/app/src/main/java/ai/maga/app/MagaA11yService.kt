@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -11,7 +12,9 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
@@ -28,6 +31,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -48,7 +52,9 @@ class MagaA11yService : AccessibilityService() {
     private var orb: OrbView? = null
     private var askView: View? = null
     private var nodes: List<AccessibilityNodeInfo> = emptyList()
+    private var pointed: AccessibilityNodeInfo? = null
     private var pointedId = -1
+    private var pointedRect = Rect()
     private var pointedAt = 0L
 
     override fun onServiceConnected() {
@@ -69,54 +75,113 @@ class MagaA11yService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
-        if (pointedId < 0 || e.packageName == packageName) return
-        if (SystemClock.uptimeMillis() - pointedAt < 700) return
-        if (e.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED || e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            // she did the step (or the screen moved on): drop the pointer and tell the brain
-            Maga.send(Maga.frame("ui_event").put("event", if (e.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) "tapped" else "screen_changed")
-                .put("node_id", pointedId).put("app", e.packageName?.toString() ?: ""))
-            clearHighlight()
+        val target = pointed ?: return
+        if (e.packageName == packageName || SystemClock.uptimeMillis() - pointedAt < 700) return
+        when (e.eventType) {
+            // she tapped (the right thing or not) or the screen moved on: drop the ring, the brain plans the next step
+            AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val ev = when {
+                    e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "screen_changed"
+                    e.source?.let { it == target || Rect().also(it::getBoundsInScreen) == pointedRect } == true -> "tapped"
+                    else -> "tapped_other"
+                }
+                Maga.send(Maga.frame("ui_event").put("event", ev).put("node_id", pointedId).put("app", e.packageName?.toString() ?: ""))
+                clearHighlight()
+            }
+            // the page scrolled or re-laid out: follow the node, or let go if it's gone
+            else -> if (target.refresh() && target.isVisibleToUser) {
+                val r = Rect().also(target::getBoundsInScreen)
+                if (r != pointedRect) { pointedRect = r; pointer.moveTo(RectF(r)) }
+            } else {
+                Maga.send(Maga.frame("ui_event").put("event", "target_gone").put("node_id", pointedId))
+                clearHighlight()
+            }
         }
     }
 
     // ---- read_screen -----------------------------------------------------------------------
 
     fun sendScreen(id: String) {
-        val (app, arr) = dump()
-        Maga.send(Maga.frame("screen").put("id", id).put("app", app).put("nodes", arr))
+        val (app, arr, win) = dump()
+        val size = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+        val frame = Maga.frame("screen").put("id", id).put("app", app).put("w", size.width()).put("h", size.height()).put("nodes", arr)
+        val labelled = (0 until arr.length()).count { arr.getJSONObject(it).let { n -> n.getBoolean("clickable") && n.getString("text").isNotBlank() } }
+        if (labelled >= 5 || win == null || Build.VERSION.SDK_INT < 34) return Maga.send(frame)
+        // thin tree (WebView, Flutter, canvas): add a screenshot of the app window, which excludes our overlay
+        takeScreenshotOfWindow(win, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(shot: ScreenshotResult) {
+                runCatching {
+                    val hw = Bitmap.wrapHardwareBuffer(shot.hardwareBuffer, shot.colorSpace)!!
+                    val b = hw.copy(Bitmap.Config.ARGB_8888, false); shot.hardwareBuffer.close()
+                    val k = 1280f / max(b.width, b.height)
+                    val sb = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true) else b
+                    val jpg = ByteArrayOutputStream().also { sb.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+                    frame.put("jpeg_b64", Base64.encodeToString(jpg, Base64.NO_WRAP)).put("img_w", sb.width).put("img_h", sb.height)
+                }
+                Maga.send(frame)
+            }
+            override fun onFailure(code: Int) = Maga.send(frame)   // FLAG_SECURE etc: tree only (that's handover anyway)
+        })
     }
 
-    private fun dump(): Pair<String, JSONArray> {
+    /**
+     * Merged node list (contracts.md): one entry per clickable, labelled with its children's text,
+     * plus loose text/scrollables that sit outside any clickable. Our own windows are skipped.
+     */
+    private fun dump(): Triple<String, JSONArray, Int?> {
         val out = mutableListOf<AccessibilityNodeInfo>()
         val arr = JSONArray()
         val r = Rect()
-        fun walk(n: AccessibilityNodeInfo) {
-            if (!n.isVisibleToUser) return
-            val text = n.text?.toString()?.take(80)
-            val desc = n.contentDescription?.toString()?.take(80)
-            if (n.isClickable || n.isEditable || n.isScrollable || !text.isNullOrBlank() || !desc.isNullOrBlank()) {
-                n.getBoundsInScreen(r)
-                arr.put(JSONObject().put("id", out.size).put("text", text ?: "").put("desc", desc ?: "")
-                    .put("cls", n.className?.toString()?.substringAfterLast('.') ?: "")
-                    .put("bounds", JSONArray(listOf(r.left, r.top, r.right, r.bottom)))
-                    .put("clickable", n.isClickable).apply {
-                        if (n.isEditable) put("edit", true)
-                        if (n.isScrollable) put("scroll", true)
-                        n.viewIdResourceName?.let { put("rid", it.substringAfter('/')) }
-                    })
-                out += n
-            }
-            for (i in 0 until n.childCount) n.getChild(i)?.let(::walk)
+        fun emit(n: AccessibilityNodeInfo, text: String, clickable: Boolean) {
+            n.getBoundsInScreen(r)
+            if (r.isEmpty) return
+            arr.put(JSONObject().put("id", out.size).put("text", text.take(80)).put("desc", n.contentDescription?.toString()?.take(80) ?: "")
+                .put("cls", n.className?.toString()?.substringAfterLast('.') ?: "")
+                .put("bounds", JSONArray(listOf(r.left, r.top, r.right, r.bottom)))
+                .put("clickable", clickable).apply {
+                    if (n.isEditable) put("edit", true)
+                    if (n.isScrollable) put("scroll", true)
+                    if (n.isPassword) put("password", true)
+                    n.viewIdResourceName?.let { put("rid", it.substringAfter('/')) }
+                })
+            out += n
         }
-        val wins = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION || it.type == AccessibilityWindowInfo.TYPE_SYSTEM }
-        wins.mapNotNull { it.root }.forEach(::walk)
+        fun walk(n: AccessibilityNodeInfo, inClickable: Boolean) {
+            if (!n.isVisibleToUser) return
+            val own = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
+            val click = n.isClickable || n.isEditable
+            if (click) emit(n, own.ifBlank { childText(n) }, true)
+            else if (!inClickable && (own.isNotBlank() || n.isScrollable)) emit(n, own, false)
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, inClickable || click) }
+        }
+        val wins = windows.filter {
+            (it.type == AccessibilityWindowInfo.TYPE_APPLICATION || it.type == AccessibilityWindowInfo.TYPE_SYSTEM) &&
+                it.root?.packageName != packageName
+        }
+        wins.forEach { w -> w.root?.let { walk(it, false) } }
         nodes = out
-        return (rootInActiveWindow?.packageName?.toString() ?: "") to arr
+        val app = wins.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        return Triple(app?.root?.packageName?.toString() ?: "", arr, app?.id)
+    }
+
+    private fun childText(n: AccessibilityNodeInfo, depth: Int = 0): String {
+        if (depth > 4) return ""
+        return (0 until n.childCount).mapNotNull { n.getChild(it) }.filter { it.isVisibleToUser }.joinToString(" ") { c ->
+            (c.text ?: c.contentDescription)?.toString()?.trim()?.ifBlank { null } ?: childText(c, depth + 1)
+        }.replace(Regex("\\s+"), " ").trim()
     }
 
     private fun node(id: Int): AccessibilityNodeInfo? {
         if (nodes.isEmpty()) dump()
         return nodes.getOrNull(id)?.takeIf { it.refresh() }
+    }
+
+    /** Snap screenshot pixels to the smallest clickable node containing them, else the nearest one. */
+    private fun nodeAt(x: Int, y: Int): Int? {
+        if (nodes.isEmpty()) dump()
+        val boxes = nodes.indices.filter { nodes[it].isClickable || nodes[it].isEditable }.map { it to Rect().also(nodes[it]::getBoundsInScreen) }
+        return boxes.filter { it.second.contains(x, y) }.minByOrNull { it.second.width() * it.second.height() }?.first
+            ?: boxes.minByOrNull { (_, b) -> hypot(b.exactCenterX() - x, b.exactCenterY() - y) }?.first
     }
 
     // ---- ui_action -------------------------------------------------------------------------
@@ -160,15 +225,17 @@ class MagaA11yService : AccessibilityService() {
 
     // ---- highlight (the Clicky pointer) ------------------------------------------------------
 
-    fun highlight(id: Int, hint: String): Boolean {
-        val n = node(id) ?: return false
+    fun highlight(id: Int, x: Int, y: Int, hint: String): Boolean {
+        val i = if (id >= 0) id else if (x >= 0 && y >= 0) nodeAt(x, y) ?: return false else return false
+        val n = node(i) ?: return false
         val r = Rect().also(n::getBoundsInScreen)
-        pointer.pointAt(RectF(r), hint)
-        pointedId = id; pointedAt = SystemClock.uptimeMillis()
+        val o = orb?.let { v -> IntArray(2).also(v::getLocationOnScreen).let { (ox, oy) -> ox + v.width / 2f to oy + v.height / 2f } }
+        pointer.pointAt(RectF(r), hint, o)
+        pointed = n; pointedId = i; pointedRect = r; pointedAt = SystemClock.uptimeMillis()
         return true
     }
 
-    fun clearHighlight() { pointedId = -1; pointer.clear() }
+    fun clearHighlight() { pointed = null; pointedId = -1; pointer.clear() }
 
     // ---- floating talk orb + confirm card (touchable, only while our app is in the background) ----
 
@@ -251,19 +318,21 @@ fun drawMic(c: Canvas, cx: Float, cy: Float, s: Float, p: Paint) {
 }
 
 /**
- * The pointer: an arrow that flies on a curved path from wherever it last was to the target,
- * then bobs toward it, with a pulsing ring, a ripple, a soft spotlight and the hint in a speech bubble.
- * Everything is a function of time since the last pointAt(), so there are no animator objects to manage.
+ * The pointer (Clicky pattern, our code): an arrow flies from the orb on a raised quadratic arc with smoothstep
+ * easing, turning to follow its path and pulsing in scale, lands just outside the target and bobs at it.
+ * A ring with a ripple and a soft spotlight stays on the target until she taps it; the hint pops in a
+ * speech bubble and types itself out. Everything is a function of time, so no animator objects to manage.
  */
 private class PointerView(ctx: Context) : View(ctx) {
     private val d = ctx.resources.displayMetrics.density
     private var target: RectF? = null
     private var hint = ""
     private var t0 = 0L
-    private var fromX = -1f; private var fromY = -1f   // where the flight starts
-    private var curX = -1f; private var curY = -1f     // last drawn arrow tip
+    private var fromX = 0f; private var fromY = 0f     // where the flight starts
+    private var curX = 0f; private var curY = 0f       // last drawn arrow tip
     private var flightMs = 600f
-    private var layout: StaticLayout? = null
+    private var full: StaticLayout? = null               // full hint, sizes the bubble
+    private var typed: StaticLayout? = null; private var typedN = -1
 
     private val accent = 0xFFFFB300.toInt()   // amber: visible on light and dark apps
     private val ink = 0xFF1B1B1B.toInt()
@@ -271,104 +340,109 @@ private class PointerView(ctx: Context) : View(ctx) {
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 24 * d; color = ink; isFakeBoldText = true }
     private val dim = Path()
+    private val arrow = Path()
 
-    fun pointAt(r: RectF, h: String) {
-        if (curX < 0) { fromX = width / 2f; fromY = height * 0.92f } else { fromX = curX; fromY = curY }
-        target = RectF(r).apply { inset(-10 * d, -10 * d) }
-        hint = h
-        val w = (width * 0.82f).toInt()
-        layout = if (h.isBlank()) null else StaticLayout.Builder.obtain(h, 0, h.length, text, w).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+    private fun clamp(r: RectF) = RectF(r).apply { inset(-12 * d, -12 * d); intersect(6 * d, 6 * d, width - 6 * d, height - 6 * d) }
+    private fun lay(t: String) = StaticLayout.Builder.obtain(t, 0, t.length, text, (width * 0.8f).toInt()).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+
+    fun pointAt(r: RectF, h: String, origin: Pair<Float, Float>?) {
+        val start = if (target != null) curX to curY else origin ?: (width / 2f to height * 0.92f)
+        fromX = start.first; fromY = start.second
+        target = clamp(r)
+        hint = h; full = if (h.isBlank()) null else lay(h); typedN = -1
         val (ax, ay) = anchor()
-        flightMs = (380 + hypot(ax - fromX, ay - fromY) / d * 0.6f).coerceIn(450f, 950f)
+        flightMs = (hypot(ax - fromX, ay - fromY) / d / 800f * 1000f).coerceIn(600f, 1400f)
         t0 = SystemClock.uptimeMillis()
         invalidate()
     }
+
+    /** The target moved (scroll, relayout): follow it without a new flight. */
+    fun moveTo(r: RectF) { if (target != null) { target = clamp(r); invalidate() } }
 
     fun clear() { target = null; invalidate() }
 
     /** The arrow tip sits just outside the ring, on the side with more room. */
     private fun below(): Boolean = target!!.centerY() < height * 0.5f
-    private fun anchor(): Pair<Float, Float> {
-        val r = target!!
-        return r.centerX() to if (below()) r.bottom + 6 * d else r.top - 6 * d
-    }
+    private fun anchor(): Pair<Float, Float> = target!!.let { r -> r.centerX() to if (below()) r.bottom + 6 * d else r.top - 6 * d }
 
     override fun onDraw(c: Canvas) {
         val r = target ?: return
         val now = SystemClock.uptimeMillis() - t0
         val f = (now / flightMs).coerceIn(0f, 1f)
-        val e = if (f < 0.5f) 4 * f * f * f else 1 - (-2 * f + 2).let { it * it * it } / 2   // easeInOutCubic
-        val arrived = ((now - flightMs) / 250f).coerceIn(0f, 1f)                            // 0..1 after landing
+        val e = f * f * (3 - 2 * f)                                   // smoothstep
+        val land = ((now - flightMs) / 220f).coerceIn(0f, 1f)        // 0..1 just after landing
         val (ax, ay) = anchor()
-        val dn = if (below()) 1f else -1f   // arrow points up (-1) when it sits below the target... see below
         val sec = now / 1000f
 
-        // spotlight: dim everything except the target
-        val ring = (now - flightMs * 0.6f).coerceAtLeast(0f) / 300f
-        val ra = ring.coerceIn(0f, 1f)
+        // spotlight + ring + ripple fade in as the arrow arrives
+        val ra = ((now - flightMs * 0.6f) / 300f).coerceIn(0f, 1f)
         dim.reset(); dim.fillType = Path.FillType.EVEN_ODD
         dim.addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
         dim.addRoundRect(r, 24 * d, 24 * d, Path.Direction.CW)
-        fill.color = Color.BLACK; fill.alpha = (110 * ra).toInt()
+        fill.color = Color.BLACK; fill.alpha = (100 * ra).toInt()
         c.drawPath(dim, fill)
-
-        // ring, pulsing, with a ripple that keeps going out
         if (ra > 0f) {
-            val pulse = (sin(sec * 2 * PI.toFloat() * 1.1f) + 1) / 2 * 5 * d
+            val pulse = (sin(sec * 2 * PI.toFloat() * 1.1f) + 1) / 2 * 4 * d
             val rr = RectF(r).apply { inset(-pulse, -pulse) }
             stroke.strokeWidth = 12 * d; stroke.color = ink; stroke.alpha = (140 * ra).toInt()
             c.drawRoundRect(rr, 24 * d, 24 * d, stroke)
             stroke.strokeWidth = 6 * d; stroke.color = accent; stroke.alpha = (255 * ra).toInt()
             c.drawRoundRect(rr, 24 * d, 24 * d, stroke)
             val rp = (sec % 1.3f) / 1.3f
-            val rip = RectF(r).apply { inset(-rp * 28 * d, -rp * 28 * d) }
+            val rip = RectF(r).apply { inset(-rp * 26 * d, -rp * 26 * d) }
             stroke.strokeWidth = 4 * d; stroke.alpha = (200 * (1 - rp) * ra).toInt()
             c.drawRoundRect(rip, 30 * d, 30 * d, stroke)
         }
 
-        // arrow: flies on a quadratic curve (control point bowed sideways), then bobs toward the target
-        val mx = (fromX + ax) / 2; val my = (fromY + ay) / 2
+        // flight: quadratic Bezier, control point = midpoint raised by min(dist * 0.2, 80dp)
         val dist = hypot(ax - fromX, ay - fromY)
-        val cx = mx + (if (ax > fromX) -1 else 1) * dist * 0.25f; val cy = my - dist * 0.1f
-        var x = (1 - e) * (1 - e) * fromX + 2 * (1 - e) * e * cx + e * e * ax
-        var y = (1 - e) * (1 - e) * fromY + 2 * (1 - e) * e * cy + e * e * ay
-        val bob = arrived * (sin(sec * 2 * PI.toFloat() * 1.4f) + 1) / 2 * 12 * d
-        // direction the arrow points: toward the target centre while flying, straight at it once landed
-        val ang = atan2(r.centerY() - y, r.centerX() - x) * (1 - arrived) + atan2(-dn, 0f) * arrived
-        x += cos(ang) * -bob; y += sin(ang) * -bob
+        val cx = (fromX + ax) / 2; val cy = (fromY + ay) / 2 - min(dist * 0.2f, 80 * d)
+        val u = 1 - e
+        var x = u * u * fromX + 2 * u * e * cx + e * e * ax
+        var y = u * u * fromY + 2 * u * e * cy + e * e * ay
+        val tx = 2 * u * (cx - fromX) + 2 * e * (ax - cx); val ty = 2 * u * (cy - fromY) + 2 * e * (ay - cy)
+        val flyAng = if (hypot(tx, ty) > 0.5f) atan2(ty, tx) else atan2(r.centerY() - y, r.centerX() - x)
+        val restAng = if (below()) (-PI / 2).toFloat() else (PI / 2).toFloat()   // straight at the target
+        var da = restAng - flyAng
+        while (da > PI) da -= (2 * PI).toFloat(); while (da < -PI) da += (2 * PI).toFloat()
+        val ang = flyAng + da * land
+        val bob = land * (sin(sec * 2 * PI.toFloat() * 1.4f) + 1) / 2 * 12 * d
+        x -= cos(ang) * bob; y -= sin(ang) * bob
         curX = x; curY = y
-        val scale = 1f + 0.3f * sin(PI.toFloat() * f)
-        drawArrow(c, x, y, ang, 46 * d * scale)
+        drawArrow(c, x, y, ang, 46 * d * (1f + 0.3f * sin(PI.toFloat() * f)))
 
-        // hint bubble, past the arrow's tail
-        layout?.let { l ->
+        // hint bubble past the arrow's tail: pops in (ease-out-back) and types out ~35 ms per letter
+        val l = full
+        if (l != null && land > 0f) {
+            val pop = ((now - flightMs) / 300f).coerceIn(0f, 1f).let { k -> 1 + 2.7f * (k - 1) * (k - 1) * (k - 1) + 1.7f * (k - 1) * (k - 1) }
+            val n = ((now - flightMs) / 35f).toInt().coerceIn(1, hint.length)
+            if (n != typedN) { typed = lay(hint.substring(0, n)); typedN = n }
             val pad = 16 * d
-            val bw = l.width.toFloat().coerceAtMost(maxLine(l)) + 2 * pad; val bh = l.height + 2 * pad
-            val tail = 64 * d
-            val by = if (below()) ay + tail + bob else ay - tail - bh - bob
+            var mw = 0f; for (i in 0 until l.lineCount) mw = max(mw, l.getLineWidth(i))
+            val bw = mw + 2 * pad; val bh = l.height + 2 * pad
+            val tail = 66 * d
+            val by = (if (below()) ay + tail + bob else ay - tail - bh - bob).coerceIn(12 * d, height - bh - 12 * d)
             val bx = (r.centerX() - bw / 2).coerceIn(12 * d, width - bw - 12 * d)
-            val a = (if (arrived > 0f) arrived else (f - 0.7f).coerceAtLeast(0f) / 0.3f).coerceIn(0f, 1f)
-            fill.color = Color.WHITE; fill.alpha = (250 * a).toInt()
-            stroke.strokeWidth = 4 * d; stroke.color = accent; stroke.alpha = (255 * a).toInt()
-            val box = RectF(bx, by.coerceIn(12 * d, height - bh - 12 * d), bx + bw, 0f).apply { bottom = top + bh }
+            val box = RectF(bx, by, bx + bw, by + bh)
+            c.save(); c.scale(0.5f + 0.5f * pop, 0.5f + 0.5f * pop, box.centerX(), if (below()) box.top else box.bottom)
+            fill.color = Color.WHITE; fill.alpha = 250
+            stroke.strokeWidth = 4 * d; stroke.color = accent; stroke.alpha = 255
             c.drawRoundRect(box, 20 * d, 20 * d, fill); c.drawRoundRect(box, 20 * d, 20 * d, stroke)
-            c.save(); c.translate(box.centerX() - l.width / 2f, box.top + pad)
-            text.alpha = (255 * a).toInt(); l.draw(c); c.restore()
+            c.translate(box.centerX() - l.width / 2f, box.top + pad)
+            text.alpha = 255; typed?.draw(c)
+            c.restore()
         }
         postInvalidateOnAnimation()
     }
 
-    private fun maxLine(l: StaticLayout): Float { var m = 0f; for (i in 0 until l.lineCount) m = max(m, l.getLineWidth(i)); return min(m, l.width.toFloat()) }
-
     /** A fat arrow whose tip is at (x, y), pointing along `ang`. */
     private fun drawArrow(c: Canvas, x: Float, y: Float, ang: Float, s: Float) {
         c.save(); c.translate(x, y); c.rotate(Math.toDegrees(ang.toDouble()).toFloat())
-        val p = Path().apply {
-            moveTo(0f, 0f); lineTo(-s * 0.62f, -s * 0.5f); lineTo(-s * 0.62f, -s * 0.2f); lineTo(-s * 1.35f, -s * 0.2f)
-            lineTo(-s * 1.35f, s * 0.2f); lineTo(-s * 0.62f, s * 0.2f); lineTo(-s * 0.62f, s * 0.5f); close()
-        }
-        fill.color = accent; fill.alpha = 255; c.drawPath(p, fill)
-        stroke.strokeWidth = 3.5f * d; stroke.color = ink; stroke.alpha = 230; c.drawPath(p, stroke)
+        arrow.reset()
+        arrow.moveTo(0f, 0f); arrow.lineTo(-s * 0.62f, -s * 0.5f); arrow.lineTo(-s * 0.62f, -s * 0.2f); arrow.lineTo(-s * 1.35f, -s * 0.2f)
+        arrow.lineTo(-s * 1.35f, s * 0.2f); arrow.lineTo(-s * 0.62f, s * 0.2f); arrow.lineTo(-s * 0.62f, s * 0.5f); arrow.close()
+        fill.color = accent; fill.alpha = 255; c.drawPath(arrow, fill)
+        stroke.strokeWidth = 3.5f * d; stroke.color = ink; stroke.alpha = 230; c.drawPath(arrow, stroke)
         c.restore()
     }
 }

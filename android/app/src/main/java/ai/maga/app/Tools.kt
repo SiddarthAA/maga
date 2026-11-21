@@ -62,7 +62,7 @@ object Tools {
                 if (r == null) ok(JSONObject()) else fail(r)
             } ?: fail("accessibility off")
             "highlight" -> a11y?.let {
-                if (it.highlight(args.optInt("node_id", -1), args.optString("hint"))) ok(JSONObject()) else fail("no such node")
+                if (it.highlight(args.optInt("node_id", -1), args.optInt("x", -1), args.optInt("y", -1), args.optString("hint"))) ok(JSONObject()) else fail("no such node")
             } ?: fail("accessibility off")
             else -> fail("unknown tool $name")
         }

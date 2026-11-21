@@ -64,6 +64,7 @@ object Maga {
     val screen = MutableStateFlow<Screen>(Screen.Home)
     val alerts = MutableStateFlow<List<JSONObject>>(emptyList())
     @Volatile var foreground = false            // MainActivity resumed
+    @Volatile var talking = false               // she started a conversation (tap) and hasn't gone quiet
 
     private val main = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
@@ -88,6 +89,7 @@ object Maga {
                 webSocket.send(JSONObject().put("type", "start").put("mode", mode).put("lang", LANG).toString())
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
+                Log.i(TAG, "<- ${text.take(200)}")
                 val o = runCatching { JSONObject(text) }.getOrNull() ?: return
                 // keep audio brackets in order with the binary frames (which skip the main thread)
                 when (o.optString("type")) { "audio_start" -> player.begin(); "audio_end" -> player.end() }
@@ -128,9 +130,12 @@ object Maga {
         }
     }
 
+    /** The server says "listening" whenever it's ready; we only show it while she's in a conversation. */
     private fun setStatus(s: String) {
-        status.value = s
-        MagaA11yService.instance?.onStatus(s)
+        if (s == "listening" && player.busy) return   // still playing; the player flips us when it drains
+        val v = if (s == "listening" && !talking) "idle" else s
+        status.value = v
+        MagaA11yService.instance?.onStatus(v)
     }
 
     // ---- talk button ---------------------------------------------------------------------
@@ -147,6 +152,7 @@ object Maga {
 
     private fun listen() {
         connect()
+        talking = true
         lastHeard = System.currentTimeMillis()
         if (!mic.running) app.startForegroundService(Intent(app, VoiceService::class.java))
         setStatus("listening")
@@ -195,7 +201,7 @@ object Maga {
                 while (running) {
                     val n = rec.read(buf, 0, frame)
                     if (n <= 0) continue
-                    if (status.value != "listening") { level.value = 0f; continue }
+                    if (!talking || status.value != "listening") { level.value = 0f; continue }
                     ws?.send(buf.toByteString(0, n))
                     var sum = 0.0
                     for (i in 0 until n / 2) {
@@ -204,7 +210,7 @@ object Maga {
                     }
                     level.value = (sqrt(sum / (n / 2)) / 6000.0).coerceIn(0.0, 1.0).toFloat()
                     // ponytail: fixed 20 s quiet timeout ends the conversation; server VAD does real endpointing
-                    if (System.currentTimeMillis() - lastHeard > 20_000) main.post { if (status.value == "listening") setStatus("idle") }
+                    if (System.currentTimeMillis() - lastHeard > 20_000) { talking = false; main.post { setStatus("idle") } }
                 }
                 rec.stop(); rec.release()
             }.apply { name = "maga-mic" }.start()
@@ -217,6 +223,7 @@ object Maga {
         private val q = LinkedBlockingQueue<ByteArray>()
         private val END = ByteArray(0)
         @Volatile private var dropping = false
+        @Volatile var busy = false
         private val track: AudioTrack = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -235,7 +242,7 @@ object Maga {
                     val b = q.take()
                     if (b === END) {
                         Thread.sleep(track.bufferSizeInFrames / 16L + 60) // let the buffer drain
-                        main.post { if (status.value == "speaking" && q.isEmpty()) setStatus(if (mic.running) "listening" else "idle") }
+                        if (q.isEmpty()) { busy = false; main.post { if (status.value == "speaking") setStatus("listening") } }
                         continue
                     }
                     if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
@@ -244,9 +251,9 @@ object Maga {
             }.apply { name = "maga-tts" }.start()
         }
 
-        fun begin() { dropping = false }
+        fun begin() { dropping = false; busy = true }
         fun write(b: ByteArray) { if (!dropping) q.put(b) }
         fun end() { if (!dropping) q.put(END) }
-        fun stop() { dropping = true; q.clear(); track.pause(); track.flush() }
+        fun stop() { dropping = true; busy = false; q.clear(); track.pause(); track.flush() }
     }
 }

@@ -107,6 +107,8 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_CONTACTS, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS))
         setContent { MaterialTheme { App() } }
+        val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(light, light)  // dark icons on the cream background
     }
 
     override fun onNewIntent(intent: Intent) {
