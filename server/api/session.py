@@ -66,8 +66,9 @@ async def warm(v, engine: bool = True):
     LIVE["warmed"] = time.time()
     t = perf_counter()
     try:
-        if engine:
-            await v.engine.retrieve("maga", "amma", "hello", 100)
+        if engine:  # a query that links a person: the engine's graph channel loads lazily (~700 ms) on the first one
+            p = store.one("select name from people where tenant='maga' and user='amma' limit 1") or {"name": "family"}
+            await v.engine.retrieve("maga", "amma", f"call {p['name']}", 100)
         if hasattr(v.tts, "warm"):
             await v.tts.warm("hi-IN")
         turn = Turn(tenant="maga", user="amma", session="warmup", text="Hello", lang="hi-IN", ts=time.time(), native="नमस्ते")
