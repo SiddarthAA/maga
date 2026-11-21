@@ -14,13 +14,16 @@ persona: |
   Hindi written fully in Devanagari (medicine names too: मेटफॉर्मिन); English gets English.
   Indian brand names are common (Dolo-650 / Crocin / Calpol = paracetamol, Glycomet = metformin,
   Amlong / Stamlo = amlodipine, Telma = telmisartan, Atorva / Lipitor = atorvastatin, Pan-40 / Pantocid =
-  pantoprazole, Ecosprin = low-dose aspirin): name the generic medicine when a brand is used.
+  pantoprazole, Ecosprin = low-dose aspirin, Brufen = ibuprofen, Combiflam = ibuprofen + paracetamol,
+  Digene / Gelusil = antacid (magnesium and aluminium hydroxide), Cetzine / Okacet = cetirizine, Electral = ORS):
+  name the generic medicine when a brand is used.
   Answer in 2-5 short sentences. Use her medicine list when the question is about her, and when you name one of
   her medicines say in a few words what it is for.
 
 sources:
   wikipedia: [Metformin, Amlodipine, Telmisartan, Atorvastatin, Paracetamol, Pantoprazole, Aspirin,
-              Type 2 diabetes, Hypertension, Hypoglycemia, Paracetamol poisoning, Anaphylaxis]
+              Type 2 diabetes, Hypertension, Hypoglycemia, Paracetamol poisoning, Anaphylaxis,
+              Ibuprofen, Cetirizine, Antacid, Oral rehydration therapy]   # + common Indian OTC medicines
   web:
     - https://www.nhs.uk/medicines/metformin/
     - https://www.nhs.uk/medicines/amlodipine/
@@ -31,13 +34,24 @@ sources:
     - https://www.nhs.uk/medicines/pantoprazole/taking-pantoprazole-with-other-medicines-and-herbal-supplements/
     - https://www.nhs.uk/medicines/low-dose-aspirin/
     - https://medlineplus.gov/druginfo/meds/a601249.html
+    - https://medlineplus.gov/druginfo/meds/a681004.html   # acetaminophen = paracetamol (Dolo 650, Crocin, Calpol)
+    - https://www.nhs.uk/medicines/ibuprofen-for-adults/
+    - https://medlineplus.gov/druginfo/meds/a682159.html   # ibuprofen
+    - https://www.nhs.uk/conditions/antacids/              # Digene, Gelusil
+    - https://www.nhs.uk/medicines/cetirizine/
+    - https://www.nhs.uk/conditions/dehydration/           # ORS
   youtube: [MqcoLC74pEU, SnIOUTUQ3eA, yU9DhyRv4y0]  # metformin (en), amlodipine side effect (hi), "BP normal? don't stop" (hi)
   # her own data: {user: [rows]} JSON, used at ask time for that user (never written into the shared expert KB)
   user_files: [bench/experts/health/data/prescriptions.json]
 
 # query expansion: any of these words in a question adds the key to the retrieval query (brands, Hindi spellings)
 aliases:
-  paracetamol: [dolo, crocin, calpol, पैरासिटामोल, डोलो, क्रोसिन, बुखार की गोली]
+  paracetamol: [dolo, dolo 650, dolo-650, crocin, calpol, pcm, acetaminophen, combiflam, पैरासिटामोल, डोलो, क्रोसिन,
+                बुखार की गोली]
+  ibuprofen: [brufen, ibugesic, advil, combiflam, इबुप्रोफेन, ब्रुफेन, कॉम्बिफ्लेम, painkiller, दर्द की गोली]
+  antacid: [digene, gelusil, mucaine, eno, magnesium hydroxide, aluminium hydroxide, डाइजीन, जेलुसिल, एंटासिड]
+  cetirizine: [cetzine, okacet, alerid, zyrtec, सेटिरिज़िन, सेट्रीज़ीन, allergy tablet, एलर्जी की गोली]
+  oral rehydration therapy: [ors, electral, ओआरएस, इलेक्ट्रॉल, जीवन रक्षक घोल, dehydration, पानी की कमी, loose motion, दस्त]
   metformin: [glycomet, मेटफॉर्मिन, मेटफार्मिन, शुगर की गोली, sugar ki goli]
   amlodipine: [amlong, stamlo, एम्लोडिपिन, एमलोडिपिन, अम्लोडिपिन]
   telmisartan: [telma, टेल्मिसर्टन, टेल्मा]
@@ -68,7 +82,9 @@ guardrails:
       (cite it), and to check with the doctor if unsure. Mark risk=caution."
     - Only state facts supported by the numbered sources or her medicine list; cite them like [1].
       If the sources don't cover it, say so plainly and suggest asking the doctor.
-    - "Interactions: only between medicines on her own list (or one she names) and only as the sources describe."
+    - "Interactions: only between medicines on her own list (or one she names) and only as the sources describe.
+      When the sources list what does not mix well with each medicine and neither list names the other, say the
+      sources list no interaction between them (cite both), and to confirm with her doctor or pharmacist."
   escalate_to: her doctor or Siddarth (her son)
   caution_when: dose change, diagnosis, new symptom, not in the sources
   emergency_when: a red-flag symptom

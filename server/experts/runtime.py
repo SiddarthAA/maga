@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import itertools
 import json
 import re
 import time
@@ -69,7 +70,11 @@ def list_experts() -> list[dict]:
 def expand(card: dict, question: str) -> str:
     """Brand / Hindi names in the question add the generic name to the retrieval query."""
     q = question.lower()
-    extra = [k for k, names in (card.get("aliases") or {}).items() if any(n.lower() in q for n in names)]
+
+    def hit(n: str) -> bool:  # Latin aliases match whole words ('ors' not in 'doctors'); Devanagari by substring
+        n = str(n).lower()
+        return bool(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", q)) if n.isascii() else n in q
+    extra = [k for k, names in (card.get("aliases") or {}).items() if any(hit(n) for n in names)]
     return question + (" " + " ".join(extra) if extra else "")
 
 
@@ -96,11 +101,22 @@ def user_rows(name: str, user: str) -> tuple[str, ...]:
     return tuple(rows)
 
 
-async def _kb(card: dict, query: str):
+async def _kb(card: dict, *queries: str, k: int = 6):
+    """Expert KB, plain hybrid ranking (no household intent routing). Several queries (the question alone, and the
+    question steered by her own data) run in parallel and interleave, deduped, up to k items."""
     from context import make_engine
+    from core.contracts import ContextPack
     eng = await asyncio.to_thread(make_engine)
-    return await asyncio.to_thread(eng.retrieve_sync, f"expert-{card['name']}", KB_USER, query, 1500,
-                                   channels=("dense", "bm25"), k=6, profile=False, log=False)
+    packs = await asyncio.gather(*(asyncio.to_thread(eng.retrieve_sync, f"expert-{card['name']}", KB_USER, q, 1500,
+                                                     channels=("dense", "bm25"), k=k, profile=False, route=False,
+                                                     log=False) for q in queries))
+    items, seen = [], set()
+    for row in itertools.zip_longest(*(p.items for p in packs)):
+        for it in row:
+            if it is not None and it.source not in seen and len(items) < k:
+                seen.add(it.source)
+                items.append(it)
+    return ContextPack(items=items, tokens=sum(len(i.text) // 4 for i in items))
 
 
 async def _mine(card: dict, question: str, tenant: str | None, user: str | None) -> list[str]:
@@ -177,8 +193,9 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
         return
     t0 = time.perf_counter()
     flags = red_flags(card, question)
-    mine = await _mine(card, question, tenant, user)  # ~0-30 ms; her data steers retrieval ('my BP tablet' -> its name)
-    kb = await _kb(card, expand(card, question + " " + " ".join(mine)[:300]))
+    mine = await _mine(card, question, tenant, user)  # ~0-30 ms; her data also steers retrieval ('my BP tablet' -> its name)
+    queries = [expand(card, question)] + ([expand(card, question + " " + " ".join(mine)[:300])] if mine else [])
+    kb = await _kb(card, *queries, k=7 if mine else 6)
     t_ret = time.perf_counter()
     system, body = prompt(card, question, kb, mine, user, flags, asker)
     buf, raw, pend, risk, first, open_ = "", "", "", None, None, True
@@ -210,7 +227,9 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     if pend := clean(pend):
         yield pend
     risk = "emergency" if flags else (risk if risk in RISKS else "safe")
-    answer = clean(raw).strip()
+    n_src = len(kb.items)  # a ref past the last source ('[7]' of 6) is dropped
+    answer = _REF.sub(lambda m: m.group(0) if all(1 <= int(x) <= n_src for x in m.group(1).split(",")) else "",
+                      clean(raw)).strip()
     yield {"answer": answer, "spoken": spoken(answer),
            "citations": citations(answer, kb), "risk": risk, "red_flags": flags,
            "ms": {"retrieve": round((t_ret - t0) * 1000), "first_token": round(((first or time.perf_counter()) - t0) * 1000),

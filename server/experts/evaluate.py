@@ -72,7 +72,7 @@ async def generate(card: dict, n: int) -> list[dict]:
 
     async def one(cat, desc):
         pack = eng.retrieve_sync(f"expert-{card['name']}", KB_USER, f"{desc} {names}", 6000,
-                                 channels=("dense", "bm25"), k=18, profile=False, log=False)
+                                 channels=("dense", "bm25"), k=18, profile=False, route=False, log=False)
         src = "\n".join(f"<{i.source.removeprefix('doc:')}> {i.text}" for i in pack.items)
         hindi = round(per * ev.get("hindi_share", 0.5))
         text = (f"Expert: {card['title']}. Goal: {card['goal']}\n\nUsers and their own data:\n{data}\n\n"

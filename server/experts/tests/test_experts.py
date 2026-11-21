@@ -24,7 +24,9 @@ def test_chunk_skips_boilerplate_and_keeps_source():
 
 def test_expand_and_red_flags():
     card = runtime.load_card("health")
-    assert "paracetamol" in runtime.expand(card, "Can I take Dolo-650?")
+    assert "paracetamol" in runtime.expand(card, "Can she take a Dolo 650 with her BP tablet?")
+    assert "antacid" in runtime.expand(card, "Is Digene ok?") and "ibuprofen" in runtime.expand(card, "brufen?")
+    assert "oral rehydration" not in runtime.expand(card, "ask the doctors")  # 'ors' is a whole word only
     assert "metformin" in runtime.expand(card, "मेरी मेटफॉर्मिन कब लूँ?")
     assert runtime.red_flags(card, "Amma has chest pain")
     assert runtime.red_flags(card, "अम्मा बेहोश हो गई")
@@ -37,7 +39,7 @@ def test_stream_parses_risk_tag_and_citations(monkeypatch):
                             ContextItem("[NHS Metformin] Side effects: nausea", "doc", "doc:https://nhs/m#c3", 1),
                             ContextItem("[Wiki] x", "doc", "doc:https://wiki/x#c0", 1)])
 
-    async def fake_kb(card, q):
+    async def fake_kb(card, *queries, k=6):
         return kb
 
     async def fake_llm(model, system, messages, tools=None, force=None, max_tokens=500):
