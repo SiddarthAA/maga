@@ -174,7 +174,7 @@ def maga():
         e.log = False
         embedder().query.cache_clear()
         cold.append(e.retrieve_sync("bench", "amma", q["q"], 800, now=now).ms)
-        e.ns("bench", "amma").db.close()
+        e.ns("bench", "amma").close()
     res["cold_p50"], res["cold_p95"] = pct(cold, 50), pct(cold, 95)
     res["wall_s"] = time.perf_counter() - t
     OUT.mkdir(exist_ok=True)
@@ -559,7 +559,7 @@ def tenants():
         e.log = False
         embedder().query.cache_clear()
         cold.append(e.retrieve_sync("shop" if i % 2 else "bench", "amma", q, 800, now=now).ms)
-        e.ns("shop" if i % 2 else "bench", "amma").db.close()
+        e.ns("shop" if i % 2 else "bench", "amma").close()
     res = {"queries_checked": checked, "leaked_items": leaks, "shop_recall": shop_r["recall"],
            "shop_tokens": shop_r["tokens"], "files": sorted(str(p.relative_to(eng.root)) for p in eng.root.rglob("*.db")),
            "same_tenant": {"p50": pct(same, 50), "p95": pct(same, 95)},
@@ -798,7 +798,7 @@ def scale_recall():
                            "load_ms": load, "rss_mb": _rss_mb()}
         print(f"{n:>7,} extra memories: recall {r['recall']:.3f} tokens {r['tokens']:.0f} p50 {r['p50']:.2f} "
               f"p95 {r['p95']:.2f} ms, cold load {load:.0f} ms, process RSS {_rss_mb():.0f} MB", flush=True)
-        ns.db.close()
+        ns.close()
     shutil.rmtree(WORK / f"scale_recall_{EMB}", ignore_errors=True)
     json.dump(res, open(OUT / f"scale_recall_{EMB}.json", "w"), indent=1)
 

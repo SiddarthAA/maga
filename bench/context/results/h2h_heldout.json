@@ -1,0 +1,58 @@
+{
+ "n": 320,
+ "convs": [
+  4,
+  5,
+  6,
+  7,
+  8,
+  9
+ ],
+ "reader": "gpt-5.4-mini",
+ "judge": "gpt-5.5",
+ "systems": {
+  "maga (production retrieve)": {
+   "accuracy": 0.453125,
+   "tokens": 784.696875,
+   "n": 320,
+   "by_cat": {
+    "multi-hop": 0.35,
+    "open-domain": 0.203125,
+    "single-hop": 0.7916666666666666,
+    "temporal": 0.35
+   },
+   "p50": 12.386382964905351,
+   "p95": 22.508156020194292,
+   "leaks": 0
+  },
+  "mem0@10": {
+   "accuracy": 0.55625,
+   "tokens": 878.70625,
+   "n": 320,
+   "by_cat": {
+    "multi-hop": 0.4625,
+    "open-domain": 0.328125,
+    "single-hop": 0.84375,
+    "temporal": 0.4875
+   },
+   "p50": 359.5323880435899,
+   "p95": 457.3081869748421,
+   "leaks": 0
+  },
+  "vector@10": {
+   "accuracy": 0.409375,
+   "tokens": 364.953125,
+   "n": 320,
+   "by_cat": {
+    "multi-hop": 0.2875,
+    "open-domain": 0.203125,
+    "single-hop": 0.7083333333333334,
+    "temporal": 0.3375
+   },
+   "p50": 7.78874201932922,
+   "p95": 12.744355015456676,
+   "leaks": 0
+  }
+ },
+ "store": "locomox2_e5"
+}

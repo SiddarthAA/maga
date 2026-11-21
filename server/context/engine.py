@@ -331,6 +331,14 @@ class NS:
         self.household = path.stem.startswith("household-")
         self.lock = threading.RLock()
         self.dirty, self.data_version, self.memo, self.gen = True, None, OrderedDict(), 0
+        self.closed = False
+
+    def close(self) -> None:
+        """Close under the lock so the X-ray writer (another thread) never touches a closed connection."""
+        with self.lock:
+            if not self.closed:
+                self.closed = True
+                self.db.close()
 
     def fresh(self):
         """Reload the RAM view if we or another process wrote since the last load."""
@@ -474,7 +482,7 @@ class Engine:
                 ns = self.cache[key] = NS(self.root / tenant / f"{user}.db")
                 if len(self.cache) > self.cache_size:
                     # ponytail: evicted handle closes even if a reader holds it; refcount if the LRU ever churns
-                    self.cache.popitem(last=False)[1].db.close()
+                    self.cache.popitem(last=False)[1].close()
             self.cache.move_to_end(key)
         return ns
 
@@ -1269,6 +1277,8 @@ def _record_trace(ns: NS, user: str, query: str, budget: int, pack: ContextPack,
                "known_facts": known_facts, "known_tokens": known_tokens}
         data = json.dumps(rec, ensure_ascii=False)
         with ns.lock:
+            if ns.closed:  # evicted from the LRU meanwhile: drop the record rather than touch a closed handle
+                return
             cur = ns.db.execute("insert into trace(ts, data) values(?, ?)", (rec["ts"], data))
             if cur.lastrowid % 50 == 0:
                 ns.db.execute("delete from trace where id <= ?", (cur.lastrowid - TRACE_KEEP,))

@@ -361,10 +361,12 @@ def heldout():
     qs = split_questions(HELD, {1: 80, 2: 80, 3: 64, 4: 96})
     res = {"n": len(qs), "convs": list(HELD), "reader": READER, "judge": JUDGE, "systems": {}}
     S = res["systems"]
-    S["maga (production retrieve)"] = eval_engine(f"locomox_{bench.EMB}", qs, {}, "held maga")
+    store = sys.argv[2] if len(sys.argv) > 2 else f"locomox2_{bench.EMB}"
+    S["maga (production retrieve)"] = eval_engine(store, qs, {}, "held maga")
     S["mem0@10"] = eval_mem0(qs, "held mem0@10")
-    S["vector@10"] = eval_engine(f"locomox_{bench.EMB}", qs, dict(channels=("dense",), profile=False, recent=0,
-                                                                  route=False, priors=False, k=10), "held vector@10")
+    S["vector@10"] = eval_engine(store, qs, dict(channels=("dense",), profile=False, recent=0,
+                                                 route=False, priors=False, k=10), "held vector@10")
+    res["store"] = store
     for v in S.values():
         v.pop("rows", None)
     json.dump(res, open(OUT / "h2h_heldout.json", "w"), indent=1)
