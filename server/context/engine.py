@@ -454,8 +454,11 @@ class Engine:
         return ns
 
     # --- contract (async) ---
-    async def retrieve(self, tenant: str, user: str, query: str, budget_tokens: int = 800) -> ContextPack:
-        return await asyncio.to_thread(self.retrieve_sync, tenant, user, query, budget_tokens)
+    async def retrieve(self, tenant: str, user: str, query: str, budget_tokens: int = 800,
+                       trace: bool = True) -> ContextPack:
+        """trace=False for lookups that aren't a conversation turn (an expert's profile read, an eval), so the
+        Context X-ray only shows what Maga read for her replies."""
+        return await asyncio.to_thread(self.retrieve_sync, tenant, user, query, budget_tokens, trace=trace)
 
     async def write(self, tenant: str, user: str, text: str, kind: str = "episode", meta: dict | None = None) -> None:
         fid = await asyncio.to_thread(self.write_sync, tenant, user, text, kind, meta)
@@ -531,10 +534,11 @@ class Engine:
                       channels: tuple[str, ...] = CHANNELS, weights: dict | None = None, profile: bool = True,
                       cut: float = 0.4, k: int | None = None, profile_tokens: int = 150, rrf_k: int = 10, priors: bool = True,
                       recent: int = 2, recent_tokens: int = 160, intent: str | None = None, route: bool = True,
-                      log: bool = True, session: str | None = None) -> ContextPack:
+                      log: bool = True, session: str | None = None, trace: bool = True) -> ContextPack:
         """route=True picks an intent (call/medicine/health/routine/howto/conversational/general) and assembles the
         pack for it with its own token cap; route=False is the plain hybrid pack (used by the ranking benches)."""
         t0 = time.perf_counter()
+        record = log and trace  # (`trace` is reused below for the pack's debug dict)
         now = time.time() if now is None else now
         toks = fold(query)
         sources = self._sources(tenant, user, toks)
@@ -563,7 +567,7 @@ class Engine:
         out.ids = pack.ids  # (owner, fact id), parallel to items
         out.ms = (time.perf_counter() - t0) * 1000
         out.trace = trace
-        if log:  # Context X-ray: hand the record to the trace thread (~10 us here)
+        if record:  # Context X-ray: hand the record to the trace thread (~10 us here)
             known = [(ns.known_facts, ns.known_tokens) for lb, _, ns in sources if lb != "member" and ns.ids]
             TRACE_POOL.submit(_record_trace, own, user, query, budget_tokens, out, getattr(pack, "whys", None),
                               getattr(pack, "skipped", 0), trace.get("intent"),
@@ -725,6 +729,13 @@ class Engine:
         pack = ContextPack(items=items, tokens=used)
         pack.ids, pack.trace, pack.whys, pack.skipped = ids, dict(trace), whys, max(0, len(cands) - nret)
         return pack
+
+    def clear_traces(self, tenant: str, user: str) -> int:
+        """Drop this user's X-ray history (e.g. after lookups that shouldn't have been recorded)."""
+        TRACE_POOL.submit(lambda: None).result()
+        ns = self.ns(tenant, user)
+        with ns.lock:
+            return ns.db.execute("delete from trace").rowcount
 
     def traces(self, tenant: str, user: str, limit: int = 20) -> list[dict]:
         """Context X-ray: the last retrieve() packs served for this user, newest first (contracts, Round-6)."""

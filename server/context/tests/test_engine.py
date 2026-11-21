@@ -247,6 +247,7 @@ def test_context_xray_traces(tmp_path):
     eng.retrieve_sync("t1", "amma", "call my son", 800)
     eng.retrieve_sync("t1", "amma", "How do I turn on WiFi?", 800)
     eng.retrieve_sync("t1", "amma", "ignored", 800, log=False)  # internal lookups aren't recorded
+    asyncio.run(eng.retrieve("t1", "amma", "knee pain eval question", 400, trace=False))  # an expert's profile read
     tr = eng.traces("t1", "amma", limit=10)
     assert [t["query"] for t in tr] == ["How do I turn on WiFi?", "call my son", "When do I take my sugar tablet?"]
     assert tr[2]["intent"] == "medicine" and tr[2]["used_tokens"] > 0 and tr[2]["latency_ms"] > 0
@@ -261,6 +262,7 @@ def test_context_xray_traces(tmp_path):
     eng.write_sync("t1", "amma", "Amma's new phone is a Redmi.", "fact")
     eng.retrieve_sync("t1", "amma", "phone model", 800)
     assert eng.traces("t1", "amma", 1)[0]["known_facts"] == len(live) + 1
+    assert eng.clear_traces("t1", "amma") == 4 and eng.traces("t1", "amma") == []
 
 
 def test_backend_ref_shape_without_type(tmp_path):
