@@ -189,7 +189,7 @@ class ClauseTTS:
         """Pre-synthesize the acknowledgements, and the brain's fixed lines if it exposes them, for both voices (one
         API call per clause the first time ever, free afterwards). Call once at startup."""
         try:
-            from brain import fixed_lines   # soft hook: brain renders its fixed lines per speaker
+            from brain import fixed_lines   # soft hook: brain renders its fixed lines per parent and speaker
         except Exception:
             fixed_lines = None
         for v in voices:
@@ -197,7 +197,9 @@ class ClauseTTS:
                 await self.ack(lang, p, v)
             if fixed_lines and not phrases:
                 try:
-                    await self.precache(fixed_lines(lang, v), lang, v)
+                    lines = fixed_lines(lang=lang, speaker=self.persona(self.resolve(v)))
+                    lines = lines.values() if isinstance(lines, dict) else lines
+                    await self.precache([x for x in lines if x and "{" not in x], lang, v)  # {name} etc. vary per turn
                 except Exception as e:
                     logging.getLogger("voice").warning("fixed-line precache skipped: %s", str(e)[-160:])
 

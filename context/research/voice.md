@@ -135,6 +135,7 @@ Every failover logs a `stt_failover` stage with the error.
 - The cache key includes the voice and its model and settings.
 - **Fallback keeps the persona:** a daughter clause that fails on ElevenLabs (every key dead) is spoken by Sarvam's daughter voice. Polly has one voice for both.
 - **Acks:** the daughter's say "देखती हूँ".
-- **`warm()`** pre-synthesizes the acks for both voices and, if `brain.fixed_lines(lang, speaker)` exists, the brain's fixed lines too. `tts.precache(lines, lang, voice)` does it for any list, split into clauses exactly as `tts.stream` will.
+- **`warm()`** pre-synthesizes the acks for both voices and the brain's fixed lines (`brain.fixed_lines(lang=, speaker=)`, the 25 of 34 lines per speaker with no `{placeholder}`). `tts.precache(lines, lang, voice)` does it for any list, split into clauses exactly as `tts.stream` will.
 - Live check: ElevenLabs warm for both voices took 0.7 s, then first audio 198 ms (George) and 184 ms (Alice). Sarvam rahul/kavya stream fine.
 - Offline test: `test_voice_per_parent`.
+- **Fixed-line pre-cache, measured:** the first `warm()` on Sarvam (acks plus 25 lines × 2 voices) takes 39 s; backend runs it as a background task at startup. A second `warm()` takes 46 ms, and a cached line plays in 0.4 ms ('…देखकर बताता हूँ।' / '…बताती हूँ।'). On ElevenLabs the same pre-cache costs about 1,000 credits once (≈1,021 characters per speaker at 0.5 per character).
