@@ -2,7 +2,7 @@
 
 ## Live status (updated by lead at every check-in)
 
-**Last update:** 2026-11-21 ~4:10 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
+**Last update:** 2026-11-21 ~4:15 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
 
 | Vertical | Worktree | State | Next |
 |---|---|---|---|
@@ -10,7 +10,7 @@
 | backend | `builders-26-sidd-backend` | **Done (7 commits, 10 tests):** CRUD, seed + `seed.local.json`, photos REST, Telegram, `/v1/session` orchestrator (captions, guard ∥ context, brain → TTS, tools, confirm, barge-in, scam notification, emergency alert, idle episode), real context engine wired (backend overhead 2.6-5.7 ms). Run: `cd server && uv run uvicorn api.app:app --port 8700 --env-file ../.env`; probe: `uv run python -m api.probe`; `/healthz` shows stub vs real | Auto-picks up voice and brain when their factories land; then measures real ttfa |
 | voice | `builders-26-sidd-voice` | Building: Sarvam STT (speech to English) and Hindi TTS streaming, endpointing, cached acks | Latency numbers in `context/research/voice.md` |
 | brain | `builders-26-sidd-brain` | **Gateway on main:** OpenAI (gpt-5.4-mini 673 ms / gpt-5.5 961 ms first token) + Bedrock fallback, tools, images | Persona, `respond`, guard, auto loop, instruct pointing |
-| context | `builders-26-sidd-context` | **v1 on main:** per-user SQLite, e5-small int8 embedder, dense + FTS5 + alias + PPR graph, RRF, priors, profile block, prefetch | Move extraction to OpenAI; benchmark + charts |
+| context | `builders-26-sidd-context` | **v1 on main;** extraction moved to OpenAI gpt-5.4-mini (Bedrock fallback). First Maga code-mixed numbers (55 questions, preliminary): **recall 0.95 at ~310 tokens** vs vector top-5 0.70, keyword top-5 0.83, full context 1.0 at 2,797 tokens; retrieve p50 3.5-8 ms, p95 under 14 ms; prefetched 0.04 ms | LoCoMo subset + charts |
 | frontend | `builders-26-sidd-frontend` | Building: Kotlin app on emulator-5554 (elder screen, voice I/O, tools, overlay, guardian, family side) | Install on the emulator and connect to the backend |
 
 **Decided:** English + Hindi; a Sarvam chain with an English pivot; a standard voice; our own SQLite context engine; Kotlin + Compose; Clicky-on-Android UX (DECISIONS 9-24). **Feature order after the core:** Clicky pointing → scam SMS guardian → 'Hey Maga' wake word → auto-mode cab booking (DECISIONS 25-29: alerts via Telegram plus the app, demo on the Pixel, placeholder family data until the demo, OpenAI as the default LLM). **Waiting on Sid:** Telegram bot token, Pixel adb connection.
