@@ -84,7 +84,7 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 
 - `transcript` and `say` frames carry `lang` (`hi-IN`|`en-IN`); the app sends `start{lang:"auto"}`.
 - Medicine reminder = `say` + `confirm{id, question, kind:"reminder", medication:"Metformin 500 mg", user}`; the app answers `tool_result{ok:true, data:{confirmed:true|false}}` (voice 'ले ली' also confirms).
-- Family REST: `GET /v1/tenants/{t}/users?role=elder`; `GET|POST|PATCH|DELETE /v1/tenants/{t}/users/{u}/medications` (name, dose, times, food, purpose, prescribed_by); `GET /v1/tenants/{t}/users/{u}/doses?since=<epoch s>` → `[{medication, status:"taken"|"missed", ts}]`; preferences and routines stay under `/routines` (kind `preference`|`habit`|`event`).
+- Family REST (backend 52a74fd, base `/v1/tenants/{t}`): `GET /users?role=elder`; `/households` (+ members); **profile:** `GET|POST /users/{u}/profile/{section}` and `GET|PATCH|DELETE /users/{u}/profile/{section}/{id}` for section = `medications` ({name, dose, times:['HH:MM'], food, purpose, prescribed_by, spoken}) \| `relations` ({src, rel, dst}) \| `conditions` \| `doctors` \| `preferences`; rows come back as `{id, tenant, user, kind, data:{...}}`. **Dose log:** `GET /users/{u}/doses?since=<epoch s>` → `[{medication, status:"taken"|"missed", ts}]`. Routines stay under `/users/{u}/routines`.
 - Experts: `POST /v1/experts/{name}/ask {question, tenant, user}` → `{answer, citations:[{title, url}], risk}`.
 
 ### Experts (DECISIONS 40-42)
