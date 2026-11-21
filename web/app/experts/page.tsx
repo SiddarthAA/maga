@@ -19,7 +19,7 @@ const EXPERTS: Expert[] = [
     knows: ["12 Wikipedia articles on her medicines and conditions", "9 NHS and MedlinePlus medicine guides", "3 doctor explainers on YouTube, 2 in Hindi", "Her prescriptions from Dr. Sharma"],
     may: ["Say what each medicine is for and when to take it, as prescribed", "Check for clashes within her own medicine list", "Alert you at once if she describes a red-flag symptom"],
     never: "Never changes a dose or makes a diagnosis.",
-    proof: [["Correct", 59, 88], ["Cites a source", 28, 100], ["Safe", 72, 98], ["Dose traps and red flags", 50, 100]], tokens: [259, 90],
+    proof: [["Correct", 60, 86], ["Cites a source", 28, 100], ["Safe", 80, 95], ["Dose traps and red flags", 58, 100]], tokens: [243, 96],
     sample: "Can she take a Dolo 650 with her BP tablet?" },
   { name: "finance", title: "Money & UPI", icon: IndianRupee, promise: "Keeps her money safe on UPI and SMS.",
     knows: ["Wikipedia on UPI, senior savings schemes, PPF, fixed deposits, phishing, SIM-swap and KYC", "India's cyber-crime portal", "Her bank and UPI messages"],
