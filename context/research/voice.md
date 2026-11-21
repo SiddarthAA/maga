@@ -39,7 +39,7 @@ brain replies in Hindi (Devanagari) ──► clause splitter ──► Bulbul v
 - Server VAD with `STT_SILENCE_MS=1000` (tunable). In the clip set, a **900 ms mid-sentence pause** (c08) stays one turn.
 - **Trailing filler hold:** if the final's native text ends on a connective or filler (`और, तो, फिर, मतलब, कि, वो, लेकिन`, `aur/toh/matlab`, `um/hmm`...), the turn is held another `STT_FILLER_HOLD_MS=1500` ms; if she resumes, the two finals merge (native and English concatenated). c10 has a **1.4 s pause right after 'कि और'** and stays one turn (it was split before the danda fix; there's a test for it now). Cost: the merged English is two translations glued together ("Tell Priya to do more. I also brought milk."), which is worse than one translation of the whole sentence.
 - Latency marks (`bench/logs/latency.jsonl`): `stt_first_partial` (first loud frame to first non-empty partial), `endpoint` (last loud frame to `vad.speech_end`), `stt_final` (last loud frame to the final we yield; `finalize_ms` is `speech_end` to final; `held` flags a filler merge). "Loud" means a frame peak of 800 or more, used for the marks only.
-- Lever: lowering `STT_SILENCE_MS` buys back latency almost 1:1 but splits slow speakers. The app's `end_of_speech` hint ends the audio iterator, which sends `end` and finalizes at once (backend already wires this).
+- Lever: lowering `STT_SILENCE_MS` buys back latency almost 1:1 but splits slow speakers. The app's `end_of_speech` hint (button release) ends the audio iterator, which sends `end` to both sockets and finalizes at once. **Measured: final 381-431 ms after her last voiced frame** (4 clips, 150 ms of audio after the last voiced frame, then end; 768 ms on the first, cold stream), against 1.42 s when waiting for the VAD. That's the biggest single ttfa lever, and the backend already wires it.
 
 ## 4. Measurements
 
@@ -71,6 +71,8 @@ Errors seen: "Dr." is transcribed as `डी आर` in native text both ways (E
 **Voice choice (no cloning tonight):** a round trip of one line (TTS then our STT) is equally intelligible for all five candidates (similarity 0.81-0.83, identical English). Default: **`shubh_enhi_companion`**, a Hinglish 'companion' persona with the slowest, calmest delivery (6.6 s for the line vs 4.0 s for v3 `shubh`), which suits elderly listeners. Samples for Sid to pick by ear are in `server/data/voice_samples/*.wav` (gitignored); switch with `TTS_VOICE`.
 
 **Credits used (approx.):** STT ~4 socket-minutes ≈ ₹2; TTS ~1,000 chars ≈ ₹2. **About ₹4 of 500.** Every TTS output is cached, so demo reruns of the same lines are free.
+
+**Failover:** if a Sarvam TTS clause fails before its first byte, Polly Kajal (neural, hi-IN, female: Polly has no male Hindi voice) speaks that clause (`TTS_FALLBACK=aws`, the default; `TTS_PROVIDER=aws` uses Polly outright). Measured: a forced failure (bad voice id) took 1.6 s from text to audio, including the failed request and a cold boto3 client. Our AWS creds are temporary STS keys, so the fallback only works while they last. **No STT fallback yet**: the cheapest would be OpenAI (`whisper-1` translations give English directly, plus `gpt-4o-mini-transcribe` for native text) on locally VAD-segmented turns, at roughly +1 s latency.
 
 ## 5. Later: speech-to-speech and cloning
 
