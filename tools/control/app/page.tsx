@@ -61,7 +61,10 @@ export default function Home() {
   return (
     <main className="mx-auto flex h-dvh w-full max-w-xl flex-col">
       <header className="flex items-center justify-between border-b px-4 py-3">
-        <span className="text-sm font-semibold tracking-tight">Maga</span>
+        <span className="flex items-baseline gap-3">
+          <span className="text-sm font-semibold tracking-tight">Maga</span>
+          <a href="/voices" className="text-xs text-muted-foreground underline-offset-2 hover:underline">voices</a>
+        </span>
         <div className="flex gap-2.5 font-mono text-[11px] text-muted-foreground">
           {agents.map((a) => (
             <span key={a.handle} className="flex items-center gap-1" title={a.running ? "running" : a.started ? "stopped" : "not started"}>
