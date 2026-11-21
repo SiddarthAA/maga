@@ -201,18 +201,23 @@ fun FamilyScreen() {
             Field(q, "e.g. Can $med be taken with tea?", Modifier.fillMaxWidth()) { q = it }
             TextButton({ if (q.isNotBlank() && !busy) { busy = true; scope.launch {
                 answer = runCatching { JSONObject(Api.call("POST", "/v1/experts/health/ask",
-                    JSONObject().put("question", q).put("tenant", Maga.TENANT).put("user", who))) }
+                    JSONObject().put("question", q).put("tenant", Maga.TENANT).put("user", who).put("asker", guardian))) }
                     .getOrElse { JSONObject().put("answer", "The health expert isn't available yet (${it.message}).") }
                 busy = false } } }) { Text(if (busy) "Asking…" else "Ask") }
             answer?.let { a ->
+                a.optString("risk").takeIf { it.isNotBlank() }?.let { risk ->
+                    val c = when (risk) { "emergency" -> Color(0xFFC62828); "caution" -> Color(0xFFEF6C00); else -> Color(0xFF2E7D32) }
+                    Text(risk.replaceFirstChar { it.uppercase() }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.background(c, RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 4.dp))
+                }
                 Text(a.optString("answer"), color = Ink)
-                a.optString("risk").takeIf { it.isNotBlank() && it != "none" && it != "low" }?.let { Text("Risk: $it", color = Color(0xFFC62828), fontWeight = FontWeight.Bold) }
                 val cites = a.optJSONArray("citations") ?: a.optJSONArray("sources")
                 if (cites != null) for (i in 0 until cites.length()) {
                     val c = cites.opt(i)
                     val url = (c as? JSONObject)?.optString("url") ?: c.toString()
                     val title = (c as? JSONObject)?.optString("title")?.ifBlank { null } ?: url
-                    TextButton({ runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }) { Text(title, fontSize = 14.sp) }
+                    val n = (c as? JSONObject)?.optInt("n", i + 1) ?: (i + 1)
+                    TextButton({ runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }) { Text("[$n] $title", fontSize = 14.sp) }
                 }
             }
         }
