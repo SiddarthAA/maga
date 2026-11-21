@@ -904,6 +904,18 @@ class Engine:
             ns.dirty = True
         if kind == "action":
             self._learn(tenant, user, ns)
+        if kind == "episode":  # backend's episode lines 'Action: <line> (ok) | ref {...}' become first-class actions
+            for i, m in enumerate(ACTION_LINE.finditer(text)):
+                try:
+                    ref = json.loads(m.group(3)) if m.group(3) else {}
+                except ValueError:
+                    ref = {}
+                if ref:
+                    tool = {"youtube": "play_youtube", "maps": "open_maps", "contact": "call_contact",
+                            "link": "open_link"}.get(_ref_type(None, ref), str(ref.get("type") or "action"))
+                    self.write_sync(tenant, user, "", "action", {"tool": tool, "ref": ref, "line": m.group(1),
+                                                                 "result": "ok" if m.group(2) else "",
+                                                                 "ts": observed, "src": f"episode:{fid}:action{i}"})
         return fid
 
     def _learn(self, tenant: str, user: str, ns: NS, min_count: int = 3) -> None:
@@ -1091,6 +1103,7 @@ class Engine:
 REF_TYPES = {"youtube": _fset("video vidio youtube song gaana bhajan movie chalisa वीडियो गाना भजन"),
              "link": _fset("link url website message लिंक"), "contact": _fset("call phone baat कॉल फ़ोन"),
              "maps": _fset("map maps place cab auto ride route rasta jagah जगह रास्ता कैब")}
+ACTION_LINE = re.compile(r"^Action: (.*?)( \(ok\))?(?: \| ref (\{.*\}))?\s*$", re.M)
 REF_FILLER = (STOP | ACK | R_AGAIN | R_THAT | R_WALA | EPISODIC | T_LAST | _fset(
     """do it play open show karo kar kare lagao laga chalao kholo dikhao phir se please wapas jo dekha suna tha
     फिर से करो लगाओ दिखाओ खोलो चलाओ जो देखा सुना"""))

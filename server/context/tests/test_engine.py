@@ -201,3 +201,15 @@ def test_actions_references_learned_preferences_now_and_memory_view(tmp_path):
     rows = eng.list("t", "amma", kind="routine")
     assert rows and rows[0]["scope"] == "personal" and eng.forget_id("t", "amma", rows[0]["id"])
     assert not eng.list("t", "amma", kind="routine")
+
+
+def test_backend_episode_action_lines_become_actions(tmp_path):
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    ep = ("Conversation at 2026-11-21 07:05:\namma: हनुमान चालीसा लगाओ\n"
+          'Action: played \'Shree Hanuman Chalisa\' on YouTube (ok) | ref {"type": "youtube", "id": "AETFvQonfV8", '
+          '"title": "Shree Hanuman Chalisa", "url": "https://youtu.be/AETFvQonfV8"}\nMaga: लगा दिया अम्मा।')
+    eng.write_sync("t", "amma", ep, "episode", {"ts": time.time() - 3600})
+    p = eng.retrieve_sync("t", "amma", "वो वाला वीडियो फिर से लगाओ", 800)
+    assert p.trace["intent"] == "reference" and "id=AETFvQonfV8" in p.items[0].text
