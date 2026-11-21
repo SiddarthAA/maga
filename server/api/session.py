@@ -319,6 +319,8 @@ class Session:
         except Exception:
             log.exception("brain failed")
             await self.say(line(SORRY, self.lang))
+        finally:
+            self.replied = True  # turn over (or cancelled): a late ack would talk after her answer
         self.touch()
         await self.state("listening")
 

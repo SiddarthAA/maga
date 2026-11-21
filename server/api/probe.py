@@ -25,7 +25,7 @@ async def main(base: str, clip: str | None):
             await ws.send(pcm[i:i + 640])
             await asyncio.sleep(0.02)
         await ws.send(json.dumps({"type": "end_of_speech"}))
-        eos, first, audio = time.perf_counter(), None, 0
+        eos, first, audio, busy = time.perf_counter(), None, 0, False
         while True:
             m = await asyncio.wait_for(ws.recv(), 30)
             if isinstance(m, bytes):
@@ -36,9 +36,10 @@ async def main(base: str, clip: str | None):
             print(msg)
             if msg["type"] == "tool":  # pretend the device did it
                 await ws.send(json.dumps({"type": "tool_result", "id": msg["id"], "ok": True, "data": {}}))
-            if msg["type"] == "state" and msg["status"] == "listening" and audio:
+            busy = busy or (msg["type"] == "state" and msg["status"] == "thinking")
+            if msg["type"] == "state" and msg["status"] == "listening" and busy:
                 break
-    print(f"ttfa_client_ms={(first - eos) * 1000:.1f} audio_s={audio / 32000:.2f}")
+    print(f"ttfa_client_ms={(first - eos) * 1000 if first else -1:.1f} audio_s={audio / 32000:.2f}")
 
 
 if __name__ == "__main__":
