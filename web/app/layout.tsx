@@ -4,6 +4,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ParentProvider } from "@/lib/maga";
 import { AppSidebar, TopBar } from "./ui";
+import { ApprovalBanner } from "./tasks";
 import "./globals.css";
 
 const newsreader = Newsreader({ variable: "--font-newsreader", subsets: ["latin"], weight: ["500", "600"], style: ["normal", "italic"] });
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <AppSidebar />
               <SidebarInset className="bg-background">
                 <TopBar />
+                <ApprovalBanner />
                 <div className="mx-auto w-full max-w-[1120px] px-4 pb-16 pt-2 sm:px-8">{children}</div>
               </SidebarInset>
             </SidebarProvider>

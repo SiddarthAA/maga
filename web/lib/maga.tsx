@@ -8,7 +8,7 @@ const T = `/api/v1/tenants/${TENANT}`;
 /** Calls the backend through our proxy. Returns null on any failure, so pages can feature-detect. */
 export async function api<R = unknown>(path: string, method = "GET", body?: unknown): Promise<R | null> {
   try {
-    const r = await fetch(path.startsWith("/v1/experts") ? `/api${path}` : T + path, {
+    const r = await fetch(path.startsWith("/v1/") ? `/api${path}` : T + path, {
       method, cache: "no-store", headers: { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -127,3 +127,34 @@ export const WHY: Record<string, string> = {
   bm25: "Memory search", vector: "Meaning match", graph: "Family graph", recent: "Recent", profile: "Profile", now: "Right now",
 };
 export const loadTraces = (user: string, limit = 50) => api<Trace[]>(`/users/${user}/context-traces?limit=${limit}`);
+
+/** Family tasks (contracts 'Family tasks'): the son asks, Maga does it on her phone, he approves Book/Pay. */
+export type TaskState = "queued" | "running" | "needs_approval" | "done" | "declined" | "failed" | "offline";
+export type Task = {
+  id: string; user: string; expert: string; request: string; state: TaskState; ts?: number;
+  steps: { ts: number; text: string }[]; approval?: { question: string; detail?: string; fare?: string | number }; result?: unknown; error?: string;
+};
+export const LIVE: TaskState[] = ["queued", "running", "needs_approval"];
+export const startTask = (user: string, expert: string, request: string) =>
+  api<{ task: string } | Task>(`/users/${user}/tasks`, "POST", { expert, request, asker: "siddarth" });
+export const getTask = (id: string) => api<Task>(`/v1/tasks/${encodeURIComponent(id)}`);
+export const answerTask = (id: string, approved: boolean) => api(`/v1/tasks/${encodeURIComponent(id)}/approve`, "POST", { approved });
+export const listTasks = (user: string, limit = 6) => api<Task[]>(`/users/${user}/tasks?limit=${limit}`);
+
+/** Her phone's setup, from GET /users/{u}/onboarding: an array, {steps:[...]}, or {key: bool}. */
+export type OnboardStep = { key: string; label: string; done: boolean };
+const OB_LABEL: Record<string, string> = {
+  mic: "Microphone", microphone: "Microphone", accessibility: "Screen help", screen: "Screen help", screen_help: "Screen help",
+  notifications: "Notifications", notification: "Notifications", overlay: "Show over other apps", show_over_apps: "Show over other apps",
+  voice_test: "Voice test", voice: "Voice test",
+};
+export function normOnboarding(raw: unknown): OnboardStep[] | null {
+  if (!raw || typeof raw !== "object") return null;
+  const list: unknown[] = Array.isArray(raw) ? raw : Array.isArray((raw as { steps?: unknown[] }).steps) ? (raw as { steps: unknown[] }).steps
+    : Object.entries(raw as Record<string, unknown>).map(([key, v]) => ({ key, done: typeof v === "object" && v ? (v as { done?: boolean }).done : v }));
+  return list.map((x) => {
+    const r = x as { key?: string; name?: string; label?: string; done?: unknown; ok?: unknown };
+    const key = String(r.key ?? r.name ?? "");
+    return { key, label: r.label ?? OB_LABEL[key] ?? key.replace(/_/g, " "), done: !!(r.done ?? r.ok) };
+  }).filter((s) => s.key);
+}

@@ -4,6 +4,7 @@ import { Check, MessageCircle, Music, Phone, Pill, ShieldAlert, TriangleAlert, X
 import { api, clock, clockOf, dayStatus, hhmm, isScam, istNow, loadDay, pronoun, slots, useParents, type Alert, type Day, type Memory, type Parent, type Slot } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { Chip } from "./ui";
+import { FamilyTasks, OnboardingTicks } from "./tasks";
 
 // The sun path: 5 AM at the left horizon, 11 PM at the right.
 const START = 5 * 60, END = 23 * 60, W = 1000, H = 250, CX = 500, BASE = 225, RX = 440, RY = 190;
@@ -150,6 +151,9 @@ export default function Today() {
         </div>
       </section>
 
+      <OnboardingTicks p={parent} hideWhenDone />
+      <FamilyTasks p={parent} />
+
       {attention.length > 0 && (
         <section className="panel border-bad/30 bg-bad-bg/50 p-5 sm:p-6" aria-labelledby="attn">
           <h2 id="attn" className="font-display text-[20px] font-semibold">Needs your attention</h2>
@@ -158,7 +162,7 @@ export default function Today() {
               <li key={a.id} className="flex flex-wrap items-center gap-3 py-3">
                 <TriangleAlert className="size-4 text-bad" aria-hidden />
                 <span className="tnum w-16 text-[13px] text-muted-foreground">{clock(a.ts)}</span>
-                <span className="min-w-0 flex-1">{a.text}</span>
+                <span className="min-w-0 basis-full sm:flex-1 sm:basis-auto">{a.text}</span>
                 <button onClick={() => ack(a)} className="min-h-9 rounded-full px-3 text-[13px] font-medium ring-1 ring-border hover:bg-card">Mark as seen</button>
               </li>
             ))}

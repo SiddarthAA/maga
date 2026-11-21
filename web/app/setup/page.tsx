@@ -5,6 +5,7 @@ import { Check, Plus, X } from "lucide-react";
 import { api, useParents, type Parent } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { PageTitle } from "../ui";
+import { OnboardingTicks } from "../tasks";
 
 type MedIn = { name: string; dose: string; time: string; food: string; purpose: string };
 type PersonIn = { name: string; relation: string; phone: string };
@@ -167,6 +168,7 @@ export default function Setup() {
       )}
       {step === PAIR && paired && <>
         <PairPanel id={paired.id} name={paired.name} />
+        {parents?.find((p) => p.id === paired.id) && <div className="mt-6"><OnboardingTicks p={parents.find((p) => p.id === paired.id)!} /></div>}
         <button className="btn-quiet mt-4" onClick={() => { setPaired(null); setStep(0); setName(""); }}>Set up someone else</button>
       </>}
     </>
