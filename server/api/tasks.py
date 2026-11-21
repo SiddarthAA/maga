@@ -1,0 +1,135 @@
+"""Family tasks (DECISIONS 55, contracts 'Family tasks'): the son asks from the web app, Maga does it on her phone,
+the son approves the critical tap (Book/Pay). Brain runs the flow (brain.run_task) inside her live session; backend
+owns state, steps, approvals, Telegram lines, and the medicine tasks (reminders are backend's)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import secrets
+import time
+
+from core.contracts import Turn
+
+from . import proactive, session, store
+
+log = logging.getLogger("api.tasks")
+
+APPROVE_TIMEOUT_S = 300
+APPROVALS: dict[str, asyncio.Future] = {}  # task id -> the son's answer
+TASKS: set[asyncio.Task] = set()
+
+
+def get(tid: str) -> dict | None:
+    return store.one("select * from tasks where id=?", tid)
+
+
+def update(tid: str, **vals) -> dict:
+    vals["updated"] = time.time()
+    store.update("tasks", {"id": tid}, **{k: (json.dumps(v) if k == "result" and isinstance(v, str) else v) for k, v in vals.items()})
+    return get(tid)
+
+
+def step(tid: str, text: str):
+    t = get(tid)
+    update(tid, steps=[*t["steps"], {"ts": time.time(), "text": str(text)}])
+
+
+def tell_son(t: dict, text: str):
+    if store.telegram_on(t["tenant"]):
+        store.telegram("", f"{store.MARKER} task: {text}", raw=True)
+
+
+def create(v, tenant: str, user: str, expert: str, request: str, asker: str) -> dict:
+    tid = f"t-{secrets.token_hex(5)}"
+    now = time.time()
+    live = [s for s in session.CONNECTED.get((tenant, user), ())]
+    store.insert("tasks", id=tid, tenant=tenant, user=user, expert=expert, request=request, asker=asker,
+                 state="queued" if live else "offline", steps=[], created=now, updated=now)
+    if not live:
+        step(tid, "Her phone isn't connected to Maga right now, so nothing was done. Try again when her app is open.")
+        return get(tid)
+    t = asyncio.create_task(run(v, live[0], tid))
+    TASKS.add(t)
+    t.add_done_callback(TASKS.discard)
+    return get(tid)
+
+
+async def run(v, s, tid: str):
+    t = get(tid)
+    try:
+        if t["expert"] == "medicine":
+            await medicine(v, s, t)
+            return
+        f = getattr(v.brain, "run_task", None)
+        if not callable(f):
+            update(tid, state="failed", error="Maga's brain can't run family tasks yet (brain.run_task is missing).")
+            return
+        task = {"id": tid, "expert": t["expert"], "request": t["request"], "asker": t["asker"]}
+        declined = []
+
+        async def ask_family(question: str, detail: dict | None = None) -> bool:
+            detail = detail or {}
+            loop = asyncio.get_running_loop()
+            fut = APPROVALS[tid] = loop.create_future()
+            update(tid, state="needs_approval", approval={"question": question, "detail": detail, "fare": detail.get("fare")})
+            step(tid, f"Waiting for your OK: {question}")
+            tell_son(get(tid), f"{question} Open Maga for Family to approve.")
+            try:
+                ok = bool(await asyncio.wait_for(fut, APPROVE_TIMEOUT_S))
+            except TimeoutError:
+                ok = False
+                step(tid, "No answer in 5 minutes, so Maga stopped.")
+            finally:
+                APPROVALS.pop(tid, None)
+            if not ok:
+                declined.append(question)
+            update(tid, state="running" if ok else "declined")
+            return ok
+
+        turn = Turn(tenant=t["tenant"], user=t["user"], session=s.id, text=t["request"], lang=s.speak_lang,
+                    ts=time.time(), native="", speaker=s.voice)
+        update(tid, state="running")
+        await s.family_task(f(turn, task, lambda text: step(tid, text), ask_family))
+        if declined:
+            update(tid, state="declined", result=task.get("result"))
+            return
+        update(tid, state="done", result=task.get("result") or "Done.")
+        tell_son(get(tid), f"Done: {t['request']}. {_text(task.get('result'))}".strip())
+    except Exception as e:
+        log.exception("family task %s failed", tid)
+        update(tid, state="failed", error=f"{type(e).__name__}: {str(e)[:200]}")
+
+
+def _text(r) -> str:
+    return r if isinstance(r, str) else ", ".join(f"{k}: {v}" for k, v in (r or {}).items())
+
+
+async def medicine(v, s, t: dict):
+    """'remind her about Metformin now' runs the reminder; 'mark Metformin taken' is the son's own dose entry."""
+    req = t["request"].lower()
+    meds = store.rows("select * from profile where tenant=? and user=? and kind='medication' order by id", t["tenant"], t["user"])
+    med = next((m for m in meds if m["data"]["name"].lower() in req), meds[0] if meds else None)
+    if not med:
+        update(t["id"], state="failed", error="No medicines are set up for her yet.")
+        return
+    if re.search(r"\b(mark|taken|took|gave|given)\b", req):
+        r = proactive.Reminder(v, t["tenant"], t["user"], med["data"], (med["data"].get("times") or ["09:00"])[0])
+        await r.dose_event("taken", via=f"marked by {t['asker'] or 'family'}")
+        step(t["id"], f"Marked {r.label} as taken")
+        update(t["id"], state="done", result=f"{r.label} marked taken")
+        return
+    update(t["id"], state="running")
+    r = proactive.remind_now(v, t["tenant"], t["user"], med)
+    step(t["id"], f"Reminding her to take {r.label} now")
+    update(t["id"], state="done", result=f"Reminder for {r.label} started; you'll get an alert if she doesn't take it in 30 minutes")
+
+
+def approve(tid: str, approved: bool) -> dict | None:
+    fut = APPROVALS.get(tid)
+    if not fut or fut.done():
+        return None
+    step(tid, "You approved it" if approved else "You said no")
+    fut.set_result(approved)
+    return get(tid)

@@ -20,7 +20,7 @@ from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, WebSocket
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import proactive, store, stubs
+from . import proactive, store, stubs, tasks
 from .session import CONNECTED, Session, keep_warm, warm
 
 log = logging.getLogger("api")
@@ -649,6 +649,78 @@ async def forget_memory(tenant: str, user: str, fid: str):
     if not (await r if inspect.isawaitable(r) else r):
         raise HTTPException(404, "fact not found")
     return {"ok": True}
+
+
+# --- family tasks: the son asks, Maga does it on her phone (DECISIONS 55) ---------------------
+
+class TaskIn(BaseModel):
+    expert: Literal["ride", "youtube", "groceries", "medicine"]
+    request: str = Field(min_length=1, max_length=500)
+    asker: str = ""
+
+
+class ApproveIn(BaseModel):
+    approved: bool
+
+
+def _task(t: dict) -> dict:
+    return {k: t[k] for k in ("id", "user", "expert", "request", "asker", "state", "steps", "approval", "result", "error",
+                              "created", "updated") if k in t}
+
+
+@app.post("/v1/tenants/{tenant}/users/{user}/tasks", status_code=202)
+async def create_task(tenant: str, user: str, body: TaskIn):
+    get_user(tenant, user)
+    t = tasks.create(app.state.v, tenant, user, body.expert, body.request, body.asker)
+    return {"task": t["id"], **_task(t)}
+
+
+@app.get("/v1/tasks/{tid}")
+def get_task(tid: str):
+    return _task(must(tasks.get(tid), "task"))
+
+
+@app.get("/v1/tenants/{tenant}/users/{user}/tasks")
+def list_tasks(tenant: str, user: str, limit: int = 20):
+    rows = store.rows("select * from tasks where tenant=? and user=? order by created desc limit ?", tenant, user, max(1, min(limit, 100)))
+    return [_task(t) for t in rows]
+
+
+@app.post("/v1/tasks/{tid}/approve")
+def approve_task(tid: str, body: ApproveIn):
+    must(tasks.get(tid), "task")
+    t = tasks.approve(tid, body.approved)
+    if t is None:
+        raise HTTPException(409, "this task isn't waiting for approval")
+    return _task(t)
+
+
+# --- onboarding: which permission steps her phone has done (frontend reports them) --------------
+
+ONBOARD_STEPS = ("mic", "screen", "notifications", "overlay", "test_voice")
+
+
+class OnboardIn(BaseModel):
+    step: Literal["mic", "screen", "notifications", "overlay", "test_voice"]
+    done: bool = True
+
+
+@app.post("/v1/tenants/{tenant}/users/{user}/onboarding")
+def set_onboarding(tenant: str, user: str, body: OnboardIn):
+    steps = _onboarding(tenant, user) | {body.step: body.done}
+    store.set_settings(tenant, user, {"onboarding": steps})
+    return {"steps": steps}
+
+
+@app.get("/v1/tenants/{tenant}/users/{user}/onboarding")
+def get_onboarding(tenant: str, user: str):
+    return {"steps": _onboarding(tenant, user)}
+
+
+def _onboarding(tenant: str, user: str) -> dict:
+    get_user(tenant, user)
+    saved = store.settings(tenant, user).get("onboarding") or {}
+    return {k: bool(saved.get(k, False)) for k in ONBOARD_STEPS}
 
 
 # --- context X-ray: what the engine fetched for each turn (round 6) -------------------------

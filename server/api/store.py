@@ -29,6 +29,10 @@ create table if not exists pair_codes(
   code text primary key, tenant text not null, user text not null, expires_at real not null, claimed_at real);
 create table if not exists summaries(
   id integer primary key, tenant text not null, guardian text not null, text text not null, ts real not null);
+create table if not exists tasks(
+  id text primary key, tenant text not null, user text not null, expert text not null, request text not null,
+  asker text not null default '', state text not null, steps text not null default '[]', approval text, result text,
+  error text, created real not null, updated real not null);
 create table if not exists doses(
   id integer primary key, tenant text not null, user text not null, medication text not null,
   status text not null check(status in ('taken','missed')), slot text not null default '', ts real not null);
@@ -58,7 +62,7 @@ create table if not exists settings(
   primary key(tenant, user, key));
 """
 
-JSON_COLS = ("aliases", "value", "data")
+JSON_COLS = ("aliases", "value", "data", "steps", "approval", "result")
 
 
 @contextmanager
@@ -76,7 +80,7 @@ def db():
 def _out(r: sqlite3.Row) -> dict:
     d = dict(r)
     for k in JSON_COLS:
-        if k in d:
+        if k in d and d[k] is not None:
             d[k] = json.loads(d[k])
     if "acked" in d:
         d["acked"] = bool(d["acked"])

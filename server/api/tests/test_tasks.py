@@ -1,0 +1,106 @@
+import time
+
+from api import stubs
+from api.tests.test_session import frames, idle
+
+B = "/v1/tenants/maga"
+
+
+def until(cond, s=3.0):
+    t = time.time()
+    while time.time() - t < s and not cond():
+        time.sleep(0.02)
+    return cond()
+
+
+def test_task_offline_when_her_app_is_closed(client):
+    r = client.post(f"{B}/users/amma/tasks", json={"expert": "youtube", "request": "play Hanuman Chalisa", "asker": "ravi"})
+    assert r.status_code == 202 and r.json()["state"] == "offline"
+    t = client.get(f"/v1/tasks/{r.json()['task']}").json()
+    assert t["state"] == "offline" and "isn't connected" in t["steps"][0]["text"]
+    assert client.post(f"{B}/users/amma/tasks", json={"expert": "flights", "request": "x"}).status_code == 422
+
+
+def test_ride_task_with_the_sons_approval(client, monkeypatch):
+    seen = {}
+
+    async def run_task(self, turn, task, on_step, ask_family):
+        seen["turn"] = (turn.text, turn.session.startswith("s-"), turn.speaker)
+        yield "माँ, सिद्धार्थ ने आपके लिए मंदिर की गाड़ी बुक करवाई है।"
+        on_step("Opened Uber")
+        yield stubs.ToolCall(id="u1", name="open_app", args={"package": "com.ubercab"})
+        on_step("Picked Uber Auto, ₹140-190")
+        ok = await ask_family("Book Uber Auto to the temple for ₹140-190?", {"fare": "₹140-190", "app": "Uber"})
+        if ok:
+            on_step("Booked")
+            task["result"] = {"trip": "Uber Auto", "plate": "KA01AB1234", "eta": "4 min"}
+            yield "गाड़ी बुक हो गई।"
+    monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        tid = client.post(f"{B}/users/amma/tasks", json={"expert": "ride", "request": "book Amma an auto to the temple",
+                                                          "asker": "ravi"}).json()["task"]
+        out = frames(ws, lambda k, m: k == "tool")
+        assert [m for k, m in out if k == "say"][0]["text"].startswith("माँ, सिद्धार्थ")
+        ws.send_json({"type": "tool_result", "id": "u1", "ok": True, "data": {}})
+        assert until(lambda: client.get(f"/v1/tasks/{tid}").json()["state"] == "needs_approval")
+        t = client.get(f"/v1/tasks/{tid}").json()
+        assert t["approval"] == {"question": "Book Uber Auto to the temple for ₹140-190?",
+                                 "detail": {"fare": "₹140-190", "app": "Uber"}, "fare": "₹140-190"}
+        assert client.post(f"/v1/tasks/{tid}/approve", json={"approved": True}).status_code == 200
+        frames(ws, idle)
+    assert until(lambda: client.get(f"/v1/tasks/{tid}").json()["state"] == "done")
+    t = client.get(f"/v1/tasks/{tid}").json()
+    assert t["result"] == {"trip": "Uber Auto", "plate": "KA01AB1234", "eta": "4 min"}
+    assert [s["text"] for s in t["steps"]] == ["Opened Uber", "Picked Uber Auto, ₹140-190",
+                                               "Waiting for your OK: Book Uber Auto to the temple for ₹140-190?",
+                                               "You approved it", "Booked"]
+    assert seen["turn"] == ("book Amma an auto to the temple", True, "son")
+    assert client.post(f"/v1/tasks/{tid}/approve", json={"approved": True}).status_code == 409  # not waiting any more
+    assert [x["id"] for x in client.get(f"{B}/users/amma/tasks").json()] == [tid]
+
+
+def test_declined_task(client, monkeypatch):
+    async def run_task(self, turn, task, on_step, ask_family):
+        if not await ask_family("Pay ₹420 for milk and atta?", {"fare": "₹420"}):
+            yield "ठीक है माँ, रहने देते हैं।"
+    monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        tid = client.post(f"{B}/users/amma/tasks", json={"expert": "groceries", "request": "order her usual milk"}).json()["task"]
+        assert until(lambda: client.get(f"/v1/tasks/{tid}").json()["state"] == "needs_approval")
+        client.post(f"/v1/tasks/{tid}/approve", json={"approved": False})
+        frames(ws, idle)
+    assert until(lambda: client.get(f"/v1/tasks/{tid}").json()["state"] == "declined")
+
+
+def test_medicine_tasks_are_backends(client):
+    client.post(f"{B}/users/amma/profile/medications", json={"name": "Metformin", "dose": "500 mg", "times": ["21:00"]})
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        tid = client.post(f"{B}/users/amma/tasks", json={"expert": "medicine", "request": "mark Metformin taken", "asker": "ravi"}).json()["task"]
+        assert until(lambda: client.get(f"/v1/tasks/{tid}").json()["state"] == "done")
+    assert client.get(f"{B}/users/amma/doses").json()[0]["status"] == "taken"
+
+
+def test_onboarding_steps_and_spoken_lines(client, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    assert client.get(f"{B}/users/amma/onboarding").json() == {"steps": dict.fromkeys(
+        ["mic", "screen", "notifications", "overlay", "test_voice"], False)}
+    assert client.post(f"{B}/users/amma/onboarding", json={"step": "mic", "done": True}).json()["steps"]["mic"] is True
+    assert client.get(f"{B}/users/amma/onboarding").json()["steps"]["mic"] is True
+    assert client.post(f"{B}/users/amma/onboarding", json={"step": "camera"}).status_code == 422
+    got = {}
+    fake = SimpleNamespace(fixed_lines=lambda t, u, lang, speaker: got.update(speaker=speaker) or
+                           {"onboard_mic": "माँ, माइक की अनुमति दीजिए।"})
+    monkeypatch.setitem(sys.modules, "brain", fake)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "onboard", "step": "mic"})
+        out = frames(ws, idle)
+    assert [m["text"] for k, m in out if k == "say"] == ["माँ, माइक की अनुमति दीजिए।"] and got["speaker"] == "son"

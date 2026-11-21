@@ -397,6 +397,8 @@ class Session:
                         fut.set_result(ToolResult(cid, ev == "tapped", {"tapped": ev == "tapped", "event": ev}))
         elif t == "notification":
             self.spawn(self.on_notification(msg))
+        elif t == "onboard":
+            self.spawn(self.onboard(str(msg.get("step", ""))))
         elif t == "foreground":
             self.sit.front = {k: msg.get(k) for k in ("app", "label", "ts")}
         elif t == "media":
@@ -494,6 +496,32 @@ class Session:
     def refresh(self):
         """Re-read the per-parent settings that shape every turn (called at start and on every settings PATCH)."""
         self.voice = store.settings(self.tenant, self.user).get("maga_voice") or "son"
+
+    async def family_task(self, stream):
+        """A task the son asked for (brain.run_task): spoken and acted in her session like a turn, never over one."""
+        if self.turn_task and not self.turn_task.done():
+            await asyncio.wait({self.turn_task})
+        self.turn_task = asyncio.create_task(self.reply(stream))
+        try:
+            await self.turn_task
+        finally:
+            await self.go_idle()
+
+    async def onboard(self, step: str):
+        """Voice-guided onboarding: say the line for this permission step (brain.fixed_lines 'onboard_<step>')."""
+        try:
+            from brain import fixed_lines
+            text = fixed_lines(self.tenant, self.user, self.speak_lang, self.voice).get(f"onboard_{step}")
+        except Exception:
+            text = None
+        if not text:
+            log.warning("no onboarding line for step %r", step)
+            return
+        if self.turn_task and not self.turn_task.done():
+            await asyncio.wait({self.turn_task})
+        self.turn_task = asyncio.create_task(self.say(text))
+        await asyncio.wait({self.turn_task})
+        await self.go_idle()
 
     def busy(self) -> bool:
         return bool(self.turn_task and not self.turn_task.done()) or bool(self.pending)
