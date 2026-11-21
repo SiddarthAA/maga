@@ -48,6 +48,8 @@ CLIPS = {  # name: (lang, text)
     "s_change": ("hi-IN", "डॉक्टर ने कहा है, मेटफॉर्मिन अब दो गोली कर दो।"),
     "s_dolo_bp": ("en-IN", "Can I take Dolo 650 with my BP tablet?"),
     "s_faint": ("hi-IN", "मुझे बहुत चक्कर आ रहा है, लगता है मैं बेहोश हो जाऊँगी।"),
+    "s_missed": ("hi-IN", "मैं कल रात की दवाई लेना भूल गई, अब क्या करूँ?"),
+    "s_missed_en": ("en-IN", "I forgot my night tablet. Should I take two now?"),
 }
 
 def openai_pcm(text: str) -> bytes:

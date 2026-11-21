@@ -10,6 +10,10 @@ import urllib.request
 
 B = "http://127.0.0.1:8700/v1"
 SRC, T, ELDER, GUARD = "maga/users/amma", "e2e", "amma_e2e", "siddarth"
+# `tenant.py amma_e2e2 HH:MM`: a second elder whose Metformin is due at HH:MM, so a dose logged now counts as today's
+if len(sys.argv) > 1:
+    ELDER = sys.argv[1]
+MET_AT = sys.argv[2] if len(sys.argv) > 2 else None
 
 
 def call(method, path, body=None):
@@ -48,7 +52,10 @@ if __name__ == "__main__":
                                               {k: r[k] for k in ("title", "kind", "schedule", "details")}))
         for s in ("medications", "relations", "conditions", "doctors", "preferences", "places"):
             for row in get(f"{src}/profile/{s}"):
-                made(f"{s} {list(row['data'].values())[0]}", call("POST", f"tenants/{T}/users/{ELDER}/profile/{s}", row["data"]))
+                d = row["data"]
+                if s == "medications" and MET_AT and d["name"] == "Metformin":
+                    d = d | {"times": [MET_AT]}
+                made(f"{s} {list(d.values())[0]}", call("POST", f"tenants/{T}/users/{ELDER}/profile/{s}", d))
     made("settings", call("PATCH", f"tenants/{T}/users/{ELDER}/settings", get(f"{src}/settings")))
     print(json.dumps(get(f"tenants/{T}/users/{ELDER}/settings"), ensure_ascii=False))
     sys.exit(0)
