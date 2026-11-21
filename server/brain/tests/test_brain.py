@@ -1286,3 +1286,75 @@ def test_listening_after_a_where_question_and_family_ride_order(monkeypatch):
     assert seq[0].startswith("माँ, रवि ने आपके लिए") and seq[1] == "माँ, मंदिर के लिए उबर कैब देख रहा हूँ।", seq
     assert not any("रात हो गई" in x for x in seq if isinstance(x, str))
     assert not any(isinstance(x, ToolCall) and x.name == "alert_family" and "asked for" in x.args["summary"] for x in out)
+
+
+def test_dose_question_answers_from_the_log(monkeypatch):
+    import sys
+    class Health:
+        def __init__(self):
+            self.kw = None
+
+        async def ask(self, name, question, tenant=None, user=None, lang=None):
+            self.kw = (name, question, lang)
+            return {"answer": "Today so far: Metformin 500 mg: missed.", "spoken": "आज अब तक: Metformin 500 mg: छूट गई।", "risk": "safe"}
+    h = Health()
+    monkeypatch.setitem(sys.modules, "experts", h)
+
+    def fn(model, tools, force, msgs):
+        raise AssertionError("a dose-log question never reaches the free-form model")
+        yield
+    scripted(monkeypatch, fn)
+    out = _go(brain(), "Did I take today's medicine?", "मैंने आज की दवाई ली?", "auto", ContextPack(), lambda c: ToolResult(c.id, True))
+    assert out == ["आज अब तक: मेटफॉर्मिन 500 मिलीग्राम: छूट गई।"] and h.kw[0] == "health" and h.kw[2] == "hi-IN"
+    assert B.wants_dose_log(Turn("maga", "amma", "s", "When is my next medicine?", "hi-IN", 0, "अगली दवाई कब है?"))
+    assert not B.wants_dose_log(Turn("maga", "amma", "s", "I took two BP tablets by mistake, what should I do?", "hi-IN", 0))
+
+
+def test_health_question_goes_in_english_and_is_rewritten(monkeypatch):
+    import sys
+    class Health:
+        async def ask(self, name, question, tenant=None, user=None, lang=None):
+            self.kw = (question, lang)
+            return {"answer": "Yes, Dolo 650 (paracetamol) is generally fine with BP tablets; follow Dr. Sharma's advice.",
+                    "spoken": "Yes, Dolo 650 is generally fine with your BP tablet.", "risk": "safe"}
+    h = Health()
+    monkeypatch.setitem(sys.modules, "experts", h)
+
+    def fn(model, tools, force, msgs):
+        assert not tools and "Expert answer: Yes, Dolo 650" in msgs[-1]["content"][0]["text"]
+        yield "माँ, डोलो 650 आमतौर पर BP की गोली के साथ ले सकती हैं।"
+    scripted(monkeypatch, fn)
+    out = _go(brain(), "Can I take Dolo 650 with my BP tablet?", "डोलो 650 बीपी की गोली के साथ ले सकती हूँ?", "auto", ContextPack(),
+              lambda c: ToolResult(c.id, True))
+    assert h.kw == ("Can I take Dolo 650 with my BP tablet?", "en") and out[-1].startswith("माँ, डोलो 650")
+
+
+def test_maps_uses_her_saved_place(monkeypatch):
+    scripted(monkeypatch, lambda *a: iter(()))
+    places = ContextPack([ContextItem("Temple: Sri Venkateswara Temple, Malleswaram; aliases मंदिर, mandir", "place", "pl1", 1.0)])
+    out = _go(brain(), "Show me the way to the temple", "मंदिर का रास्ता दिखाओ", "auto", places, lambda c: ToolResult(c.id, True))
+    maps = [x for x in out if isinstance(x, ToolCall) and x.name == "open_maps"][0]
+    assert maps.args == {"query": "Sri Venkateswara Temple, Malleswaram", "mode": "navigate"}, maps.args
+
+
+def test_fare_from_the_screen_and_task_result(monkeypatch):
+    no_fare = FakeRide({**TEMPLE, "est_fare": ""}, spoken="")
+    book = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Uber Auto / 3 min"}, {"id": 1, "text": "₹142"},
+            {"id": 2, "text": "Book Uber Auto", "clickable": True}]}
+    seen = iter([book, TRIP, TRIP])
+    dev = lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {})
+    out = _ride_run(monkeypatch, no_fare, dev)
+    q = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm").args["question"]
+    assert "₹142" in q, q  # the fare Uber shows, not the expert's (empty) estimate
+    # a family task that gets stuck reports failed, not done
+    stuck = [RATING_SHEET] * 6
+    seen2 = iter(stuck)
+    task = {"expert": "ride", "request": "book Amma an auto"}
+    out, steps, asked = _task_run(monkeypatch, task, lambda c: ToolResult(c.id, True, next(seen2) if c.name == "read_screen" else {}),
+                                  True, FakeRide(TEMPLE, spoken=""))
+    assert task["result"]["state"] == "failed" and "Nothing was booked" in task["result"]["reason"], task["result"]
+    assert steps[-1] == task["result"]["reason"]
+    seen3 = iter([CHOOSE, TRIP, TRIP])
+    task = {"expert": "ride", "request": "book Amma an auto"}
+    _task_run(monkeypatch, task, lambda c: ToolResult(c.id, True, next(seen3) if c.name == "read_screen" else {}), True, FakeRide(TEMPLE))
+    assert task["result"] == {"ok": True, "state": "done", "reason": "Done."}

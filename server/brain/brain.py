@@ -376,6 +376,21 @@ PLACE = re.compile(r".*\b(?:nearest|closest|nearby|to|reach|where is)\s+(?:the\s
                    r"([\w' .&-]{2,60}?)(?:\s+(?:from here|please|now|today))?\s*[?.!]*$", re.I)
 
 
+def saved_place(query: str, turn: Turn, context: ContextPack | None) -> str | None:
+    """'temple' / 'मंदिर' -> her saved place's name + address ('Sri Venkateswara Temple, Malleswaram'), so Maps opens HER temple."""
+    words = {w.lower() for w in re.findall(r"[\w\u0900-\u097f']+", f"{query} {turn.text} {turn.native}") if len(w) > 2} - {"nearest", "the", "take"}
+    for i in (context.items if context else []):
+        if i.kind != "place":
+            continue
+        name, _, rest = i.text.partition(":")
+        names = {name.strip().lower(), *(a.strip().lower() for a in re.split(r"[,;]", rest.split("aliases", 1)[1]) if a.strip())} \
+            if "aliases" in rest else {name.strip().lower()}
+        if words & {n for n in names if n} or any(n and n in f"{turn.text} {turn.native}".lower() for n in names):
+            addr = re.split(r";|\baliases\b", rest)[0].strip(" ,.")
+            return addr or name.strip()
+    return None
+
+
 def maps_request(turn: Turn) -> tuple[str, str] | None:
     """(query, 'search'|'navigate') if she wants a place or directions; cab bookings and phone how-tos are not maps."""
     text = f"{turn.text}\n{turn.native}"
@@ -408,6 +423,16 @@ DOSE_TAKEN = re.compile(r"(ले|खा) (ली|लिया|ली है|ल
 
 
 DOSE_STATUS = re.compile(r"\bdid i (take|have)\b|\bhave i taken\b|ली क्या|ले ली क्या|खा ली क्या|ली थी|ली है क्या|\b(li|le li|kha li) kya\b", re.I)
+
+
+DOSE_NEXT = re.compile(r"\bnext (dose|medicine|tablet|pill)\b|\bwhen is (my|the) next\b|अगली|अगला|\bagli\b|\bagla\b", re.I)
+
+
+def wants_dose_log(turn: Turn) -> bool:
+    """'मैंने आज की दवाई ली?', 'did I take it', 'अगली दवाई कब है?': answered only from her dose log and schedule."""
+    text = f"{turn.text}\n{turn.native}"
+    return bool(HEALTH_WORDS.search(text) or re.search(r"\b(it|them)\b|ली\b|लिया", text)) and \
+        bool(DOSE_STATUS.search(text) or DOSE_NEXT.search(text) or re.search(r"ली\?|ली थी|ली क्या", text))
 
 
 def wants_health(turn: Turn) -> bool:
@@ -718,6 +743,15 @@ def app_label(pkg: str | None) -> str:
     return known.get(pkg or "", next((n for _, pk, n in APPS if pk == pkg), "the app"))
 
 
+FARE = re.compile(r"₹\s?\d[\d,]*(?:\.\d+)?(?:\s?[-–]\s?₹?\s?\d[\d,]*)?")
+
+
+def screen_fare(text: str) -> str:
+    """The fare the ride app itself shows ('Uber Go ₹142'), so her confirm says what she'll actually pay."""
+    m = FARE.search(text or "")
+    return m.group(0).replace(" ", "") if m else ""
+
+
 def plain_vehicle(vehicle: str, app: str) -> str:
     """'Uber Go' -> 'an Uber Go'; 'auto' -> 'an Uber auto'."""
     v = vehicle if app.lower() in vehicle.lower() else f"{app} {vehicle}"
@@ -794,6 +828,7 @@ class LLMBrain:
         self._pushed: dict[str, tuple] = {}
         self._last_act: dict[str, float] = {}
         self._trace_path: dict[str, Path] = {}
+        self._last_out: dict[str, dict] = {}  # session -> the last auto loop's outcome (family tasks report it)
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
         self.last_task: dict[tuple, tuple] = {}  # (tenant, user) -> (goal, app) of the last guide, for 'तुम ही कर दो'
@@ -890,17 +925,19 @@ class LLMBrain:
             return None
         return experts if callable(getattr(experts, "ask", None)) else None
 
-    async def _ask_expert(self, experts, name: str, turn: Turn, timeout: float = 7.0, origin: str = "parent",
-                          asker: str | None = None, ctx: dict | None = None) -> dict | None:
+    async def _ask_expert(self, experts, name: str, turn: Turn, timeout: float = 12.0, origin: str = "parent",
+                          asker: str | None = None, ctx: dict | None = None, english: bool = False) -> dict | None:
         """experts.ask(name, question, tenant, user, ..., origin, asker, ctx) -> {answer, spoken, citations, risk, ...};
         sync or async; only the kwargs its signature takes; None on error/timeout. origin='family' for the son's tasks."""
         q = turn.native or turn.text
-        if turn.native and turn.text and turn.native != turn.text:
+        if english and turn.text:  # knowledge experts answer the English pivot in English (short, ~3 s); we rewrite it for her
+            q = turn.text
+        elif turn.native and turn.text and turn.native != turn.text:
             q = f"{turn.text} (her words: {turn.native})"
         try:
             fn = experts.ask
             params = inspect.signature(fn).parameters
-            kw = {k: v for k, v in dict(tenant=turn.tenant, user=turn.user, session=turn.session, lang=turn.lang,
+            kw = {k: v for k, v in dict(tenant=turn.tenant, user=turn.user, session=turn.session, lang="en" if english else turn.lang,
                                         speaker=speaker(turn), origin=origin, asker=asker, ctx=ctx).items()
                   if (v is not None or k in ("tenant", "user")) and
                   (k in params or k in ("tenant", "user") or any(x.kind == x.VAR_KEYWORD for x in params.values()))}
@@ -932,17 +969,27 @@ class LLMBrain:
         if task.get("id"):
             self._task_of[turn.session] = str(task["id"])
         prev = ""
+        self._last_out.pop(t.session, None)
+        task["result"] = {"ok": False, "state": "failed", "reason": "Maga didn't get to the end of it."}
         async for x in self._mark_hindi(self._task(t, expert, task, p, lines, on_step, ask_family), p, t, {}):
             if isinstance(x, ToolCall) and x.name in ACTION_TOOLS:
                 self._pending_actions[x.id] = ((t.tenant, t.user), x)
             if isinstance(x, str):
                 x = prev = _spaced(prev, x)  # backend joins say chunks as-is
             yield x
+        if (o := self._last_out.get(t.session)) is not None and not task.get("_set"):  # the auto loop decided it
+            why = str(o.get("why", ""))
+            task["result"] = ({"ok": True, "state": "done", "reason": "Done."} if o.get("confirmed") or o.get("ok") else
+                              {"ok": False, "state": "cancelled", "reason": "Stopped, as you asked."} if "cancel" in why else
+                              {"ok": False, "state": "declined", "reason": "You said no, so nothing was booked."} if "family said no" in why else
+                              {"ok": False, "state": "failed", "reason": f"Maga stopped: {plain_why(why)}. Nothing was booked or paid."})
         if self._cancelled(turn.session):
             self._cancel.discard(turn.session)
             self._cancel.discard(self._task_of.get(turn.session))
+            task["result"] = {"ok": False, "state": "cancelled", "reason": "Stopped, as you asked."}
         self._task_of.pop(turn.session, None)
-        await _call(on_step, "Done")
+        task.pop("_set", None)
+        await _call(on_step, task["result"]["reason"] if not task["result"]["ok"] else "Done")
 
     async def _task(self, t: Turn, expert: str, task: dict, p: dict, lines: dict, on_step, ask_family):
         ex = await self._expert_ready()
@@ -958,6 +1005,7 @@ class LLMBrain:
             plan = (r or {}).get("plan") or {}
             if not r or not plan.get("drop"):
                 await _call(on_step, "Couldn't work out the place: please name one of her saved places")
+                task.update(_set=True, result={"ok": False, "state": "failed", "reason": "Maga couldn't work out the place. Nothing was booked."})
                 return
             yield lines["task_ride"].format(place=plan.get("place") or plan.get("drop"))  # 'सिद्धार्थ ने आपके लिए…' first
             async for x in self._ride(t, r, p, lines, approve=ask_family, on_step=on_step, intro=True):  # then the expert's line
@@ -971,6 +1019,8 @@ class LLMBrain:
             yield call
             res = await self._wait(call)
             await _call(on_step, f"Playing '{title or call.args.get('query')}' on her phone" if res.ok else "Couldn't play it on her phone")
+            task.update(_set=True, result={"ok": res.ok, "state": "done" if res.ok else "failed",
+                                           "reason": f"Playing '{title or call.args.get('query')}'." if res.ok else "The video didn't start on her phone."})
         elif expert == "groceries":
             r = await ask("groceries")
             yield (r or {}).get("spoken") or lines["task_groceries"]
@@ -998,8 +1048,10 @@ class LLMBrain:
                 yield c
                 await self._wait(c)
                 await _call(on_step, f"She took {med}")
+                task.update(_set=True, result={"ok": True, "state": "done", "reason": f"She took {med}."})
             else:
                 await _call(on_step, f"Reminded her about {med}; not taken yet")
+                task.update(_set=True, result={"ok": True, "state": "done", "reason": f"Reminded her about {med}; not taken yet."})
         else:
             await _call(on_step, f"Unknown task type '{expert}'")
 
@@ -1220,7 +1272,7 @@ class LLMBrain:
                         yield x
                     did.append("ride")
                     return
-            if not emergency and verdict.risk == "safe" and (m := maps_request(turn)):  # places and directions: Maps
+            if not emergency and verdict.risk == "safe" and (m := maps_request(turn)) and (m := (saved_place(m[0], turn, context) or m[0], m[1])):
                 yield (line := lines["maps"])
                 said += line
                 call = ToolCall(_id(), "open_maps", {"query": m[0], "mode": m[1]})
@@ -1265,11 +1317,23 @@ class LLMBrain:
                     return
                 msgs[-1]["content"] = msgs[-1]["content"] + [{"image": img}, {"text": CAMERA_NOTE}]
                 strong = True  # falls through to the normal loop, on the strong model, with the picture attached
+            elif safe and wants_dose_log(turn) and (ex := await self._expert_ready()) and \
+                    (r := await self._ask_expert(ex, "health", turn, timeout=6.0)) and r.get("answer"):
+                # the health expert's dose-log rule path (no LLM): the answer is the log, said as is
+                ans = r.get("spoken") if lang_key(turn.lang) == "hi-IN" and re.search("[\u0900-\u097f]", r.get("spoken") or "") else \
+                    (r.get("spoken") or r["answer"])
+                if lang_key(turn.lang) == "hi-IN" and not re.search("[\u0900-\u097f]", ans):
+                    ans = r.get("spoken") or r["answer"]  # English came back: the net below still makes the names Devanagari
+                said += ans
+                did.append("dose_log")
+                yield ans
+                return
             elif safe and (name := "finance" if "finance" in enabled and wants_money(turn) else
                            "health" if "health" in enabled and wants_health(turn) else None) and (ex := await self._expert_ready()):
                 yield (line := lines["checking"])
                 said += line
-                r = await self._ask_expert(ex, name, turn)
+                asked_en = name == "health" and lang_key(turn.lang) == "hi-IN"  # long Hindi health answers timed out (F7)
+                r = await self._ask_expert(ex, name, turn, english=asked_en)
                 if r and r["risk"] == "emergency":  # red flag from the expert: the emergency flow below
                     verdict = Verdict("emergency", f"health expert red flag: {r['answer'][:120]}")
                     emergency = strong = True
@@ -1278,7 +1342,8 @@ class LLMBrain:
                     self.expert_log[turn.session].append({"ts": time.time(), "user": turn.user, "expert": name,
                                                           "question": turn.native or turn.text, "answer": r["answer"], "citations": r["citations"]})
                     did.append(f"{name}_expert")
-                    if (sp := r.get("spoken") or "") and len(sp) <= 320 and r["risk"] in ("safe", "low", "none", ""):
+                    if (sp := r.get("spoken") or "") and len(sp) <= 320 and r["risk"] in ("safe", "low", "none", "") and \
+                            not asked_en:  # asked in English for a Hindi turn: always rewrite into her language
                         said += sp  # the expert's own short spoken version: no rewrite call
                         yield sp
                         return
@@ -1495,6 +1560,7 @@ class LLMBrain:
         await _call(on_step, f"Opened {app_name}" if res.ok else f"{app_name} didn't open on {family_name(p, turn)}'s phone. Nothing was booked.")
         if not res.ok and approve:  # a family task on a phone without the app: tell both plainly, book nothing
             yield lines["app_failed"].format(app=app_name)
+            self._last_out[turn.session] = {"ok": False, "why": f"open_app {app_name} didn't open"}
             return
         if not res.ok:  # not installed (the emulator) or blocked by the family: say so plainly, offer the guardian
             err = str(res.data.get("error", ""))
@@ -1514,9 +1580,10 @@ class LLMBrain:
         goal = (f"Book {vehicle} on {app_name} from {plan.get('pickup') or 'current location'} to {plan.get('drop')} ({place}). "
                 f"Steps: {steps_}. Stop before the final Book/Confirm tap.")
         out: dict = {}
-        async for x in self._auto(turn, goal, p, out, pkg, confirm_line=lines["ride_confirm"].format(vehicle=vehicle, fare=fare),
-                                  label=f"book {family_name(p, turn)}'s ride to {place}",
-                                  approve=(lambda q, d: approve(q, {**d, "fare": fare, "vehicle": vehicle, "place": place})) if approve else None,
+        async for x in self._auto(turn, goal, p, out, pkg, confirm_line=lines["ride_confirm"].replace("{vehicle}", vehicle),
+                                  label=f"book {family_name(p, turn)}'s ride to {place}", fare=fare,
+                                  approve=(lambda q, d: approve(q, {**d, "fare": d.get("fare") or fare, "vehicle": vehicle, "place": place}))
+                                  if approve else None,
                                   on_step=on_step):
             yield x
         if not out.get("confirmed"):
@@ -1534,9 +1601,10 @@ class LLMBrain:
         yield lines["ride_booked"]
 
     async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: str | None = None,
-                    approve=None, on_step=None, label: str | None = None):
+                    approve=None, on_step=None, label: str | None = None, fare: str = ""):
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why, confirmed?, screen}.
         confirm_line replaces the gate's question (rides: 'बुक कर दूँ? ₹80')."""
+        self._last_out[turn.session] = out  # family tasks read the outcome (ok/confirmed/why) when the loop ends
         lines = lines_for(p, turn)
         system = AUTO_SYS.format(lang=p["lang"].get(lang_key(turn.lang), turn.lang), voice=voice_note(p, turn) + talking_to(p, turn))
         done, prev, same, steps = [], None, 0, {}
@@ -1647,12 +1715,14 @@ class LLMBrain:
                     return
                 # confirm: no ring first (highlight blocks until she taps, and tapping it would press the button)
                 # the model's own question when it saw the risk; else ours, naming the button
-                q = confirm_line or (say if act.get("risk") not in (None, "", "none") and say else
-                                     lines["confirm"].format(target=target or "the button"))
+                seen_fare = screen_fare(target) or screen_fare(" | ".join(scr.label(n) for n in s.get("nodes", []))) or fare
+                q = (confirm_line.replace("{fare}", seen_fare) if confirm_line else None) or \
+                    (say if act.get("risk") not in (None, "", "none") and say else lines["confirm"].format(target=target or "the button"))
                 if approve:  # a family task: the son approves at the critical point, not her
                     yield lines["task_asking"]
                     await _call(on_step, f"Waiting for your OK: {target or 'the final button'}")
-                    yes = bool(await approve(q, {"button": target, "screen": [scr.label(n)[:60] for n in s.get("nodes", [])][:12]}))
+                    yes = bool(await approve(q, {"button": target, "fare": seen_fare,
+                                                 "screen": [scr.label(n)[:60] for n in s.get("nodes", [])][:12]}))
                     if not yes:
                         yield lines["task_declined"]
                         out.update(ok=False, why="the family said no")
