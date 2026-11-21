@@ -1,0 +1,47 @@
+# Brain: model choice, latency, design
+
+Measured 2026-11-21 ~15:40 IST from the dev laptop (Bengaluru home network), streaming, `server/brain/measure.py`.
+
+## Latency: short Hindi reply (first token / total), n=4-5 each
+
+Prompt: Maga system prompt (one line) + "Good morning Maga, I couldn't sleep well last night." Reply in Hindi, Devanagari. OpenAI 5.x with `reasoning_effort` "none" (5.1+) or "minimal" (5.0); Haiku with thinking disabled.
+
+| Model | First token p50 | Total p50 | Devanagari |
+|---|---|---|---|
+| gpt-5.4-nano | **562 ms** | 888 ms | 5/5 (adds emoji) |
+| gpt-5.4-mini | **673 ms** | 977 ms | 4/4 |
+| gpt-5.6-luna | 735 ms | 1190 ms | 4/4 |
+| gpt-6-luna | 732 ms | 1225 ms | 4/4 |
+| gpt-5-nano | 999 ms | 1227 ms | 3/4 (romanized once) |
+| gpt-5-mini | 1026 ms | 1497 ms | 4/4 |
+| gpt-4o-mini | 1198 ms | 1636 ms | 4/4 |
+| gpt-4.1-mini | 1225 ms | 1479 ms | 4/4 |
+| Haiku 5.5 (Bedrock) | 1267 ms | 1873 ms | 5/5 |
+| gpt-5.5 | **961 ms** | 3816 ms | 4/4 |
+| gpt-6.1-terra | 1074 ms | 1866 ms | 5/5 |
+| gpt-4o | 1201 ms | 1334 ms | 4/4 |
+| gpt-4.1 | 1235 ms | 1408 ms | 4/4 |
+| Sonnet 5.5 (Bedrock) | 1235 ms | 2250 ms | 5/5 |
+| gpt-6.2-sol | 1576 ms | 2504 ms | 4/4 |
+
+`gpt-4.1-nano` is deprecated (404).
+
+## Latency: time to a complete tool call ("Please call Ravi for me", 2 tools), n=5, through `brain.llm`
+
+| Model | p50 | min |
+|---|---|---|
+| gpt-5.4-nano | 678 ms | 636 |
+| **gpt-5.4-mini** | **733 ms** | 699 |
+| Sonnet 5.5 | 850 ms | 793 |
+| gpt-6-luna | 1060 ms | 915 |
+| gpt-5.5 | 1087 ms | 1052 |
+| gpt-6.1-terra | 1113 ms | 1020 |
+| Haiku 5.5 | 1598 ms | 1139 |
+
+Repro: `cd server && uv run --env-file ../.env python -m brain.measure 4` and `... -m brain.measure tools 5 <models>`.
+
+## Decision
+
+- **Fast: `gpt-5.4-mini`** (routing, simple intents, guard, auto/instruct steps): ~0.7 s to first token or tool call, half of Haiku 5.5. nano is ~60 ms faster but sprinkles emoji and is the weaker router.
+- **Strong: `gpt-5.5`** (open conversation, vision, emergencies): best first token of the strong tier (961 ms). Sonnet 5.5 is the fallback (`LLM_PROVIDER=bedrock` gives Haiku 5.5 + Sonnet 5.5).
+- Gotchas handled in `brain/llm.py`: Haiku 5.5 gets `thinking: disabled`; Sonnet 5.5 rejects `thinking: disabled` (it wants `between_tools`, and doesn't think unless asked) and rejects a forced `toolChoice`, so it stays on auto; OpenAI 5.x gets the lowest `reasoning_effort` it accepts.
