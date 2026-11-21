@@ -46,7 +46,7 @@ if __name__ == "__main__":
         for r in get(f"{src}/routines"):
             made(f"routine {r['title']}", call("POST", f"tenants/{T}/users/{ELDER}/routines",
                                               {k: r[k] for k in ("title", "kind", "schedule", "details")}))
-        for s in ("medications", "relations", "conditions", "doctors", "preferences"):
+        for s in ("medications", "relations", "conditions", "doctors", "preferences", "places"):
             for row in get(f"{src}/profile/{s}"):
                 made(f"{s} {list(row['data'].values())[0]}", call("POST", f"tenants/{T}/users/{ELDER}/profile/{s}", row["data"]))
     made("settings", call("PATCH", f"tenants/{T}/users/{ELDER}/settings", get(f"{src}/settings")))
