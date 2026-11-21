@@ -85,3 +85,20 @@ def test_barge_in_cancels_speech(client, monkeypatch):
         ws.send_json({"type": "barge_in"})
         out = frames(ws, done)
     assert sum(1 for k, _ in out if k == "bytes") < 200
+
+
+def test_open_app_respects_allowed_apps(client, monkeypatch):
+    seen = {}
+
+    async def respond(self, turn, context, mode, verdict):
+        seen["context"] = context.render()
+        yield stubs.ToolCall(id="t1", name="open_app", args={"package": "com.evil.loans"})
+        seen["result"] = self.results.pop("t1")
+        yield "theek hai"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        speak(ws)
+        out = frames(ws, done)
+    assert "tool" not in [k for k, _ in out]
+    assert seen["result"].ok is False and "com.google.android.youtube" in seen["context"]

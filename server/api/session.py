@@ -15,7 +15,7 @@ from time import perf_counter
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from core.contracts import ContextPack, ToolCall, ToolResult, Turn, Verdict
+from core.contracts import ContextItem, ContextPack, ToolCall, ToolResult, Turn, Verdict
 from core.latency import mark, timed
 
 from . import store
@@ -192,6 +192,10 @@ class Session:
         self.alerted = False
         await self.state("thinking")
         verdict, pack = await asyncio.gather(self.check(turn.text, "user"), self.retrieve(turn.text))
+        s = store.settings(self.tenant, self.user)  # parental controls ride along as one context item
+        rule = (f"Family settings: auto mode may open only {', '.join(s.get('allowed_apps') or ['any app'])}; "
+                f"spend limit {s.get('spend_limit', 0)} rupees; payments always need her confirmation.")
+        pack = ContextPack([ContextItem(rule, "settings", "settings", 1.0), *pack.items], pack.tokens + len(rule) // 4, pack.ms)
         if verdict.risk == "emergency":  # alert now, don't wait for the model to decide
             self.alerted = True
             await self.alert("critical", f"Emergency: {self.user} said \"{turn.native or turn.text}\". {verdict.reason}".strip())
@@ -285,6 +289,9 @@ class Session:
 
     async def _tool(self, call: ToolCall) -> ToolResult:
         a = call.args or {}
+        allowed = store.settings(self.tenant, self.user).get("allowed_apps")
+        if call.name == "open_app" and allowed and a.get("package") not in allowed:
+            return ToolResult(call.id, False, {"error": "blocked by family settings", "allowed_apps": allowed})
         if call.name in DEVICE_TOOLS or call.name == "confirm":
             fut = asyncio.get_running_loop().create_future()
             self.pending[call.id] = fut
