@@ -63,7 +63,7 @@ class MagaA11yService : AccessibilityService() {
         Maga.init(this)
         wm = getSystemService(WindowManager::class.java)
         pointer = PointerView(this)
-        wm.addView(pointer, LP(LP.MATCH_PARENT, LP.MATCH_PARENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
+        safeAdd(pointer, LP(LP.MATCH_PARENT, LP.MATCH_PARENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
             LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE or LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -73,6 +73,10 @@ class MagaA11yService : AccessibilityService() {
     }
 
     override fun onDestroy() { instance = null; super.onDestroy() }
+    override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) instance = null; return super.onUnbind(intent) }
+
+    /** Overlay windows need a live service connection; if it's gone (rebind after a settings change) skip, never crash. */
+    private fun safeAdd(v: View, lp: LP) = runCatching { wm.addView(v, lp) }.onFailure { android.util.Log.w("Maga", "overlay not added: ${it.message}") }.isSuccess
     override fun onInterrupt() {}
 
     // ---- foreground: tell the server which app she's in (contracts.md `foreground`) ----
@@ -87,6 +91,7 @@ class MagaA11yService : AccessibilityService() {
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { pointer.removeCallbacks(sendFg); pointer.postDelayed(sendFg, 500) }
+        if (guiding && pointed == null) { pointer.removeCallbacks(guideStep); pointer.postDelayed(guideStep, 450) }
         val target = pointed ?: return
         if (e.packageName == packageName || SystemClock.uptimeMillis() - pointedAt < 700) return
         when (e.eventType) {
@@ -242,6 +247,30 @@ class MagaA11yService : AccessibilityService() {
         return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
     }
 
+    // ---- onboarding: the arrow inside Settings (tap 'Maga', then the switch) ----
+
+    private var guiding = false
+    private val guideStep = Runnable {
+        if (!guiding || pointed != null) return@Runnable
+        val root = windows.mapNotNull { it.root }.firstOrNull { it.packageName == "com.android.settings" || it.packageName == "com.google.android.permissioncontroller" } ?: return@Runnable
+        fun find(n: AccessibilityNodeInfo, ok: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+            if (!n.isVisibleToUser) return null
+            if (ok(n)) return n
+            for (k in 0 until n.childCount) n.getChild(k)?.let { c -> find(c, ok)?.let { return it } }
+            return null
+        }
+        // on the detail page: the switch; on the list: the 'Maga' row
+        val sw = find(root) { it.isCheckable && it.isEnabled && !it.isChecked && (it.className?.contains("Switch") == true || it.className?.contains("CompoundButton") == true) }
+        val row = find(root) { (it.text?.toString() == "Maga" || it.text?.toString() == "मगा") }?.let { var c: AccessibilityNodeInfo? = it; while (c != null && !c.isClickable) c = c.parent; c ?: it }
+        val (n, hint) = when { sw != null -> sw to "यह बटन चालू कीजिए"; row != null -> row to "मगा पर दबाइए"; else -> return@Runnable }
+        val r = Rect().also(n::getBoundsInScreen)
+        pointer.pointAt(RectF(r), hint, orbLp?.let { it.x + it.width / 2f to it.y + it.height / 2f })
+        pointed = n; pointedId = -2; pointedRect = r; pointedAt = SystemClock.uptimeMillis()
+    }
+
+    /** While onboarding, point at the right row and switch in Settings as each page appears. */
+    fun guideSettings(on: Boolean) { guiding = on; if (!on && pointedId == -2) clearHighlight() }
+
     // ---- YouTube: skip pre-roll ads and the player's accessibility prompt ----
 
     private var adsUntil = 0L
@@ -324,27 +353,77 @@ class MagaA11yService : AccessibilityService() {
 
     // ---- floating talk orb + confirm card (touchable, only while our app is in the background) ----
 
-    fun onStatus(s: String) { orb?.status = s; orb?.invalidate() }
 
+    private var orbLp: LP? = null
+    private var orbHiddenUntil = 0L
+    private val prefs by lazy { getSharedPreferences("maga", 0) }
+
+    @SuppressLint("ClickableViewAccessibility")
     fun syncOrb() {
-        if (Maga.foreground) { orb?.let(wm::removeView); orb = null; hideBubble.run(); return }
+        if (Maga.foreground || SystemClock.uptimeMillis() < orbHiddenUntil) { orb?.let(wm::removeView); orb = null; orbLp = null; hideBubble.run(); return }
         if (orb != null) return
-        orb = OrbView(this).also {
-            it.status = Maga.status.value
-            var t0 = 0L; var started = false
-            it.setOnTouchListener { _, ev ->
-                when (ev.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN -> { t0 = ev.eventTime; started = Maga.press() }
-                    android.view.MotionEvent.ACTION_UP -> Maga.release(ev.eventTime - t0, started)
+        val dm = resources.displayMetrics
+        val size = (dm.density * 112).toInt()
+        val lp = LP(size, size, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE or LP.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = prefs.getInt("orb_x", dm.widthPixels - size)
+            y = prefs.getInt("orb_y", (dm.heightPixels * 0.62f).toInt())
+        }
+        orbLp = lp
+        orb = OrbView(this).also { v ->
+            v.status = Maga.status.value
+            val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+            var downX = 0f; var downY = 0f; var sx = 0; var sy = 0; var dragging = false; var longFired = false
+            val longPress = Runnable {   // long-press: out of the way for 30 minutes
+                longFired = true
+                orbHiddenUntil = SystemClock.uptimeMillis() + 30 * 60_000L
+                syncOrb()
+                pointer.postDelayed({ syncOrb() }, 30 * 60_000L + 500)
+            }
+            v.setOnTouchListener { _, e ->
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downX = e.rawX; downY = e.rawY; sx = lp.x; sy = lp.y; dragging = false; longFired = false
+                        v.postDelayed(longPress, 700)
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val dx = e.rawX - downX; val dy = e.rawY - downY
+                        if (!dragging && hypot(dx, dy) > slop) { dragging = true; v.removeCallbacks(longPress) }
+                        if (dragging) { lp.x = sx + dx.toInt(); lp.y = sy + dy.toInt(); wm.updateViewLayout(v, lp) }
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        v.removeCallbacks(longPress)
+                        when {
+                            dragging -> snapOrb(v, lp)
+                            !longFired -> { val started = Maga.press(); Maga.release(0, started) }   // tap: talk, or stop Maga
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_CANCEL -> v.removeCallbacks(longPress)
                 }
                 true
             }
-            val px = (resources.displayMetrics.density * 84).toInt()
-            wm.addView(it, LP(px, px, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
-                gravity = Gravity.BOTTOM or Gravity.END; x = px / 4; y = px * 2
-            })
+        }
+        if (!safeAdd(orb!!, lp)) { orb = null; orbLp = null; return }   // no live connection yet: the next sync retries
+        if (Maga.status.value == "listening" && Maga.talking) caption(Maga.listeningTag(), unsolicited = true)
+    }
+
+    /** On release the orb glides to the nearest side edge and stays inside the screen; the spot is remembered. */
+    private fun snapOrb(v: View, lp: LP) {
+        val dm = resources.displayMetrics
+        val toX = if (lp.x + lp.width / 2 < dm.widthPixels / 2) 0 else dm.widthPixels - lp.width
+        lp.y = lp.y.coerceIn((dm.density * 48).toInt(), dm.heightPixels - lp.height - (dm.density * 48).toInt())
+        val fromX = lp.x
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220; interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { a -> if (orb === v) { lp.x = (fromX + (toX - fromX) * (a.animatedValue as Float)).toInt(); wm.updateViewLayout(v, lp) } }
+            doOnEndCompat { prefs.edit().putInt("orb_x", lp.x).putInt("orb_y", lp.y).apply() }
+            start()
         }
     }
+
+    private fun android.animation.ValueAnimator.doOnEndCompat(f: () -> Unit) = addListener(object : android.animation.AnimatorListenerAdapter() {
+        override fun onAnimationEnd(animation: android.animation.Animator) = f()
+    })
 
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     fun showAsk(a: Ask) {
@@ -383,8 +462,26 @@ class MagaA11yService : AccessibilityService() {
             addView(btn(yes, true, true))
             addView(btn(no, false, false))
         }
-        wm.addView(askView, LP(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
+        safeAdd(askView!!, LP(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
             .apply { gravity = Gravity.BOTTOM })
+    }
+
+    private var bannerView: TextView? = null
+
+    /** The family-task banner across the top of whatever app is running the task; null removes it. */
+    fun banner(text: String?) {
+        if (text == null || Maga.foreground) { bannerView?.let { runCatching { wm.removeView(it) } }; bannerView = null; if (text == null) return }
+        if (Maga.foreground) return
+        val d = resources.displayMetrics.density
+        val v = bannerView ?: TextView(this).apply {
+            textSize = 22f; setTextColor(0xFF1F2547.toInt()); typeface = resources.getFont(R.font.mukta_semibold); maxLines = 2
+            setPadding((d * 20).toInt(), (d * 14).toInt(), (d * 20).toInt(), (d * 14).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 18; setStroke((d * 3).toInt(), 0xFFE39B2D.toInt()) }
+            safeAdd(this, LP(resources.displayMetrics.widthPixels - (d * 32).toInt(), LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
+                LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (d * 40).toInt() })
+            bannerView = this
+        }
+        v.text = text
     }
 
     /** "✓ लिख लिया" over whatever app she's in, gone after 1.5 s. */
@@ -395,7 +492,7 @@ class MagaA11yService : AccessibilityService() {
             gravity = Gravity.CENTER; setPadding((d * 28).toInt(), (d * 18).toInt(), (d * 28).toInt(), (d * 18).toInt())
             background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFF4E7B5B.toInt()) }
         }
-        wm.addView(v, LP(LP.WRAP_CONTENT, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT)
+        safeAdd(v, LP(LP.WRAP_CONTENT, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT)
             .apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = (d * 220).toInt() })
         v.postDelayed({ runCatching { wm.removeView(v) } }, 1500)
     }
@@ -407,26 +504,41 @@ class MagaA11yService : AccessibilityService() {
     private var bubble: TextView? = null
     private val hideBubble = Runnable { bubble?.let(wm::removeView); bubble = null }
 
+    /**
+     * Captions beside the orb: Maga's words while speaking, and while listening a "सुन रहा हूँ…" tag, then her own
+     * words. Over YouTube only guardian warnings and her own talking show; while a ring is up the hint carries the step.
+     */
     fun caption(text: String, unsolicited: Boolean) {
         bubble?.removeCallbacks(hideBubble)
-        // the pointer's own hint bubble carries the step while a ring is up; over YouTube only guardian warnings show
         val overVideo = rootInActiveWindow?.packageName == "com.google.android.youtube" && !unsolicited
-        if (Maga.foreground || text.isBlank() || pointed != null || overVideo) return hideBubble.run()
+        if (Maga.foreground || text.isBlank() || pointed != null || overVideo || orb == null) return hideBubble.run()
         val d = resources.displayMetrics.density
+        val w = resources.displayMetrics.widthPixels - (d * 32).toInt()
         val b = bubble ?: TextView(this).apply {
             textSize = 24f; setTextColor(0xFF1F2547.toInt()); maxLines = 4; typeface = resources.getFont(R.font.mukta_medium)
             setPadding((d * 18).toInt(), (d * 14).toInt(), (d * 18).toInt(), (d * 14).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFFE39B2D.toInt())
             }
-            wm.addView(this, LP((resources.displayMetrics.widthPixels * 0.86f).toInt(), LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
-                LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply {
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = (d * 84 * 2 + d * 96).toInt()
-            })
+            safeAdd(this, LP(w, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
+                LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = (d * 16).toInt() })
             bubble = this
         }
         b.text = text
-        b.postDelayed(hideBubble, 9000)
+        // sit right above the orb (or below it when the orb is high up)
+        b.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        (b.layoutParams as? LP)?.let { lp ->
+            val o = orbLp ?: return@let
+            lp.y = if (o.y > resources.displayMetrics.heightPixels / 3) o.y - b.measuredHeight + (d * 8).toInt() else o.y + o.height - (d * 8).toInt()
+            wm.updateViewLayout(b, lp)
+        }
+        b.postDelayed(hideBubble, if (Maga.status.value == "listening") 15_000 else 9000)
+    }
+
+    /** Status changes drive the orb, and while she's talking the bubble says the orb is listening. */
+    fun onStatus(s: String) {
+        orb?.let { (it as? OrbView)?.status = s }
+        if (s == "listening" && Maga.talking) caption(Maga.listeningTag(), unsolicited = true)
     }
 }
 
@@ -445,20 +557,54 @@ fun statusColor(s: String): Int = when (s) {
     else -> 0xFFE39B2D.toInt()                   // marigold: idle and listening
 }
 
+/**
+ * The living orb (DECISIONS 55). Marigold, and its state is unmistakable: idle is small with a soft glow, listening
+ * grows with a live mic-level ring, thinking turns a slow indigo arc, speaking pulses with Maga's actual output level.
+ * The size eases toward each state's target every frame, so changes feel alive rather than jumpy.
+ */
 private class OrbView(ctx: Context) : View(ctx) {
     var status = "idle"
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var k = 0.44f          // current core radius as a fraction of the half-size
+    private var lvl = 0f; private var out = 0f
     override fun onDraw(c: Canvas) {
-        val r = width / 2f
+        val half = width / 2f
         val t = SystemClock.uptimeMillis() / 1000f
-        val pulse = if (status == "idle") 0f else (sin(t * 2 * PI.toFloat() * 0.8f) + 1) / 2
-        p.style = Paint.Style.FILL; p.color = statusColor(status); p.alpha = 70
-        c.drawCircle(r, r, r * (0.86f + 0.14f * pulse), p)
-        p.alpha = 255; c.drawCircle(r, r, r * 0.72f, p)
-        p.color = Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = r * 0.08f
-        c.drawCircle(r, r, r * 0.72f, p)
-        drawMic(c, r, r, r * 0.5f, p, if (status == "thinking" || status == "acting" || status == "speaking") Color.WHITE else 0xFF1F2547.toInt())
-        if (status != "idle") postInvalidateOnAnimation()
+        lvl += (Maga.level.value - lvl) * 0.35f
+        out += (Maga.outLevel.value - out) * 0.35f
+        val target = when (status) { "listening" -> 0.6f; "speaking" -> 0.54f + out * 0.16f; "thinking", "acting" -> 0.5f; else -> 0.42f }
+        k += (target - k) * 0.18f
+        val r = half * k
+        p.style = Paint.Style.FILL
+        when (status) {
+            "listening" -> {
+                p.color = 0xFFE39B2D.toInt(); p.alpha = 60; c.drawCircle(half, half, r * (1.18f + lvl * 0.45f), p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.05f; p.alpha = 230
+                c.drawCircle(half, half, r * (1.18f + lvl * 0.45f), p); p.style = Paint.Style.FILL
+            }
+            "speaking" -> { p.color = 0xFFE39B2D.toInt(); p.alpha = (70 + out * 120).toInt(); c.drawCircle(half, half, r * (1.15f + out * 0.5f), p) }
+            "thinking", "acting" -> {   // a slow arc in paper white on a marigold halo: reads on dark and light apps
+                p.color = 0xFFE39B2D.toInt(); p.alpha = 70; c.drawCircle(half, half, r * 1.32f, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.07f; p.strokeCap = Paint.Cap.ROUND
+                val a = (t * 140f) % 360f
+                p.color = 0xFF1F2547.toInt(); p.alpha = 160
+                c.drawArc(half - r * 1.25f, half - r * 1.25f, half + r * 1.25f, half + r * 1.25f, a, 110f, false, p)
+                p.color = Color.WHITE; p.alpha = 255; p.strokeWidth = half * 0.045f
+                c.drawArc(half - r * 1.25f, half - r * 1.25f, half + r * 1.25f, half + r * 1.25f, a, 110f, false, p); p.style = Paint.Style.FILL
+            }
+            else -> { p.color = 0xFFE39B2D.toInt(); p.alpha = (45 + 25 * (sin(t * 1.6f) + 1) / 2).toInt(); c.drawCircle(half, half, r * 1.3f, p) }
+        }
+        p.color = 0xFFE39B2D.toInt(); p.alpha = 255; c.drawCircle(half, half, r, p)
+        p.color = Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.04f; c.drawCircle(half, half, r, p)
+        if (status == "speaking") {   // three bars that move with her hearing Maga: clearer than a mic while Maga talks
+            p.style = Paint.Style.FILL; p.color = 0xFF1F2547.toInt()
+            for (i in -1..1) {
+                val h = r * (0.25f + out * (0.55f + 0.25f * sin(t * 9f + i * 1.7f).coerceAtLeast(0f)))
+                val x = half + i * r * 0.32f
+                c.drawRoundRect(x - r * 0.09f, half - h, x + r * 0.09f, half + h, r * 0.09f, r * 0.09f, p)
+            }
+        } else drawMic(c, half, half, r * 0.75f, p, 0xFF1F2547.toInt())
+        postInvalidateOnAnimation()
     }
 }
 

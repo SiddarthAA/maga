@@ -29,7 +29,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -123,49 +128,129 @@ fun PairScreen() {
 
 // ---- after pairing: the permissions, one sentence of why each ---------------------------------
 
-private class Step(val hi: String, val en: String, val why: String, val whyEn: String, val done: () -> Boolean, val open: () -> Unit)
+/** One permission: what to call it, why (Hindi + English), what Maga says, how to check it, how to open it. */
+private class Step(val key: String, val hi: String, val why: String, val whyEn: String, val line: String,
+                   val done: () -> Boolean, val open: () -> Unit, val hint: List<String>? = null)
 
+private fun report(step: String, done: Boolean) = Thread {   // the son's web app shows these ticks
+    runCatching {
+        val body = org.json.JSONObject().put("step", step).put("done", done).toString()
+            .toRequestBody("application/json".toMediaType())
+        okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder()
+            .url("http://${Maga.host}/v1/tenants/${Maga.TENANT}/users/${Maga.USER}/onboarding").post(body).build()).execute().close()
+    }
+}.start()
+
+/**
+ * Voice-guided onboarding (DECISIONS 55): one big step per screen, Maga says what to do, the marigold arrow points
+ * inside Settings once the screen helper is on, Maga comes back to the front by itself after each grant, and it ends
+ * with a short "say नमस्ते मगा" test.
+ */
 @Composable
 fun OnboardScreen() {
     val ctx = LocalContext.current
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }   // re-check after she comes back from Settings
-    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     fun go(i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    val steps = listOf(
-        Step("माइक", "Microphone", "ताकि आप मगा से बात कर सकें।", "So you can talk to Maga.",
-            { ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
-            { mic.launch(Manifest.permission.RECORD_AUDIO) }),
-        Step("स्क्रीन मदद", "Accessibility", "ताकि मगा स्क्रीन पर बता सके कहाँ दबाना है।", "So Maga can point at what to tap.",
-            { a11yOn(ctx) }, { go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }),
-        Step("सूचनाएँ", "Notification access", "ताकि मगा धोखे वाले मैसेज पहचान सके।", "So Maga can catch scam messages.",
-            { Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")?.contains(ctx.packageName) == true },
-            { go(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }),
-        Step("ऊपर दिखाना", "Display over apps", "ताकि मगा दूसरे ऐप में भी साथ रहे।", "So Maga stays with you in other apps.",
-            { Settings.canDrawOverlays(ctx) }, { go(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }),
-    )
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("नमस्ते, ${hindiName(Maga.name)}", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Indigo)
-        Text("मगा के लिए बस चार चीज़ें चालू करनी हैं।", fontSize = 26.sp, color = Indigo, lineHeight = 34.sp)
-        Text("Four quick settings. Each one can wait.", fontSize = 20.sp, color = MutedInk)
-        tick.let { _ ->
-            steps.forEach { s ->
-                val ok = s.done()
-                Column(Modifier.fillMaxWidth().background(if (ok) Tulsi.copy(alpha = 0.10f) else Paper, RoundedCornerShape(18.dp))
-                    .border(1.dp, if (ok) Tulsi.copy(alpha = 0.35f) else Stone, RoundedCornerShape(18.dp)).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (ok) "✓  ${s.hi}" else s.hi, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = if (ok) Tulsi else Indigo)
-                    Text(s.why, fontSize = 24.sp, color = Indigo, lineHeight = 32.sp)
-                    Text("${s.en}: ${s.whyEn}", fontSize = 20.sp, color = MutedInk)
-                    if (!ok) Row {
-                        BigButton("चालू करें", Marigold, Modifier.weight(1f)) { s.open() }
-                    }
-                }
+    val maa = Maga.address
+    val steps = remember {
+        listOf(
+            Step("mic", "माइक", "ताकि आप मुझसे बात कर सकें।", "So you can talk to Maga.",
+                "$maa, पहले माइक चालू करते हैं, ताकि आप मुझसे बात कर सकें। नीचे वाला बड़ा बटन दबाइए, फिर अनुमति दीजिए।",
+                { ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
+                { mic.launch(Manifest.permission.RECORD_AUDIO) }),
+            Step("accessibility", "स्क्रीन मदद", "ताकि मैं स्क्रीन पर बता सकूँ कहाँ दबाना है।", "So Maga can point at what to tap.",
+                "अब स्क्रीन मदद चालू करनी है। बटन दबाइए, फिर मगा पर दबाइए, और ऊपर वाला बटन चालू कर दीजिए।",
+                { a11yOn(ctx) }, { go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                hint = listOf("मगा", "मगा का इस्तेमाल करें")),
+            Step("notifications", "सूचनाएँ", "ताकि मैं धोखे वाले मैसेज पहचान सकूँ।", "So Maga can catch scam messages.",
+                "अब सूचनाएँ। बटन दबाइए, फिर मगा के आगे वाला बटन चालू कीजिए। मैं तीर से दिखाता हूँ।",
+                { Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")?.contains(ctx.packageName) == true },
+                { go(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }),
+            Step("overlay", "दूसरे ऐप में साथ", "ताकि मैं दूसरे ऐप में भी आपके साथ रहूँ।", "So Maga stays with you in other apps.",
+                "आख़िरी चीज़। बटन दबाइए, और मगा के लिए यह अनुमति चालू कर दीजिए।",
+                { Settings.canDrawOverlays(ctx) }, { go(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }),
+        )
+    }
+    var i by remember { mutableIntStateOf(steps.indexOfFirst { !it.done() }.let { if (it < 0) steps.size else it }) }
+    // speak each step once, guide inside Settings, and come back to the front as soon as it's granted
+    LaunchedEffect(i) {
+        if (i < steps.size) {
+            Maga.onboard(steps[i].key, steps[i].line)
+            MagaA11yService.instance?.guideSettings(true)
+        } else MagaA11yService.instance?.guideSettings(false)
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(700)
+            if (i < steps.size && steps[i].done()) {
+                report(steps[i].key, true)
+                if (!Maga.foreground) Maga.bringToFront()
+                i = steps.indexOfFirst { !it.done() }.let { if (it < 0) steps.size else it }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        val all = tick.let { steps.all { it.done() } }
-        if (all) BigButton("शुरू करें", Marigold, Modifier.fillMaxWidth().height(96.dp)) { Maga.screen.value = Screen.Home }
-        else QuietButton("बाद में करेंगे", Modifier.fillMaxWidth()) { Maga.screen.value = Screen.Home }
+    }
+
+    if (i >= steps.size) return VoiceTest()
+    val s = steps[i]
+    Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Text("${i + 1} / ${steps.size}", fontSize = 22.sp, color = MutedInk)
+        Text(s.hi, fontSize = 44.sp, fontWeight = FontWeight.Bold, color = Indigo)
+        Text(s.why, fontSize = 28.sp, color = Indigo, lineHeight = 38.sp)
+        Text(s.whyEn, fontSize = 20.sp, color = MutedInk)
+        s.hint?.let { (row, toggle) -> SettingsHint(row, toggle) }   // before the arrow can work, a picture of what to tap
+        Spacer(Modifier.weight(1f))
+        BigButton("अब यह बटन दबाइए", Marigold, Modifier.fillMaxWidth().height(104.dp)) { s.open() }
+        QuietButton("बाद में करेंगे", Modifier.fillMaxWidth()) {
+            report(s.key, false)
+            i = (i + 1..steps.size).firstOrNull { it == steps.size || !steps[it].done() } ?: steps.size
+        }
+    }
+}
+
+/** A drawn stand-in for the Settings screens: tap the 'Maga' row, then switch it on. */
+@Composable
+private fun SettingsHint(row: String, toggle: String) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Paper).border(1.dp, Stone, RoundedCornerShape(18.dp)).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("1", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MarigoldInk, modifier = Modifier.width(30.dp))
+            Text(row, fontSize = 24.sp, color = Indigo, modifier = Modifier.weight(1f).border(3.dp, Marigold, RoundedCornerShape(12.dp)).padding(12.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("2", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MarigoldInk, modifier = Modifier.width(30.dp))
+            Text(toggle, fontSize = 22.sp, color = Indigo, modifier = Modifier.weight(1f))
+            Box(Modifier.width(56.dp).height(32.dp).clip(RoundedCornerShape(50)).background(Tulsi), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.padding(4.dp).size(24.dp).clip(RoundedCornerShape(50)).background(Paper))
+            }
+        }
+    }
+}
+
+/** Ten seconds: "बोलकर देखिए: नमस्ते मगा". Any words heard count as a pass. */
+@Composable
+private fun VoiceTest() {
+    val heard by Maga.heard.collectAsState()
+    val status by Maga.status.collectAsState()
+    var left by remember { mutableIntStateOf(10) }
+    var ok by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        Maga.heard.value = ""; Maga.said.value = ""
+        Maga.onboard("voice_test", "अब बोलकर देखिए: नमस्ते मगा।")
+        delay(2600)   // let her hear the line before the mic opens
+        Maga.listen()
+        while (left > 0 && !ok) { delay(1000); left-- }
+        report("voice_test", ok)
+        delay(if (ok) 2200 else 1500)
+        Maga.screen.value = Screen.Home
+    }
+    LaunchedEffect(heard) { if (heard.isNotBlank()) ok = true }
+    Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Spacer(Modifier.height(24.dp))
+        Text(if (ok) "बहुत बढ़िया!" else "बोलकर देखिए:", fontSize = 34.sp, color = if (ok) Tulsi else MutedInk, fontWeight = FontWeight.SemiBold)
+        Text(if (ok) "“$heard”" else "“नमस्ते मगा”", fontSize = 44.sp, fontWeight = FontWeight.Bold, color = Indigo, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Spacer(Modifier.weight(1f))
+        TalkButton(status)
+        Text(if (ok) "मैंने सुन लिया।" else if (left > 0) "$left" else "कोई बात नहीं, बाद में बात करेंगे।", fontSize = 30.sp, color = Indigo)
+        Spacer(Modifier.height(12.dp))
     }
 }

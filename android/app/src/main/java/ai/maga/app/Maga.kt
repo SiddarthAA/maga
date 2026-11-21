@@ -107,12 +107,40 @@ object Maga {
     val heard = MutableStateFlow("")            // her words (live caption)
     val said = MutableStateFlow("")             // Maga's words
     val level = MutableStateFlow(0f)            // mic loudness 0..1
+    val outLevel = MutableStateFlow(0f)         // Maga's own voice loudness 0..1, from the audio actually playing
+    /** maga_voice (DECISIONS 54): Maga's Hindi self-gender follows the son or daughter voice. */
+    @Volatile var female = false
+    fun rh() = if (female) "रही" else "रहा"
+    /** How Maga addresses her (settings.address, e.g. "माँ"). */
+    @Volatile var address = "माँ"
+    @Volatile private var lastSayAt = 0L
+    private var tts: android.speech.tts.TextToSpeech? = null
+
+    /**
+     * Onboarding line for `step`: the server speaks it in Maga's voice ({type:'onboard', step}); if no `say` comes back
+     * within 1.5 s (route not there, offline), the phone's own Hindi voice says `line` so she's never left in silence.
+     */
+    fun onboard(step: String, line: String) {
+        val sent = System.currentTimeMillis()
+        send(frame("onboard").put("step", step))
+        main.postDelayed({
+            if (lastSayAt < sent) {
+                if (tts == null) tts = android.speech.tts.TextToSpeech(app) { ok ->
+                    if (ok == android.speech.tts.TextToSpeech.SUCCESS) { tts?.language = java.util.Locale("hi", "IN"); tts?.speak(line, 0, null, step) }
+                } else tts?.speak(line, 0, null, step)
+                said.value = line
+            }
+        }, 1500)
+    }
+    fun listeningTag() = if (lang.value.startsWith("en")) "Listening…" else "सुन ${rh()} हूँ…"
     val connected = MutableStateFlow(false)
     val modeFlow = MutableStateFlow("instruct")
     val lang = MutableStateFlow("hi-IN")        // language of the latest transcript/say: labels follow it
     val ask = MutableStateFlow<Ask?>(null)
     val urgent = MutableStateFlow<Urgent?>(null)
     val ack = MutableStateFlow<String?>(null)
+    /** A family task running on her phone (contracts.md 'Family tasks'): the banner text, or null. */
+    val taskBanner = MutableStateFlow<String?>(null)
     private val doneIds = LinkedHashSet<String>()   // confirm ids already answered
     /** The family member Maga talks about: (name, Hindi name), e.g. ("Siddarth", "सिद्धार्थ"); null until known. */
     val guardian = MutableStateFlow<Pair<String, String>?>(null)
@@ -174,7 +202,10 @@ object Maga {
         runCatching {
             fun get(path: String) = http.newCall(Request.Builder().url("http://$host/v1/tenants/$TENANT/users/$USER$path").build())
                 .execute().use { if (it.isSuccessful) it.body!!.string() else null }
-            val g = get("/settings")?.let { JSONObject(it).optJSONObject("guardian") }?.let { it.optString("name") to it.optString("name_hi") }
+            val settings = get("/settings")?.let { JSONObject(it) }
+            female = settings?.optString("maga_voice") == "daughter"
+            settings?.optString("address")?.ifBlank { null }?.let { address = it }
+            val g = settings?.optJSONObject("guardian")?.let { it.optString("name") to it.optString("name_hi") }
                 ?: get("/people")?.let { org.json.JSONArray(it) }?.let { a ->
                     (0 until a.length()).map(a::getJSONObject).firstOrNull { it.optString("relation") in setOf("son", "daughter") }?.let { p ->
                         val aliases = p.optJSONArray("aliases")?.let { x -> List(x.length()) { x.getString(it) } }.orEmpty()
@@ -207,12 +238,14 @@ object Maga {
         when (o.optString("type")) {
             "transcript" -> {
                 heard.value = o.optString("text")
+                if (talking) MagaA11yService.instance?.caption("“${heard.value}”", unsolicited = true)   // her words beside the orb
                 o.optString("lang").takeIf { it.isNotBlank() }?.let { lang.value = it }
                 quietUntil = maxOf(quietUntil, System.currentTimeMillis() + 8000)   // she's mid-sentence: keep the mic
                 said.value = ""   // her new turn: drop the old reply
             }
             "say" -> {   // backend sends the full reply so far, so replace
                 said.value = o.optString("text")
+                lastSayAt = System.currentTimeMillis()
                 // Maga's own calm words: `say` streams the whole reply so far, so keep the latest for this warning
                 urgent.value?.let { u -> if (System.currentTimeMillis() - u.at < 30_000) urgent.value = u.copy(say = said.value) }
                 o.optString("lang").takeIf { it.isNotBlank() }?.let { lang.value = it }
@@ -223,6 +256,7 @@ object Maga {
             "audio_end" -> {}
             "state" -> onState(o)
             "tool" -> Tools.run(o.optString("id"), o.optString("name"), o.optJSONObject("args") ?: JSONObject())
+            "task" -> onTask(o)
             "confirm_done" -> confirmDone(o.optString("id"), o.optBoolean("confirmed"))
             "confirm" -> showAsk(o.optString("id"), o.optString("question"), o.optString("kind"), o.optString("medication"))
             "alert" -> {
@@ -314,6 +348,23 @@ object Maga {
         if (doneIds.size > 50) doneIds.remove(doneIds.first())
         toolResult(a.id, true, JSONObject().put("confirmed", yes))
         if (a.reminder && yes) acknowledge()
+    }
+
+    /**
+     * {type:'task', title, state}: 'सिद्धार्थ की ओर से: मंदिर की गाड़ी' while it runs, 'सिद्धार्थ से पूछ रहा हूँ…' while
+     * it waits for his OK; gone a few seconds after it ends.
+     */
+    private fun onTask(o: JSONObject) {
+        val en = lang.value.startsWith("en")
+        val who = guardian.value?.let { if (en) it.first else it.second.ifBlank { it.first } } ?: if (en) "your son" else "बेटे"
+        val title = o.optString("title").ifBlank { o.optString("request") }
+        val text = when (o.optString("state")) {
+            "needs_approval" -> if (en) "Asking $who…" else "$who से पूछ ${rh()} हूँ…"
+            "done", "declined", "failed", "offline" -> null
+            else -> if (en) "From $who: $title" else "$who की ओर से: $title"
+        }
+        if (text != null) { taskBanner.value = text; MagaA11yService.instance?.banner(text) }
+        else main.postDelayed({ taskBanner.value = null; MagaA11yService.instance?.banner(null) }, 4000)
     }
 
     /** The server closed a confirm some other way (her voice, a timeout, a newer question): close that card. */
@@ -459,12 +510,15 @@ object Maga {
                     if (b === END) {
                         Thread.sleep(track.bufferSizeInFrames / 16L + 60) // let the buffer drain
                         if (q.isEmpty()) {
-                            busy = false; focus(false)
+                            busy = false; focus(false); outLevel.value = 0f
                             main.post { val d = deferred ?: if (talking) "listening" else "idle"; deferred = null; if (status.value == "speaking") setStatus(d) }
                         }
                         continue
                     }
                     if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
+                    var sum = 0.0
+                    for (i in 0 until b.size / 2) { val v = ((b[2 * i + 1].toInt() shl 8) or (b[2 * i].toInt() and 0xff)).toShort().toDouble(); sum += v * v }
+                    outLevel.value = (sqrt(sum / maxOf(1, b.size / 2)) / 5000.0).coerceIn(0.0, 1.0).toFloat()
                     track.write(b, 0, b.size)
                 }
             }.apply { name = "maga-tts" }.start()

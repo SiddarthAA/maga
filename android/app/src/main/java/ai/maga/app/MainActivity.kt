@@ -195,10 +195,10 @@ fun App() {
 
 /** (what the button is doing, what she can do now) in her language. */
 private fun label(s: String, en: Boolean): Pair<String, String> = when (s) {
-    "listening" -> if (en) "Listening…" to "Speak now" else "सुन रहा हूँ…" to "बोलिए"
-    "thinking" -> if (en) "Thinking…" to "" else "सोच रहा हूँ…" to ""
-    "speaking" -> if (en) "Maga is speaking" to "Tap to stop" else "मगा बोल रहा है" to "रोकने के लिए दबाइए"
-    "acting" -> if (en) "Doing it…" to "" else "कर रहा हूँ…" to ""
+    "listening" -> if (en) "Listening…" to "Speak now" else "सुन ${Maga.rh()} हूँ…" to "बोलिए"
+    "thinking" -> if (en) "Thinking…" to "" else "सोच ${Maga.rh()} हूँ…" to ""
+    "speaking" -> if (en) "Maga is speaking" to "Tap to stop" else "मगा बोल ${Maga.rh()} है" to "रोकने के लिए दबाइए"
+    "acting" -> if (en) "Doing it…" to "" else "कर ${Maga.rh()} हूँ…" to ""
     else -> if (en) "Tap to talk" to "or say “Hey Maga”" else "बोलने के लिए दबाइए" to "या कहिए “हे मगा”"
 }
 
@@ -238,6 +238,11 @@ fun ElderScreen() {
                     fontSize = 22.sp, color = if (online) MutedInk else Sindoor)
             }
         }
+        Maga.taskBanner.collectAsState().value?.let { t ->   // a family task: who asked, and what's happening
+            Text(t, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Indigo,
+                modifier = Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Paper)
+                    .border(2.dp, Marigold, RoundedCornerShape(18.dp)).padding(horizontal = 20.dp, vertical = 14.dp))
+        }
         // what she said and what Maga said back, large; a gentle hint when nothing has been said yet
         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
             if (heard.isBlank() && said.isBlank()) {
@@ -272,6 +277,8 @@ fun TalkButton(status: String) {
     val t by rememberInfiniteTransition(label = "t").animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "p")
     val lvl by Maga.level.collectAsState()
     val level by animateFloatAsState(lvl, label = "lvl")
+    val outRaw by Maga.outLevel.collectAsState()
+    val out by animateFloatAsState(outRaw, label = "out")
     Canvas(Modifier.size(280.dp).pointerInput(Unit) {
         detectTapGestures(onPress = {
             val t0 = System.currentTimeMillis()
@@ -288,9 +295,12 @@ fun TalkButton(status: String) {
                 drawCircle(Marigold.copy(alpha = 0.22f), r * (1.1f + level * 0.32f), c)
                 drawCircle(Marigold, r * (1.1f + level * 0.32f), c, style = Stroke(r * 0.05f))
             }
-            "speaking" -> for (i in 0..2) {
-                val p = (t + i / 3f) % 1f
-                drawCircle(Marigold.copy(alpha = (1 - p) * 0.6f), r * (1.04f + p * 0.32f), c, style = Stroke(r * 0.06f))
+            "speaking" -> {   // pulses with Maga's real voice
+                drawCircle(Marigold.copy(alpha = 0.25f + out * 0.35f), r * (1.08f + out * 0.38f), c)
+                for (i in 0..1) {
+                    val p = (t + i / 2f) % 1f
+                    drawCircle(Marigold.copy(alpha = (1 - p) * 0.5f), r * (1.08f + p * 0.3f), c, style = Stroke(r * 0.05f))
+                }
             }
             "thinking" -> drawArc(Indigo, t * 360f, 110f, false, Offset(c.x - r * 1.16f, c.y - r * 1.16f),
                 androidx.compose.ui.geometry.Size(r * 2.32f, r * 2.32f), style = Stroke(r * 0.06f))
