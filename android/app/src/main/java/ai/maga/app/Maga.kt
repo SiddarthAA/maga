@@ -66,6 +66,7 @@ object Maga {
     @Volatile var foreground = false            // MainActivity resumed
     @Volatile var talking = false               // she started a conversation (tap) and hasn't gone quiet
     @Volatile private var deferred: String? = null
+    @Volatile private var lastFrame = 0L
 
     private val main = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
@@ -91,6 +92,7 @@ object Maga {
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 Log.i(TAG, "<- ${text.take(200)}")
+                lastFrame = System.currentTimeMillis()
                 val o = runCatching { JSONObject(text) }.getOrNull() ?: return
                 // keep audio brackets in order with the binary frames (which skip the main thread)
                 when (o.optString("type")) { "audio_start" -> player.begin(); "audio_end" -> player.end() }
@@ -158,7 +160,12 @@ object Maga {
     }
 
     fun release(heldMs: Long, started: Boolean) {
-        if (status.value == "listening" && (!started || heldMs > 600)) { send(frame("end_of_speech")); setStatus("thinking") }
+        if (status.value == "listening" && (!started || heldMs > 600)) {
+            send(frame("end_of_speech")); setStatus("thinking")
+            // nothing heard (silence) or the server went quiet: don't leave her staring at "thinking"
+            val at = lastFrame
+            main.postDelayed({ if (status.value == "thinking" && lastFrame == at) setStatus("listening") }, 8000)
+        }
     }
 
     fun listen() {
@@ -208,16 +215,25 @@ object Maga {
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, frame * 8))
                 if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
                 if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.enabled = true
+                val wake = runCatching { Wake() }.onFailure { Log.w(TAG, "wake word off", it) }.getOrNull()
                 rec.startRecording()
                 val buf = ByteArray(frame)
                 while (running) {
                     val n = rec.read(buf, 0, frame)
                     if (n <= 0) continue
-                    if (!talking || status.value != "listening") { level.value = 0f; continue }
                     inject?.let { f ->
                         val k = f.read(buf, 0, n)
-                        if (k < n) { java.util.Arrays.fill(buf, maxOf(k, 0), n, 0); f.close(); inject = null; main.postDelayed({ release(0, false) }, 300) }
+                        if (k < n) {
+                            java.util.Arrays.fill(buf, maxOf(k, 0), n, 0); f.close(); inject = null
+                            if (talking) main.postDelayed({ release(0, false) }, 300)
+                        }
                     }
+                    if (!talking) {   // not in a conversation: only the on-device wake word hears her
+                        level.value = 0f
+                        if (status.value == "idle" && wake?.heard(buf, n) == true) main.post { if (status.value == "idle") { chime(); listen() } }
+                        continue
+                    }
+                    if (status.value != "listening") { level.value = 0f; continue }
                     ws?.send(buf.toByteString(0, n))
                     var sum = 0.0
                     for (i in 0 until n / 2) {
@@ -233,6 +249,33 @@ object Maga {
         }
 
         fun stop() { running = false }
+    }
+
+    private val tone by lazy { android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 70) }
+    private fun chime() = tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
+
+    /** "Hey Maga" / "Hi Maga" / "Hello Maga" with sherpa-onnx keyword spotting (assets/kws, ~5 MB). */
+    class Wake {
+        private val kws = com.k2fsa.sherpa.onnx.KeywordSpotter(app.assets, com.k2fsa.sherpa.onnx.KeywordSpotterConfig(
+            featConfig = com.k2fsa.sherpa.onnx.FeatureConfig(sampleRate = 16000, featureDim = 80),
+            modelConfig = com.k2fsa.sherpa.onnx.OnlineModelConfig(
+                transducer = com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig(
+                    encoder = "kws/encoder.onnx", decoder = "kws/decoder.onnx", joiner = "kws/joiner.onnx"),
+                tokens = "kws/tokens.txt", numThreads = 1, provider = "cpu", modelType = "zipformer2"),
+            keywordsFile = "kws/keywords.txt"))
+        private val stream = kws.createStream()
+        private val f = FloatArray(320)
+
+        fun heard(b: ByteArray, n: Int): Boolean {
+            val k = n / 2
+            for (i in 0 until k) f[i] = ((b[2 * i + 1].toInt() shl 8) or (b[2 * i].toInt() and 0xff)).toShort() / 32768f
+            stream.acceptWaveform(if (k == f.size) f else f.copyOf(k), 16000)
+            while (kws.isReady(stream)) {
+                kws.decode(stream)
+                if (kws.getResult(stream).keyword.isNotBlank()) { kws.reset(stream); Log.i(TAG, "wake word"); return true }
+            }
+            return false
+        }
     }
 
     class Player {

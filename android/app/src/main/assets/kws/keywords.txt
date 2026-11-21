@@ -1,0 +1,11 @@
+HH EY1 M AH1 G AA1 :2.0 #0.2 @hey_maga
+HH EY1 M AH0 G AH0 :2.0 #0.2 @hey_maga
+HH EY1 M AH0 G AA0 :2.0 #0.2 @hey_maga
+HH EH1 M AH0 G AA0 :2.0 #0.2 @hey_maga
+HH EY1 M AA1 G AA0 :2.0 #0.2 @hey_maga
+HH EY1 M AA0 G AA0 :2.0 #0.2 @hey_maga
+HH EY1 M AH1 G AA0 :2.0 #0.2 @hey_maga
+HH EY1 M AA1 G AH0 :2.0 #0.2 @hey_maga
+HH AY1 M AH0 G AA0 :2.0 #0.2 @hi_maga
+HH AY1 M AH0 G AH0 :2.0 #0.2 @hi_maga
+HH AY1 M AA1 G AA0 :2.0 #0.2 @hi_maga

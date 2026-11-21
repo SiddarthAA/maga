@@ -1,0 +1,3 @@
+sherpa-onnx KWS model `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20` (Apache-2.0, k2-fsa/sherpa-onnx release `kws-models`), chunk-16 int8 encoder/joiner, fp32 decoder, renamed. Tokens are phones (ARPAbet for English), so `keywords.txt` lists pronunciation variants of "Hey/Hi Maga" as phones with `:boost #threshold @name`.
+The 2024 gigaspeech KWS model crashes onnxruntime in sherpa-onnx 2.0.2 (`/downsample/Reshape_1`), so don't swap back.
+Host check (synthetic Polly clips, thr 0.2 boost 2.0): 2/8 wake clips hit (en-US Matthew, Aditi hi-IN), 0/3 false hits on other Hindi utterances. Indian accents need real recordings to tune.

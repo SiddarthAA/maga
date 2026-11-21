@@ -109,6 +109,9 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_CONTACTS, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS,
             Manifest.permission.RECEIVE_SMS))
+        // the mic service can only start from the foreground; once up, it also listens for "Hey Maga"
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            startForegroundService(Intent(this, VoiceService::class.java))
         setContent { MaterialTheme { App() } }
         val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(light, light)  // dark icons on the cream background
@@ -125,6 +128,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun debugIntent(i: Intent) {
         i.getStringExtra("host")?.let { Maga.host = it }
+        i.getStringExtra("wakepcm")?.let { f -> Maga.mic.inject = java.io.File(getExternalFilesDir(null), f).inputStream() }
         i.getStringExtra("pcm")?.let { f ->
             Maga.listen()
             Maga.mic.inject = java.io.File(getExternalFilesDir(null), f).inputStream()
