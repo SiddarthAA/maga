@@ -224,19 +224,15 @@ object Maga {
                 while (running) {
                     val n = rec.read(buf, 0, frame)
                     if (n <= 0) continue
-                    inject?.let { f ->
-                        val k = f.read(buf, 0, n)
-                        if (k < n) {
-                            java.util.Arrays.fill(buf, maxOf(k, 0), n, 0); f.close(); inject = null
-                            if (talking) main.postDelayed({ release(0, false) }, 300)
-                        }
-                    }
                     if (!talking) {   // not in a conversation: only the on-device wake word hears her
                         level.value = 0f
+                        injectInto(buf, n)   // debug wakepcm
                         if (status.value == "idle" && wake?.heard(buf, n) == true) main.post { if (status.value == "idle") { chime(); listen() } }
                         continue
                     }
                     if (status.value != "listening") { level.value = 0f; continue }
+                    // a debug clip is consumed only once frames can reach the server, so its start isn't lost
+                    if (connected.value && injectInto(buf, n)) main.postDelayed({ release(0, false) }, 300)
                     ws?.send(buf.toByteString(0, n))
                     var sum = 0.0
                     for (i in 0 until n / 2) {
@@ -249,6 +245,15 @@ object Maga {
                 }
                 rec.stop(); rec.release()
             }.apply { name = "maga-mic" }.start()
+        }
+
+        /** Overwrites buf with the next frame of the debug clip; true when the clip just ended. */
+        private fun injectInto(buf: ByteArray, n: Int): Boolean {
+            val f = inject ?: return false
+            val k = f.read(buf, 0, n)
+            if (k >= n) return false
+            java.util.Arrays.fill(buf, maxOf(k, 0), n, 0); f.close(); inject = null
+            return true
         }
 
         fun stop() { running = false }
