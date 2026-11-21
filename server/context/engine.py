@@ -174,6 +174,9 @@ R_MED = _fset("""medicine medicines medication medications tablet tablets pill p
  दवा दवाई दवाइयाँ गोली गोलियाँ टैबलेट खुराक""")
 # "kal raat wali li thi?": a dose question with no medicine word (took + which one / when)
 R_TOOK = _fset("li liya lii le khayi khaai khai taken took लिया ली खाई")
+# "एक और ले लूँ?", "क्या मैं दो गोली ले लूँ?", "Should I take one more?": a dose-quantity question (safety!)
+R_TAKE = _fset("take taking have eat le lu lun loon lena kha khaa khau ले लूँ लूं लेलूँ खा खाऊँ खालूँ")
+R_QTY = _fset("another extra double more one two second ek aur do dabal एक और दो डबल दूसरी ज़्यादा ज्यादा")
 R_HEALTH = _fset("""doctor dr health pain dard sugar bp pressure diabetes cholesterol fever bukhar dizzy chakkar checkup
  hospital clinic appointment report test sick unwell bimar बीमार दर्द डॉक्टर शुगर बुखार चक्कर अस्पताल""")
 R_ROUTINE = _fset("routine schedule daily every usually habit roz rozana hamesha रोज़ रोज हमेशा")
@@ -206,6 +209,8 @@ def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
     s = set(toks)
     if s & R_HOWTO_Q and s & R_DEVICE and not s & R_MED:
         return "howto"
+    if s & R_TAKE and s & R_QTY and not s & (R_PLAY | R_CALL):  # "एक और ले लूँ?": her medicines + today's log
+        return "medicine"
     if is_reference(s) and not (s & (R_HEALTH | R_MED) and not s & R_REFTHING):  # "my knee hurts again" is health
         return "reference"
     if s & R_MED or (s & R_TOOK and s & (R_WALA | T_YESTERDAY | T_TODAY | set(PARTS))):
@@ -392,6 +397,7 @@ class NS:
                                         and not str(self.src[f] or "").startswith("extract")),
                                        key=lambda f: (-self.imp[f], PROFILE_ORDER[self.kind[f]], f))
             self.doses = [f for f in range(len(rows)) if self.kind[f] == "dose_event"]
+            self.emerg = [self.kind[f] in EMERGENCY_KINDS and bool(EMERGENCY_RE.search(self.text[f])) for f in range(len(rows))]
             self.actions = sorted((f for f in range(len(rows)) if self.kind[f] == "action"), key=lambda f: -self.when[f])
             self.routines = [f for f in range(len(rows)) if self.kind[f] in ("routine", "preference") and not self.old[f]]
             self.E = (np.vstack([np.frombuffer(r[9], np.float32) for r in rows]) if rows
@@ -714,6 +720,10 @@ class Engine:
                     score[f] *= 0.3
             cands += [(sc, label, owner, ns, f) for f, sc in score.items()]
         trace["entities"] = ent_names
+        if route and not (intent == "health" or EMERGENCY_RE.search(query)):
+            # an emergency (fainting, chest pain, a critical alert) is context for 30 minutes; after that a new
+            # conversation must not open with "lie down, call Appa" unless she brings it up
+            cands = [c for c in cands if not (c[3].emerg[c[4]] and now - c[3].when[c[4]] > EMERGENCY_TTL)]
         kinds = spec.get("kinds") if route else None
         if kinds:  # orient, don't filter: "call the person who has my spare key" needs the fact that names her
             cands = [(sc * (1.6 if ns.kind[f] in kinds else 1.0), lb, o, ns, f) for sc, lb, o, ns, f in cands]
@@ -779,7 +789,7 @@ class Engine:
             for f in ns.episodes if ns.ids else ():
                 if got >= recent:
                     break
-                if ns.when[f] <= now:
+                if ns.when[f] <= now and not (ns.emerg[f] and now - ns.when[f] > EMERGENCY_TTL):
                     if not add(self._item(ns, f, 1.0, compact=True), user, ns.ids[f], cap, "recent"):
                         break
                     got += 1
@@ -1323,6 +1333,10 @@ REF_TYPES = {"youtube": _fset("video vidio youtube song gaana bhajan movie chali
              "link": _fset("link url website message लिंक"), "contact": _fset("call phone baat कॉल फ़ोन"),
              "maps": _fset("map maps place cab auto ride route rasta jagah जगह रास्ता कैब")}
 ACTION_LINE = re.compile(r"^Action: (.*?)( \(ok\))?(?: \| ref (\{.*\}))?\s*$", re.M)
+EMERGENCY_RE = re.compile(r"emergenc|faint|unconscious|collapse|chest pain|severity=critical|\bcritical\b|stroke|"
+                          r"can't breathe|बेहोश|सीने में दर्द|गिर ग|साँस नहीं", re.I)
+EMERGENCY_KINDS = {"episode", "event", "action", "fact", "turn"}
+EMERGENCY_TTL = 30 * 60  # seconds an emergency stays in the pack uninvited
 FIRST_PERSON_RE = re.compile(r"\b(i|i'm|i've|me|my|we|our|us)\b", re.I)
 FIRST_PERSON = _fset("maine mainne humne hamne mujhe mera meri mere hum मैंने हमने मुझे मेरा मेरी मेरे हम")
 RECENT_TALK = _fset("talking saying talk talked conversation baat batein बात")

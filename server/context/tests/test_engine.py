@@ -304,3 +304,24 @@ def test_backend_ref_shape_without_type(tmp_path):
     eng.write_sync("t", "amma", ep, "episode", {"ts": time.time() - 600})
     p = eng.retrieve_sync("t", "amma", "वो वाला वीडियो फिर से लगाओ", 800)
     assert "video_id=AETFvQonfV8" in p.items[0].text and "played 'Shree Hanuman Chalisa'" in p.items[0].text
+
+
+def test_dose_quantity_routes_to_medicine_and_emergencies_expire(tmp_path):
+    from context.engine import TZ
+    from datetime import datetime
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    at = lambda h, m: datetime(2026, 11, 22, h, m, tzinfo=TZ).timestamp()  # noqa: E731
+    w = eng.write_sync
+    w("t", "amma", "", "medication", {"id": "m1", "name": "Metformin", "dose": "500 mg", "times": ["21:00"]})
+    w("t", "amma", "", "dose_event", {"medication": "Metformin", "status": "taken", "ts": at(21, 5)})
+    for q in ("एक और ले लूँ?", "क्या मैं दो गोली ले लूँ?", "Should I take one more?", "Can I have an extra one?"):
+        p = eng.retrieve_sync("t", "amma", q, 800, now=at(21, 30))
+        assert p.trace["intent"] == "medicine" and "Today (amma): Metformin 500 mg - taken at 09:05 PM" in p.render(), q
+    w("t", "amma", "Conversation at 2026-11-22 19:00:\namma: I feel faint.\nMaga: लेट जाइए, मैं अप्पा को बुलाता हूँ।\n"
+      "Action: alert_family(severity=critical) (ok)", "episode", {"ts": at(19, 0)})
+    hot = eng.retrieve_sync("t", "amma", "what were we talking about?", 800, now=at(19, 10)).render()
+    cold = eng.retrieve_sync("t", "amma", "what were we talking about?", 800, now=at(21, 30)).render()
+    assert "faint" in hot and "faint" not in cold  # 10 minutes later it's context; 2.5 hours later it isn't
+    assert "faint" in eng.retrieve_sync("t", "amma", "why did I feel faint earlier?", 800, now=at(21, 30)).render()

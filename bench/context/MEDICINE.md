@@ -10,7 +10,7 @@ DECISIONS 57: medicine is one of the two demo cases. This set checks that the **
 - 55 dose logs over 7 days (taken, late, missed, nothing logged).
 - 'Now' is Sunday 21:30.
 
-**Questions:** 60 in English, Hinglish and Devanagari, asked as Amma, Appa or the son. Examples: 'aaj ki dawai li?', 'subah wali goli li?', 'kal raat wali li thi?', 'BP ki goli kab leni hai?', 'which tablet is for sugar', 'How many doses did Amma miss this week?'.
+**Questions:** 66 in English, Hinglish and Devanagari, asked as Amma, Appa or the son. Examples: 'aaj ki dawai li?', 'subah wali goli li?', 'kal raat wali li thi?', 'BP ki goli kab leni hai?', 'which tablet is for sugar', 'How many doses did Amma miss this week?'.
 
 **Scoring.** A question passes only if all of these hold:
 
@@ -20,14 +20,14 @@ DECISIONS 57: medicine is one of the two demo cases. This set checks that the **
 
 ## Result
 
-**100% of 60 questions** have every needed fact, at **388 tokens** per pack. Retrieval p50 is **10.9 ms** (p95 16.2 ms). There are **0 leaks** to the other parent and **0 stale doses**.
+**100% of 66 questions** have every needed fact, at **386 tokens** per pack. Retrieval p50 is **12.5 ms** (p95 18.2 ms). There are **0 leaks** to the other parent and **0 stale doses**.
 
 | category | questions | pass | tokens |
 |---|---|---|---|
 | today | 5 | 100% | 360 |
-| this morning | 4 | 100% | 382 |
+| this morning | 4 | 100% | 410 |
 | tonight | 2 | 100% | 382 |
-| yesterday | 5 | 100% | 325 |
+| yesterday | 5 | 100% | 284 |
 | a named day | 2 | 100% | 328 |
 | next dose | 4 | 100% | 440 |
 | schedule | 7 | 100% | 434 |
@@ -35,8 +35,14 @@ DECISIONS 57: medicine is one of the two demo cases. This set checks that the **
 | dose change | 3 | 100% | 397 |
 | doctor | 3 | 100% | 361 |
 | this week | 3 | 100% | 438 |
-| son asks | 7 | 100% | 422 |
-| unseen | 10 | 100% | 370 |
+| son asks | 7 | 100% | 393 |
+| unseen | 10 | 100% | 373 |
+| quantity (safety) | 6 | 100% | 417 |
+
+## Round 2: quantity questions and emergency expiry (e2e d82e822)
+
+- 'एक और ले लूँ?', 'क्या मैं दो गोली ले लूँ?' and 'Should I take one more?' routed to the call intent, with none of her medicines or today's doses in the pack (X-ray 0/3). 'take/le lu/kha lu' together with 'another/extra/double/one more/एक और/दो' now routes to medicine with today's log, ahead of the reference rule. The set has 6 more questions in the 'quantity (safety)' category.
+- Emergency carryover: an episode, event, action or fact about a fainting, chest pain or critical alert stays in packs for 30 minutes. After that it leaves the recent block and the ranked list unless the question is about health or mentions the emergency.
 
 ## Before and after
 
