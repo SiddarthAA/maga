@@ -24,7 +24,10 @@ create table if not exists users(
   tenant text not null references tenants(id), id text not null, name text not null default '',
   role text not null check(role in ('elder','guardian')), lang text not null default 'hi-IN',
   mode text not null default 'instruct' check(mode in ('instruct','auto')), household text not null default 'home',
-  primary key(tenant, id));
+  aliases text not null default '[]', primary key(tenant, id));
+create table if not exists doses(
+  id integer primary key, tenant text not null, user text not null, medication text not null,
+  status text not null check(status in ('taken','missed')), slot text not null default '', ts real not null);
 create table if not exists households(tenant text not null, id text not null, name text not null default '',
   primary key(tenant, id));
 create table if not exists profile(
@@ -190,8 +193,11 @@ def init() -> list[tuple[str, int]]:
     """Create tables and seed. Returns the (table, id) rows it inserted so the caller can tell the context engine."""
     with db() as c:
         c.executescript(SCHEMA)
-        if "household" not in [r[1] for r in c.execute("pragma table_info(users)")]:  # DBs from before households
+        cols = [r[1] for r in c.execute("pragma table_info(users)")]
+        if "household" not in cols:  # DBs from before households
             c.execute("alter table users add column household text not null default 'home'")
+        if "aliases" not in cols:
+            c.execute("alter table users add column aliases text not null default '[]'")
     local = PATH.parent / "seed.local.json"
     raw = local.read_bytes() if local.exists() else b""
     src = f"local:{hashlib.sha1(raw).hexdigest()[:12]}" if raw else "fake"

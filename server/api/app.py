@@ -34,6 +34,7 @@ class UserIn(BaseModel):
     lang: str = "hi-IN"
     mode: Literal["instruct", "auto"] = "instruct"
     household: str = "home"
+    aliases: list[str] = []
 
 
 class PersonIn(BaseModel):
@@ -103,7 +104,7 @@ class ConditionIn(BaseModel):
 
 class DoctorIn(BaseModel):
     name: str
-    specialty: str = ""
+    speciality: str = ""
     phone: str = ""
     clinic: str = ""
 
@@ -117,7 +118,7 @@ def _join(*parts) -> str:
     return " ".join(p for p in parts if p).strip()
 
 
-PROFILE = {  # route section -> (engine kind, model, sentence for the engine, extra meta for its graph)
+PROFILE = {  # route section -> (engine kind, model, sentence for older engines, extra meta for their graph)
     "medications": ("medication", MedicationIn, lambda u, d: _join(
         f"{u} takes {d['name']} {d['dose']}".strip(), f"at {', '.join(d['times'])}" if d["times"] else "",
         f"({d['food']})" if d["food"] else "", f"for {d['purpose']}" if d["purpose"] else "",
@@ -127,7 +128,7 @@ PROFILE = {  # route section -> (engine kind, model, sentence for the engine, ex
                   lambda d: {"entities": [d["src"], d["dst"]], "relations": [[d["src"], d["rel"], d["dst"]]]}),
     "conditions": ("condition", ConditionIn, lambda u, d: _join(f"{u} has {d['name']}", f"since {d['since']}" if d["since"] else "",
                                                                 f"({d['notes']})" if d["notes"] else "") + ".", lambda d: {}),
-    "doctors": ("doctor", DoctorIn, lambda u, d: _join(f"{u}'s doctor is {d['name']}", d["specialty"] and f"({d['specialty']})",
+    "doctors": ("doctor", DoctorIn, lambda u, d: _join(f"{u}'s doctor is {d['name']}", d["speciality"] and f"({d['speciality']})",
                                                        d["clinic"] and f"at {d['clinic']}", d["phone"] and f"phone {d['phone']}") + ".",
                 lambda d: {"entities": [d["name"]]}),
     "preferences": ("preference", PreferenceIn, lambda u, d: f"{u}: {d['text']}.", lambda d: {}),
@@ -154,14 +155,18 @@ KINDS = {"people": ("person", PersonIn, person_text), "routines": ("routine", Ro
 
 
 async def remember(table: str, row: dict):
-    if table == "profile":  # structured kind + meta per contracts
+    if table == "profile":  # structured kind + meta per contracts; a household-aware engine writes its own sentence
         kind, _, fmt, graph = PROFILE[SECTION[row["kind"]]]
         d = row["data"]
-        text, meta = fmt(row["user"], d), {**d, **graph(d), "id": row["id"]}
+        if hasattr(app.state.v.engine, "set_household"):
+            text, meta = "", {**d, "id": row["id"]}
+        else:
+            text, meta = fmt(row["user"], d), {**d, **graph(d), "id": row["id"]}
     else:
         kind, _, fmt = KINDS[table]
         meta = {k: v for k, v in row.items() if k not in ("tenant", "user")}  # engine: same kind+id supersedes the old fact
-        text = fmt(row["user"], row)
+        # a household-aware engine phrases people per speaker ("my son" for Amma, "my wife" for Appa): give it no sentence
+        text = "" if kind == "person" and hasattr(app.state.v.engine, "set_household") else fmt(row["user"], row)
     try:
         await app.state.v.engine.write(row["tenant"], row["user"], text, kind, meta)
     except Exception:
@@ -191,9 +196,10 @@ def sync_households(tenant: str):
     if not callable(f):
         return
     for h in store.rows("select id from households where tenant=?", tenant):
-        members = [u["id"] for u in store.rows("select id from users where tenant=? and household=?", tenant, h["id"])]
+        members = [{"user": u["id"], "name": u["name"], "role": u["role"], "aliases": u["aliases"]}
+                   for u in store.rows("select * from users where tenant=? and household=?", tenant, h["id"])]
         try:
-            f(tenant, h["id"], members)
+            f(tenant, h["id"], members, share_personal=True)
         except Exception:
             log.exception("set_household failed for %s/%s", tenant, h["id"])
 
@@ -255,8 +261,10 @@ def get_tenant(tenant: str):
 
 
 @app.get("/v1/tenants/{tenant}/users")
-def list_users(tenant: str):
-    return store.rows("select * from users where tenant=?", tenant)
+def list_users(tenant: str, role: Literal["elder", "guardian"] | None = None):
+    if role:
+        return store.rows("select * from users where tenant=? and role=? order by id", tenant, role)
+    return store.rows("select * from users where tenant=? order by id", tenant)
 
 
 @app.post("/v1/tenants/{tenant}/users", status_code=201)
@@ -532,6 +540,14 @@ async def remind_now(tenant: str, user: str, med: str = "", retry_s: float = pro
     r = proactive.remind_now(app.state.v, tenant, user, m, retry_s, escalate_s)
     return {"ok": True, "medication": r.label, "slot": r.slot,
             "connected": bool(CONNECTED.get((tenant, user)))}
+
+
+@app.get("/v1/tenants/{tenant}/users/{user}/doses")
+def list_doses(tenant: str, user: str, since: float = 0):
+    """Family view: [{medication, status: taken|missed, ts, slot}], oldest first; poll with ?since=<epoch s>."""
+    get_user(tenant, user)
+    return store.rows("select medication, status, ts, slot from doses where tenant=? and user=? and ts>? order by ts",
+                      tenant, user, since)
 
 
 @app.post("/v1/tenants/{tenant}/summary-now")

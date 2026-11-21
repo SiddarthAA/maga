@@ -78,7 +78,7 @@ class StubEngine:
         self.written: list[tuple] = []
         self.households: dict[tuple, list] = {}
 
-    def set_household(self, tenant, household, members):
+    def set_household(self, tenant, household, members, share_personal=True):
         self.households[(tenant, household)] = list(members)
 
     async def retrieve(self, tenant, user, query, budget_tokens=800):

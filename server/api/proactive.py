@@ -51,6 +51,8 @@ class Reminder:
         spawn(self.dose_event("taken", via))
 
     async def dose_event(self, status: str, via: str = ""):
+        store.insert("doses", tenant=self.tenant, user=self.user, medication=self.med["name"], status=status,
+                     slot=self.slot, ts=time.time())
         store.log_activity(self.tenant, self.user, f"dose_{status}", f"{self.label} ({self.slot}){' via ' + via if via else ''}")
         try:
             await self.v.engine.write(self.tenant, self.user, f"{self.user} {'took' if status == 'taken' else 'missed'} "

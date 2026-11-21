@@ -35,6 +35,8 @@ def test_reminder_spoken_and_confirmed_on_the_card(client):
     ev = next(w for w in engine.written if w[3] == "dose_event")
     assert ev[4]["medication"] == "Metformin" and ev[4]["status"] == "taken"
     assert client.get(f"{B}/alerts").json() == []
+    doses = client.get(f"{B}/users/amma/doses", params={"since": time.time() - 60}).json()
+    assert [(d["medication"], d["status"], d["slot"]) for d in doses] == [("Metformin", "taken", "night")]
 
 
 def test_reminder_taken_by_voice(client, monkeypatch):
@@ -59,6 +61,7 @@ def test_reminder_escalates_to_the_guardian(client):
     a = client.get(f"{B}/alerts").json()[0]
     assert a["severity"] == "attention" and a["text"] == "Amma hasn't taken their night medicine (Metformin 500 mg)."
     assert any(w[3] == "dose_event" and w[4]["status"] == "missed" for w in client.app.state.v.engine.written)
+    assert client.get(f"{B}/users/amma/doses").json()[0]["status"] == "missed"
     assert client.post(f"{B}/users/amma/remind-now", params={"med": "insulin"}).status_code == 404
 
 

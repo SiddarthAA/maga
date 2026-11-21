@@ -15,7 +15,7 @@ def test_seed_and_people_crud_feeds_context(client):
     p = client.patch(f"{B}/users/amma/people/{p['id']}", json={"phone": "+91 1"}).json()
     assert p["phone"] == "+91 1" and p["relation"] == "daughter"
     last = engine.written[-1]
-    assert last[3] == "person" and "Meena is amma's daughter" in last[2] and "+91 1" in last[2]
+    assert last[3] == "person" and last[4]["relation"] == "daughter" and last[4]["phone"] == "+91 1" and last[4]["id"] == p["id"]
     assert client.patch(f"{B}/users/amma/people/{p['id']}", json={"aliases": "x"}).status_code == 422
     assert client.delete(f"{B}/users/amma/people/{p['id']}").json()["ok"]
     assert engine.written[-1][3:] == ("person", {"id": p["id"], "deleted": True})  # tombstone supersedes the fact
@@ -83,10 +83,13 @@ def test_households_and_profile_feed_the_engine(client):
     engine = client.app.state.v.engine
     hs = client.get(f"{B}/households").json()
     assert hs[0]["id"] == "home" and {m["id"] for m in hs[0]["members"]} == {"amma", "ravi"}
-    assert engine.households[("maga", "home")] == ["amma", "ravi"]  # startup told the engine who lives together
+    ids = lambda h: [m["user"] for m in engine.households[("maga", h)]]
+    assert ids("home") == ["amma", "ravi"]  # startup told the engine who lives together
+    assert engine.households[("maga", "home")][0] == {"user": "amma", "name": "Amma", "role": "elder", "aliases": []}
+    assert [u["id"] for u in client.get(f"{B}/users", params={"role": "elder"}).json()] == ["amma"]
     client.post(f"{B}/households", json={"id": "village", "name": "Village house"})
     client.patch(f"{B}/users/ravi", json={"household": "village"})
-    assert engine.households[("maga", "village")] == ["ravi"] and engine.households[("maga", "home")] == ["amma"]
+    assert ids("village") == ["ravi"] and ids("home") == ["amma"]
     assert client.delete(f"{B}/households/village").status_code == 409  # still has a member
 
     P = f"{B}/users/amma/profile"
@@ -94,12 +97,11 @@ def test_households_and_profile_feed_the_engine(client):
                                               "food": "after dinner", "purpose": "diabetes"}).json()
     assert m["data"]["times"] == ["09:00", "21:00"]
     t, u, text, kind, meta = engine.written[-1]
-    assert kind == "medication" and meta["id"] == m["id"] and meta["dose"] == "500 mg" and "Metformin" in meta["entities"]
-    assert text == "amma takes Metformin 500 mg at 09:00, 21:00 (after dinner) for diabetes."
+    assert kind == "medication" and meta == m["data"] | {"id": m["id"]} and text == ""  # context's shape; it writes the sentence
     assert client.post(f"{P}/medications", json={"name": "X", "times": ["25:00"]}).status_code == 422
     assert client.patch(f"{P}/medications/{m['id']}", json={"dose": "1000 mg"}).json()["data"]["dose"] == "1000 mg"
-    r = client.post(f"{P}/relations", json={"src": "Siddarth", "rel": "is the son of", "dst": "Amma"}).json()
-    assert engine.written[-1][3] == "relation" and engine.written[-1][4]["relations"] == [["Siddarth", "is the son of", "Amma"]]
+    r = client.post(f"{P}/relations", json={"src": "Siddarth", "rel": "son-of", "dst": "Amma"}).json()
+    assert engine.written[-1][3:] == ("relation", {"src": "Siddarth", "rel": "son-of", "dst": "Amma", "id": r["id"]})
     for section, body in (("conditions", {"name": "diabetes"}), ("doctors", {"name": "Dr. Sharma"}),
                           ("preferences", {"text": "likes morning bhajans"})):
         assert client.post(f"{P}/{section}", json=body).status_code == 201
