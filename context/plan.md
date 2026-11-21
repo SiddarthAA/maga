@@ -2,14 +2,14 @@
 
 ## Live status (updated by lead at every check-in)
 
-**Last update:** 2026-11-21 ~4:28 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
+**Last update:** 2026-11-21 ~4:50 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
 
 | Vertical | Worktree | State | Next |
 |---|---|---|---|
 | lead | `builders-26-sidd` (main) | All 3 research reports landed (phone agents, context engines, Clicky); contracts updated for Clicky-style pointing (DECISIONS #30); briefs posted to #brain and #frontend | Wire one voice turn on the emulator once voice and brain land (~5:00); remind Sid about the Pixel and Telegram at 5 |
 | backend | `builders-26-sidd-backend` | **Real voice turn works server-side:** Sarvam STT, OpenAI brain, context engine, Sarvam TTS. 'रवि को फ़ोन लगाओ' gets 'रवि को phone लगा रहा हूँ, अम्मा' plus `call_contact` with the number from context. **ttfa 1.92 s warm** (STT 849 + context 2 + brain 745 + TTS 257 ms), 4.39 s cold. Cached 'हाँ माँ' plays at 800 ms; 11 tests | Warm the connections (kill the cold start), deletes into context, a 5-turn ttfa table in `bench/results/ttfa.md` |
-| voice | `builders-26-sidd-voice` | **Factories on main:** two Sarvam realtime sockets on the same audio (saaras:v4 speech-to-English pivot + native transcript for captions), STT keyterms (names, medicines); VAD 1000 ms silence plus a 1500 ms hold after trailing fillers (10/10 turns not split); TTS bulbul:v4-flash voice `shubh_enhi_companion`, clause streaming, disk cache. STT final p50 1.42 s after the last voiced frame; TTS first byte 215-325 ms; cached ack 0.04 ms | Tune endpointing with the app's end_of_speech; AWS fallback |
-| brain | `builders-26-sidd-brain` | **Gateway on main:** OpenAI (gpt-5.4-mini 673 ms / gpt-5.5 961 ms first token) + Bedrock fallback, tools, images | Persona, `respond`, guard, auto loop, instruct pointing |
+| voice | `builders-26-sidd-voice` | **Done.** Sarvam realtime STT (English pivot plus native captions, keyterms, pause-tolerant endpointing), bulbul TTS `shubh_enhi_companion` with clause streaming and a cache; fallbacks: Polly for TTS, OpenAI gpt-transcribe + gpt-5.4-mini for STT (recovers mid-turn socket drops). STT final 0.38-0.43 s with end_of_speech (1.42 s on VAD); TTS first byte ~245 ms; ~₹4 of 500 Sarvam used | Sid picks the voice by ear (`server/data/voice_samples/*.wav`, one line in `.env`) |
+| brain | `builders-26-sidd-brain` | **On main:** OpenAI gateway (gpt-5.4-mini fast, gpt-5.5 strong, keepalive), pointing via `[POINT:n]` (18/19, 0.71 s). **Scam guard: P 0.98 / R 0.93 (F1 0.96)** on a held-out 400 of 1,580 Indian scam SMS, rules alone P 0.78 / R 0.32; guard p50 875 ms | Finish the auto loop, confirmation gate, emergency path |
 | context | `builders-26-sidd-context` | **v1 on main;** extraction moved to OpenAI gpt-5.4-mini (Bedrock fallback). First Maga code-mixed numbers (55 questions, preliminary): **recall 0.95 at ~310 tokens** vs vector top-5 0.70, keyword top-5 0.83, full context 1.0 at 2,797 tokens; retrieve p50 3.5-8 ms, p95 under 14 ms; prefetched 0.04 ms | LoCoMo subset + charts |
 | frontend | `builders-26-sidd-frontend` | Building: Kotlin app on emulator-5554 (elder screen, voice I/O, tools, overlay, guardian, family side) | Install on the emulator and connect to the backend |
 
