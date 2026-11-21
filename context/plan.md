@@ -1,5 +1,31 @@
 # Build plan (source of truth)
 
+## Live status (updated by lead at every check-in)
+
+**Last update:** 2026-11-21 ~3:30 PM IST. **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
+
+| Vertical | Worktree | State | Next |
+|---|---|---|---|
+| lead | `builders-26-sidd` (main) | Decisions locked, contracts updated, 5 agents started, Clicky research running | Brief #brain/#frontend on Clicky pointing; check-in at 4:15; wire one voice turn on the emulator at 5:00 |
+| backend | `builders-26-sidd-backend` | Building: FastAPI, SQLite CRUD, seed, `/v1/session` orchestrator on stubs | Swap stubs for the real voice/brain/context as each lands |
+| voice | `builders-26-sidd-voice` | Building: Sarvam STT (speech to English) and Hindi TTS streaming, endpointing, cached acks | Latency numbers in `context/research/voice.md` |
+| brain | `builders-26-sidd-brain` | Building: OpenAI/Bedrock gateway (measuring latency first), Maga persona, tools, guard | Auto-mode loop plus confirmation gate; instruct-mode pointing |
+| context | `builders-26-sidd-context` | Building: v0 engine (~30 min), then the v1 hybrid read path | Benchmark plus charts in `bench/context/results/` |
+| frontend | `builders-26-sidd-frontend` | Building: Kotlin app on emulator-5554 (elder screen, voice I/O, tools, overlay, guardian, family side) | Install on the emulator and connect to the backend |
+
+**Decided:** English + Hindi; a Sarvam chain with an English pivot; a standard voice; our own SQLite context engine; Kotlin + Compose; Clicky-on-Android UX (DECISIONS 9-24). **Open:** nothing pending Sid right now.
+
+## How to resume (if a session or credits run out)
+
+1. `cd ~/Desktop/sidd/builders-26-sidd && git pull`, then read this file, `AGENTS.md`, `context/contracts.md` and `DECISIONS.md`.
+2. See what's happening: `tools/board read -n 30` (or the dashboard at https://shawarma.chipmunk-balance.ts.net/), `git log --oneline -20`, and each `../builders-26-sidd-<handle>/.board/status.md`.
+3. Continue a vertical: `tools/session <handle>` opens its worktree and starts Claude with its role. Worktrees and branches are `lead` (main), `frontend`, `backend`, `brain`, `context` and `voice`.
+4. Run things:
+   - Backend: `cd server && uv run uvicorn api.app:app --port 8700 --env-file ../.env`
+   - Emulator (headless): `~/Android/Sdk/emulator/emulator -avd maga -no-window -gpu swiftshader_indirect -no-audio &`
+   - Dashboard: `tools/control/run`
+5. Keys live in `.env` (Sarvam with 500 credits, OpenAI), and AWS credentials in `~/.aws` (temporary; refresh them from the event dashboard).
+
 This supersedes `brief.md` wherever they differ. `brief.md` still holds the principles (consent, honest numbers, reliability, latency, safety) and the hackathon rules. Written 2026-11-21; build window is **~8 hours**, then polish, videos and slides before the Sunday 2 PM freeze.
 
 ## The problem
