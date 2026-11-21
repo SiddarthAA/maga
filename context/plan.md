@@ -2,7 +2,7 @@
 
 ## Live status (updated by lead at every check-in)
 
-**Last update:** 2026-11-21 ~9:20 PM IST. **Round 6 running (DECISIONS 50, Pixel paused by Sid):** experts = Make-an-expert + Rides; context = X-ray traces + head-to-head bench (Mem0, graph memory, full context, plain RAG); voice = ElevenLabs demo voice shortlist for Sid; frontend = parent app redesign in the web design system (emulator only); backend = expert-create jobs + context-traces routes; web = Make-an-expert UI + Context X-ray. Pixel run so far: QR pairing PASSED (deep link, onboarding, all grants, session live); YouTube/Maps/Health/nudge/latency still to run when Sid frees the Pixel (re-enable Maga's accessibility after the force-stop). **Sprint:** started 3:20 PM; core end-to-end by ~5:00 PM; polished by ~6:30 PM; landing page and videos after that.
+**Last update:** 2026-11-21 ~10:35 PM IST. **e2e pass 3: 43/47 (91%)**, re-runs after fixes 23/23 (bench/e2e/RESULTS.md). Fixed tonight: mild-fever false emergency (brain ec9f76c), confirm_done closes voice-answered cards (backend 8086baf + android 5b605e7), STT name bias, Telegram scoped to tenant maga. Open: Rides places (profile section `places`, per tenant; backend/experts/web), English call once not dialled + Latin 'Amma' (brain), scam line address, Health masculine voice (experts). Context locked (DECISIONS 53). Landing live at :10001 (DECISIONS 52). Waiting on Sid: the Pixel run, the ElevenLabs upgrade, slides + video later.
 
 | Vertical | Worktree | State | Next |
 |---|---|---|---|
