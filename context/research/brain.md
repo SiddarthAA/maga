@@ -104,3 +104,14 @@ The only miss for the big models is "where's today's date" (answered `[DONE]`, a
 - **Settle:** a tap's `tool_result` arrives before the next window exists, so the post-tap read was a 7-node, `app: ""` transitional screen that sent pointing down the screenshot path. Post-tap reads now retry every 0.6 s (up to 3 times) until `app` is set and there are at least 3 nodes.
 - **Tags never spoken:** gpt-5.5 answered `[POINT:0.5,0.408:...]` (0-1 fractions), the regex missed it, and the tag was read aloud. Fractions and 0-1000 values are now parsed, any leading `[...]` is stripped, and `respond()` strips pointer tags from every chunk.
 - **`expects_reply(session)`:** after a turn, True if Maga ended on a question or it was an emergency check-in (unless she's now on the call); False after media/app/call actions and plain answers. Backend uses it for the short listening window (DECISIONS #31).
+
+## Guard calibration for everyday notifications (2026-11-21 evening)
+
+Sid's Pixel: real chats came back `suspicious`/`scam`. New benign hard-negative set, `server/brain/data/benign_notifications.jsonl` (187 synthetic, all safe; generator `make_benign.py`): family chats from her contacts, friends and neighbours not in contacts, groups, forwards, bank debit/credit alerts, OTP deliveries that say "do not share", delivery/travel, promos with links, app notifications, utility reminders, plus a younger person's phone (links from friends, bots, work chats, media placeholders, bill splitting).
+
+| Guard | Benign FPR (scam / suspicious) | Scam recall, `scam` only | Precision |
+|---|---|---|---|
+| Before (rules + gpt-5.4-mini) | 1.1% / 1.1% (2.1% either) | 0.93-0.94 (holdout) | 0.98-0.99 |
+| **After** | **0.0% / 0.0%** | **0.95** (`holdout2`, fresh disjoint 400) | **0.99** |
+
+Changes: known contacts (`known`, `sender`, `app` kwargs from backend) are `safe` unless a strong rule hits; shortened links, KYC/lottery/electricity wording are weak hints for the LLM, not verdicts; strong rules tightened (police only with a threat to her, OTP asks except "share with the delivery agent"); the prompt lists what is NOT a scam on its own (an unknown sender, a link, a bank alert, a promo, friends talking about money) and adds threat-plus-deadline bills and fee-based offers as scams; the LLM returns a confidence, and an unsure `scam` (<0.75) becomes a silent `suspicious`, an unsure `suspicious` (<0.8) becomes `safe`. `GuardVerdict` is a `Verdict` with `confidence`. Honest note: the threat/fee clauses came from reading `holdout` misses, so `holdout2` is the number to quote; the benign set is ours and synthetic.
