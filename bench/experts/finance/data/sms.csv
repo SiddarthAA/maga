@@ -1,0 +1,29 @@
+user,date,type,amount_inr,merchant,category,mode,sms
+appa,2026-11-01,debit,1450,Tata Power,electricity,UPI,Rs.1450.00 debited from A/c XX4321 to TATA POWER via UPI Ref 4012. -SBI
+appa,2026-11-02,debit,620,Apollo Pharmacy,medicines,UPI,Rs.620.00 debited from A/c XX4321 to APOLLO PHARMACY via UPI. -SBI
+appa,2026-11-03,debit,340,Ramesh Vegetables,groceries,UPI,Rs.340 paid to RAMESH KUMAR (sabzi) via PhonePe UPI. -SBI
+appa,2026-11-04,credit,32000,Pension,pension,NEFT,Rs.32000.00 credited to A/c XX4321 PENSION NOV 2026. -SBI
+appa,2026-11-05,debit,2150,BigBasket,groceries,UPI,Rs.2150.00 debited from A/c XX4321 to BIGBASKET via UPI. -SBI
+appa,2026-11-06,debit,199,Airtel,phone,UPI,Rs.199 paid to AIRTEL PREPAID via UPI. -SBI
+appa,2026-11-08,debit,450,Dr. Sharma Clinic,doctor,UPI,Rs.450.00 debited to DR SHARMA CLINIC via UPI. -SBI
+appa,2026-11-09,debit,5000,ATM,cash,ATM,Rs.5000 withdrawn at SBI ATM MG Road from A/c XX4321. -SBI
+appa,2026-11-10,debit,880,Apollo Pharmacy,medicines,UPI,Rs.880.00 debited from A/c XX4321 to APOLLO PHARMACY via UPI. -SBI
+appa,2026-11-11,debit,260,Uber,travel,UPI,Rs.260 paid to UBER INDIA via UPI. -SBI
+appa,2026-11-12,debit,1250,BigBasket,groceries,UPI,Rs.1250.00 debited from A/c XX4321 to BIGBASKET via UPI. -SBI
+appa,2026-11-13,none,0,Unknown,scam,SMS,Dear customer your SBI KYC expires today. Update now at sbi-kyc-update.in or account will be blocked.
+appa,2026-11-14,debit,650,Jio Fiber,internet,UPI,Rs.650 paid to JIO FIBER via UPI. -SBI
+appa,2026-11-15,debit,1100,Bharat Gas,gas,UPI,Rs.1100 paid to BHARAT GAS via UPI. -SBI
+appa,2026-11-16,debit,310,Ramesh Vegetables,groceries,UPI,Rs.310 paid to RAMESH KUMAR (sabzi) via PhonePe UPI. -SBI
+appa,2026-11-17,debit,1500,Temple donation,donation,UPI,Rs.1500 paid to SRI VENKATESWARA TEMPLE TRUST via UPI. -SBI
+appa,2026-11-18,none,0,Unknown,scam,UPI,Collect request of Rs.4999 from 'PRIZE-REWARD@ybl'. Enter UPI PIN to receive your cashback.
+appa,2026-11-19,debit,720,Apollo Pharmacy,medicines,UPI,Rs.720.00 debited from A/c XX4321 to APOLLO PHARMACY via UPI. -SBI
+appa,2026-11-20,credit,2000,Siddarth,family,UPI,Rs.2000 received from SIDDARTH via UPI. -SBI
+appa,2026-11-20,debit,1890,BigBasket,groceries,UPI,Rs.1890.00 debited from A/c XX4321 to BIGBASKET via UPI. -SBI
+amma,2026-11-02,debit,180,Flower shop,pooja,UPI,Rs.180 paid to LAKSHMI FLOWERS via UPI. -Canara Bank
+amma,2026-11-05,debit,1200,Tailor,clothes,UPI,Rs.1200 paid to SRI TAILORS via UPI. -Canara Bank
+amma,2026-11-07,debit,95,Ramesh Vegetables,groceries,UPI,Rs.95 paid to RAMESH KUMAR (sabzi) via UPI. -Canara Bank
+amma,2026-11-09,debit,560,Apollo Pharmacy,medicines,UPI,Rs.560.00 paid to APOLLO PHARMACY via UPI. -Canara Bank
+amma,2026-11-12,debit,250,Flower shop,pooja,UPI,Rs.250 paid to LAKSHMI FLOWERS via UPI. -Canara Bank
+amma,2026-11-14,none,0,Unknown,scam,SMS,Congratulations! You won Rs.25 lakh in KBC lottery. Call 9876500000 and pay Rs.5000 processing fee.
+amma,2026-11-16,credit,1000,Priya,family,UPI,Rs.1000 received from PRIYA via UPI. -Canara Bank
+amma,2026-11-18,debit,399,Netflix,entertainment,card,Rs.399 spent on Canara Bank Card XX9876 at NETFLIX. -Canara Bank

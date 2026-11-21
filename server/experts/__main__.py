@@ -1,5 +1,5 @@
 """uv run python -m experts build cards/health.yaml [--no-eval]   ingest sources (+ eval base vs expert)
-uv run python -m experts eval cards/health.yaml [--regen] [-n 40] run the eval on an already-built expert
+uv run python -m experts eval cards/health.yaml [--regen] [-n 40] [--rejudge]   eval an already-built expert
 uv run python -m experts ask health "What is Metformin for?" [--tenant maga] [--user amma]
 uv run python -m experts list"""
 import argparse
@@ -17,6 +17,7 @@ def main():
     ap.add_argument("--user")
     ap.add_argument("--no-eval", action="store_true")
     ap.add_argument("--regen", action="store_true", help="regenerate the eval questions")
+    ap.add_argument("--rejudge", action="store_true", help="eval: re-grade the saved answers only")
     ap.add_argument("-n", type=int)
     a = ap.parse_args()
     from . import runtime
@@ -36,7 +37,10 @@ def main():
         if a.cmd == "build":
             from .build import ingest
             ingest(a.card)
-        if a.cmd == "eval" or not a.no_eval:
+        if a.cmd == "eval" and a.rejudge:
+            from .evaluate import rejudge
+            asyncio.run(rejudge(a.card))
+        elif a.cmd == "eval" or not a.no_eval:
             from .evaluate import run
             asyncio.run(run(a.card, regen=a.regen, n=a.n))
 

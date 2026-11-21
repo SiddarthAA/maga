@@ -101,24 +101,24 @@ def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, fla
            asker: str | None = None) -> tuple[str, str]:
     g = card.get("guardrails") or {}
     rules = "\n".join(f"- {r}" for r in g.get("rules") or [])
-    system = (f"{card['persona'].strip()}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a doctor')}.\n\n"
-              "Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: dose change, "
-              "diagnosis, new symptom, not in the sources) or [RISK:emergency] (a red-flag symptom), then the answer. "
-              "Cite the numbered sources you used like [2]; cite the personal list as [list].")
+    ud = card.get("user_data") or {}
+    system = (f"{card['persona'].strip()}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
+              f"Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: "
+              f"{g.get('caution_when', 'not in the sources')}) or [RISK:emergency] ({g.get('emergency_when', 'a red flag')}), "
+              "then the answer. Cite the numbered sources you used like [2]; cite the personal list as [list].")
     if flags:
         system += (f"\n\nEMERGENCY: the question mentions a red-flag symptom ({', '.join(flags)}). "
                    f"Start with [RISK:emergency]. {g.get('emergency_reply', '')}")
     who = (user or "").capitalize()
     src = "\n".join(f"[{n}] {it.text}" for n, it in enumerate(kb.items, 1)) or "(no sources found)"
-    data = ("\n".join(f"- {r}" for r in mine) if mine else
-            "(not known: if it matters, say which medicine you mean or ask her doctor)")
+    data = "\n".join(f"- {r}" for r in mine) if mine else f"({ud.get('missing', 'not known')})"
     label = f"{who}'s" if who else "Her"
     lang = ("Reply in Hindi, fully in Devanagari." if re.search(r"[\u0900-\u097F]", question) else
             "Reply in English (the question is in English), unless it is Hinglish (Hindi in Latin letters): then Hindi in Devanagari.")
     asker = (asker or user or "").capitalize()
-    to = (f"{asker} is asking about {who}'s medicines." if asker and asker != who else
+    to = (f"{asker} is asking about {who}'s {ud.get('label', 'data')}." if asker and asker != who else
           f"{who} herself is asking: speak to her as 'you'." if who else "")
-    body = f"Sources:\n{src}\n\n{label} own list [list]:\n{data}\n\n{to}\nQuestion: {question}\n\n{lang}"
+    body = f"Sources:\n{src}\n\n{label} own {ud.get('label', 'data')} [list]:\n{data}\n\n{to}\nQuestion: {question}\n\n{lang}"
     return system, body
 
 
@@ -145,7 +145,8 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     card = load_card(name)
     t0 = time.perf_counter()
     flags = red_flags(card, question)
-    kb, mine = await asyncio.gather(_kb(card, expand(card, question)), _mine(card, question, tenant, user))
+    mine = await _mine(card, question, tenant, user)  # ~0-30 ms; her data steers retrieval ('my BP tablet' -> its name)
+    kb = await _kb(card, expand(card, question + " " + " ".join(mine)[:300]))
     t_ret = time.perf_counter()
     system, body = prompt(card, question, kb, mine, user, flags, asker)
     buf, answer, risk, first, open_ = "", "", None, None, True
