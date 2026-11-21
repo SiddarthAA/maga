@@ -25,6 +25,7 @@ export function TraceFacts({ t }: { t: Trace }) {
         <span className="tnum">found in {Math.round(t.latency_ms)} ms</span>
       </div>
       <TokenBar used={t.used_tokens} budget={t.budget} />
+      {!!t.known_tokens && <p className="tnum text-[13px] text-muted-foreground">Out of {t.known_tokens.toLocaleString("en-IN")} tokens{t.known_facts ? ` (${t.known_facts.toLocaleString("en-IN")} facts)` : ""} Maga knows about them.</p>}
       <ul className="rows">
         {t.items.map((it) => (
           <li key={it.id} className="flex items-start gap-3 py-2 text-[15px]">

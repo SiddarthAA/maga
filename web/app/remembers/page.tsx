@@ -9,16 +9,18 @@ const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); retu
 export default function Remembers() {
   const { parent } = useParents();
   const [traces, setTraces] = useState<Trace[] | null | undefined>(undefined);
-  const [known, setKnown] = useState(0);
+  const [estimate, setEstimate] = useState(0);
   useEffect(() => {
     if (!parent) return;
     setTraces(undefined);
     loadTraces(parent.id, 20).then((t) => setTraces(t && [...t].sort((a, b) => b.ts - a.ts)));
-    // a rough size of everything Maga keeps about them: ~4 characters per token
-    api<Memory[]>(`/users/${parent.id}/memory?limit=1000`).then((m) => setKnown(Math.round((m ?? []).reduce((n, x) => n + x.text.length, 0) / 4)));
+    // fallback only, for traces without known_tokens: a rough size of everything Maga keeps (~4 characters per token)
+    api<Memory[]>(`/users/${parent.id}/memory?limit=1000`).then((m) => setEstimate(Math.round((m ?? []).reduce((n, x) => n + x.text.length, 0) / 4)));
   }, [parent]);
   const name = parent?.name ?? "them";
   const read = median((traces ?? []).map((t) => t.used_tokens));
+  const measured = traces?.find((t) => t.known_tokens)?.known_tokens; // the engine's own count, newest first
+  const known = measured ?? estimate;
   const signals = Object.entries((traces ?? []).flatMap((t) => t.items).reduce<Record<string, number>>((a, it) => ({ ...a, [it.why]: (a[it.why] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
 
   return (
@@ -31,7 +33,7 @@ export default function Remembers() {
         <>
           <section className="hero p-6 sm:p-10" aria-labelledby="scale">
             <h2 id="scale" className="font-display text-[25px] font-medium leading-snug sm:text-[31px]">
-              For a typical question Maga reads <span className="tnum">{read.toLocaleString("en-IN")}</span> tokens{known > read ? <>, out of about <span className="tnum">{known.toLocaleString("en-IN")}</span> it knows about {name}</> : ""}.
+              For a typical question Maga reads <span className="tnum">{read.toLocaleString("en-IN")}</span> tokens{known > read ? <>, out of {measured ? "the" : "about"} <span className="tnum">{known.toLocaleString("en-IN")}</span> it knows about {name}</> : ""}.
             </h2>
             {known > read && (
               <div className="mt-6 space-y-3" aria-hidden>

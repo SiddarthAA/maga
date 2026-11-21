@@ -122,7 +122,7 @@ export const APPS: Record<string, string> = {
 
 /** One context retrieval the engine served (GET /users/{u}/context-traces, contracts Round 6). */
 export type TraceItem = { id: string; kind: string; text: string; score: number; scope: string; why: string };
-export type Trace = { id: string; ts: number; query: string; intent: string; budget: number; used_tokens: number; latency_ms: number; items: TraceItem[]; skipped: number };
+export type Trace = { id: string; ts: number; query: string; intent: string; budget: number; used_tokens: number; latency_ms: number; items: TraceItem[]; skipped: number; known_facts?: number; known_tokens?: number };
 export const WHY: Record<string, string> = {
   bm25: "Memory search", vector: "Meaning match", graph: "Family graph", recent: "Recent", profile: "Profile", now: "Right now",
 };
