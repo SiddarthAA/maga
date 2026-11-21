@@ -1,0 +1,252 @@
+package ai.maga.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.math.sqrt
+
+/** In-app screens the server can send her to. */
+sealed interface Screen {
+    data object Home : Screen
+    data class Photos(val person: String?) : Screen
+    data class Camera(val id: String, val purpose: String) : Screen
+    data object Family : Screen
+}
+
+data class Ask(val id: String, val question: String)
+
+/** Process-wide session: config, UI state, the WebSocket, mic and speaker. */
+@SuppressLint("StaticFieldLeak")
+object Maga {
+    private const val TAG = "Maga"
+    const val TENANT = "maga"
+    const val USER = "amma"
+    const val LANG = "hi-IN"
+
+    lateinit var app: Context
+    private val prefs by lazy { app.getSharedPreferences("maga", 0) }
+    var host: String
+        get() = prefs.getString("host", "10.0.2.2:8700")!!
+        set(v) { prefs.edit().putString("host", v).apply(); reconnect() }
+    var mode: String
+        get() = prefs.getString("mode", "instruct")!!
+        set(v) { prefs.edit().putString("mode", v).apply(); modeFlow.value = v; reconnect() }
+
+    // UI state
+    val status = MutableStateFlow("idle")       // idle | listening | thinking | speaking | acting
+    val heard = MutableStateFlow("")            // her words (live caption)
+    val said = MutableStateFlow("")             // Maga's words
+    val level = MutableStateFlow(0f)            // mic loudness 0..1
+    val connected = MutableStateFlow(false)
+    val modeFlow = MutableStateFlow("instruct")
+    val ask = MutableStateFlow<Ask?>(null)
+    val screen = MutableStateFlow<Screen>(Screen.Home)
+    val alerts = MutableStateFlow<List<JSONObject>>(emptyList())
+    @Volatile var foreground = false            // MainActivity resumed
+
+    private val main = Handler(Looper.getMainLooper())
+    private val http = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
+    private var ws: WebSocket? = null
+    private var lastHeard = 0L   // last time she said something; ends the conversation after a quiet spell
+
+    fun init(ctx: Context) {
+        if (::app.isInitialized) return
+        app = ctx.applicationContext
+        modeFlow.value = mode
+        connect()
+    }
+
+    // ---- WebSocket -------------------------------------------------------------------------
+
+    private fun connect() {
+        if (ws != null) return
+        val url = "ws://$host/v1/session?tenant=$TENANT&user=$USER"
+        ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                connected.value = true
+                webSocket.send(JSONObject().put("type", "start").put("mode", mode).put("lang", LANG).toString())
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val o = runCatching { JSONObject(text) }.getOrNull() ?: return
+                // keep audio brackets in order with the binary frames (which skip the main thread)
+                when (o.optString("type")) { "audio_start" -> player.begin(); "audio_end" -> player.end() }
+                main.post { runCatching { handle(o) }.onFailure { Log.w(TAG, "bad frame $text", it) } }
+            }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = player.write(bytes.toByteArray())
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dropped(webSocket)
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Log.w(TAG, "ws failure: ${t.message}"); dropped(webSocket)
+            }
+        })
+    }
+
+    private fun dropped(w: WebSocket) {
+        if (ws !== w) return
+        ws = null; connected.value = false
+        main.postDelayed(::connect, 2000)
+    }
+
+    private fun reconnect() { ws?.close(1000, "reconnect"); ws = null; connected.value = false; connect() }
+
+    fun send(o: JSONObject) { if (ws?.send(o.toString()) != true) Log.w(TAG, "not sent: ${o.optString("type")}") }
+    fun frame(type: String) = JSONObject().put("type", type)
+    fun toolResult(id: String, ok: Boolean, data: JSONObject = JSONObject()) =
+        send(frame("tool_result").put("id", id).put("ok", ok).put("data", data))
+
+    private fun handle(o: JSONObject) {
+        when (o.optString("type")) {
+            "transcript" -> { heard.value = o.optString("text"); lastHeard = System.currentTimeMillis() }
+            "say" -> said.value = o.optString("text") // backend sends the full reply so far, so replace
+            "audio_start" -> setStatus("speaking")
+            "audio_end" -> {}
+            "state" -> setStatus(o.optString("status"))
+            "tool" -> Tools.run(o.optString("id"), o.optString("name"), o.optJSONObject("args") ?: JSONObject())
+            "confirm" -> showAsk(o.optString("id"), o.optString("question"))
+            "alert" -> alerts.value = listOf(o) + alerts.value
+            else -> Log.i(TAG, "unhandled ${o.optString("type")}")
+        }
+    }
+
+    private fun setStatus(s: String) {
+        status.value = s
+        MagaA11yService.instance?.onStatus(s)
+    }
+
+    // ---- talk button ---------------------------------------------------------------------
+
+    /** The one button: idle -> listen, listening -> "I'm done", speaking -> interrupt. */
+    fun tap() {
+        when (status.value) {
+            "speaking" -> { player.stop(); send(frame("barge_in")); listen() }
+            "listening" -> { send(frame("end_of_speech")); setStatus("thinking") }
+            "thinking", "acting" -> {}
+            else -> listen()
+        }
+    }
+
+    private fun listen() {
+        connect()
+        lastHeard = System.currentTimeMillis()
+        if (!mic.running) app.startForegroundService(Intent(app, VoiceService::class.java))
+        setStatus("listening")
+    }
+
+    fun showAsk(id: String, question: String) {
+        ask.value = Ask(id, question)
+        said.value = question
+        if (!foreground) MagaA11yService.instance?.showAsk(Ask(id, question)) ?: bringToFront()
+    }
+
+    fun answer(a: Ask, yes: Boolean) {
+        ask.value = null
+        MagaA11yService.instance?.hideAsk()
+        toolResult(a.id, true, JSONObject().put("confirmed", yes))
+    }
+
+    /** Start an activity even when we're in the background (a11y service context is BAL-exempt). */
+    fun launch(i: Intent): Boolean = try {
+        (MagaA11yService.instance ?: app).startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    } catch (e: Exception) { Log.w(TAG, "launch failed: $i", e); false }
+
+    fun bringToFront() = launch(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+
+    // ---- audio ---------------------------------------------------------------------------
+
+    val mic = Mic()
+    val player = Player()
+
+    class Mic {
+        @Volatile var running = false
+
+        @SuppressLint("MissingPermission")
+        fun start() {
+            if (running) return
+            running = true
+            Thread {
+                val frame = 640 // 20 ms of 16 kHz s16le mono
+                val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, frame * 8))
+                if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
+                if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.enabled = true
+                rec.startRecording()
+                val buf = ByteArray(frame)
+                while (running) {
+                    val n = rec.read(buf, 0, frame)
+                    if (n <= 0) continue
+                    if (status.value != "listening") { level.value = 0f; continue }
+                    ws?.send(buf.toByteString(0, n))
+                    var sum = 0.0
+                    for (i in 0 until n / 2) {
+                        val s = ((buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xff)).toShort().toDouble()
+                        sum += s * s
+                    }
+                    level.value = (sqrt(sum / (n / 2)) / 6000.0).coerceIn(0.0, 1.0).toFloat()
+                    // ponytail: fixed 20 s quiet timeout ends the conversation; server VAD does real endpointing
+                    if (System.currentTimeMillis() - lastHeard > 20_000) main.post { if (status.value == "listening") setStatus("idle") }
+                }
+                rec.stop(); rec.release()
+            }.apply { name = "maga-mic" }.start()
+        }
+
+        fun stop() { running = false }
+    }
+
+    class Player {
+        private val q = LinkedBlockingQueue<ByteArray>()
+        private val END = ByteArray(0)
+        @Volatile private var dropping = false
+        private val track: AudioTrack = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(16000)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(16000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), 3200))
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+
+        init {
+            Thread {
+                while (true) {
+                    val b = q.take()
+                    if (b === END) {
+                        Thread.sleep(track.bufferSizeInFrames / 16L + 60) // let the buffer drain
+                        main.post { if (status.value == "speaking" && q.isEmpty()) setStatus(if (mic.running) "listening" else "idle") }
+                        continue
+                    }
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
+                    track.write(b, 0, b.size)
+                }
+            }.apply { name = "maga-tts" }.start()
+        }
+
+        fun begin() { dropping = false }
+        fun write(b: ByteArray) { if (!dropping) q.put(b) }
+        fun end() { if (!dropping) q.put(END) }
+        fun stop() { dropping = true; q.clear(); track.pause(); track.flush() }
+    }
+}
