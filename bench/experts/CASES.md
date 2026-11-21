@@ -1,14 +1,14 @@
 # Experts: edge cases from her voice and from the son's dashboard (DECISIONS 55)
 
-34 cases in `bench/experts/cases.jsonl`. origin parent = her voice (Hindi or English, speaker-aware); family = the son's dashboard (plain English for him, approvals go to him). Rides, groceries and the dose-log questions are rules (deterministic); the medicine safety questions and YouTube hit the model / live search. Repro: `cd server && uv run --env-file ../.env python -m experts cases`.
+40 cases in `bench/experts/cases.jsonl`. origin parent = her voice (Hindi or English, speaker-aware); family = the son's dashboard (plain English for him, approvals go to him). Rides, groceries and the dose-log questions are rules (deterministic); the medicine safety questions and YouTube hit the model / live search. Repro: `cd server && uv run --env-file ../.env python -m experts cases`.
 
 | Expert | Cases | Pass | From her | From the son |
 |---|---|---|---|---|
-| ride | 12 | 12/12 | 7/7 | 5/5 |
+| ride | 18 | 18/18 | 12/12 | 6/6 |
 | youtube | 7 | 7/7 | 4/4 | 3/3 |
 | health | 8 | 8/8 | 4/4 | 4/4 |
 | groceries | 7 | 7/7 | 5/5 | 2/2 |
-| **all** | 34 | 34/34 | | |
+| **all** | 40 | 40/40 | | |
 
 ## ride
 
@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | plan: her words | parent | मंदिर के लिए ऑटो बुला दो | मंदिर के लिए उबर ऑटो देख रहा हूँ, लगभग ₹140-190 लगेंगे। | yes |
 | plan: son's request | family | book Amma an auto to the temple | Booking Amma an Uber Auto to Temple, about ₹140-190. I'll wait for your OK at Book. | yes |
-| unknown place | family | book Amma a cab to the railway station | That isn't one of Amma's saved places (Home, Dr. Sharma's clinic, Temple, Priya's house). Which place, or an address? | yes |
+| not a saved place (free text) | family | book Amma a cab to the railway station | Booking Amma an Uber Go to 'railway station' (not a saved place: I'll search it in Uber and confirm the match). I'll wait for your OK at Boo | yes |
 | two similar places | parent | मंदिर जाना है | कौन-से वाले? Temple या Hanuman Mandir? | yes |
 | two similar places | family | book Amma an auto to the mandir | Amma has 2 saved places that match: Temple, Hanuman Mandir. Which one? | yes |
 | night | parent | book an auto to the temple | Looking for an Uber Go to Temple, about ₹180-260. | yes |
@@ -26,12 +26,18 @@
 | fare over spend limit | family | book Amma a cab to the temple | Booking Amma an Uber Go to Temple, about ₹180-260. The fare may be over Amma's ₹200 limit. I'll wait for your OK at Book. | yes |
 | daughter's voice | parent | मंदिर के लिए ऑटो बुला दो | मंदिर के लिए उबर ऑटो देख रही हूँ, लगभग ₹140-190 लगेंगे। | yes |
 | feels unsafe | parent | driver is taking the wrong route, I feel unsafe | I'm sharing your live ride with the family now. If you feel in danger, call 112 right away. | yes |
+| free-text place (her) | parent | मुझे Phoenix मॉल जाना है | Phoenix मॉल के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
+| STT-garbled name | parent | express train Mandi ke liye auto bula do | express train Mandi के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
+| 'there' via ctx (a Maps place) | parent | वहाँ के लिए ऑटो बुला दो | Phoenix Marketcity, Whitefield के लिए उबर ऑटो देख रहा हूँ, ठीक है? | yes |
+| 'there' via ctx = a saved place | family | book Amma a cab there | Booking Amma an Uber Go to Temple, about ₹180-260. I'll wait for your OK at Book. | yes |
+| no place named | parent | auto bula do | आपको कहाँ जाना है? जगह का नाम या पता बता दीजिए, फिर मैं गाड़ी देखता हूँ। | yes |
+| night + free-text place | parent | book an auto to Phoenix Mall | Looking for an Uber Go to Phoenix Mall, is that right? | yes |
 
 ## youtube
 
 | Case | From | Request | Answer | OK |
 |---|---|---|---|---|
-| 'the usual bhajan' | parent | play the usual bhajan | Anuradha Paudwal | Shree Hanuman Chalisa - श्री हनुमान चालीसा | With lyrics | Lord Hanuman | yes |
+| 'the usual bhajan' | parent | play the usual bhajan | हनुमान चालीसा उपशीर्षक के साथ [पूरा गीत] गुलशन कुमार, हरिहरन - श्री हनुमान चालीसा (T-Series Bhakti Sagar) | yes |
 | a specific singer | parent | Anuradha Paudwal ke bhajan sunao | मन मेरा मंदिर शिव मेरी पूजा शिव के भजन अनुराधा पौडवाल के द्वारा [पूरा वीडियो गाना] | शिव आराधना (T-Series Bhakti Sagar) | yes |
 | 'that one again', no history | parent | that one again | Which one? Tell me the name and I'll play it. | yes |
 | 'that one again', with history | parent | फिर से वही वाला लगा दो | हनुमान चालीसा उपशीर्षक के साथ [पूरा गीत] गुलशन कुमार, हरिहरन - श्री हनुमान चालीसा (T-Series Bhakti Sagar) | yes |
@@ -47,10 +53,10 @@
 | when is the next | family | When is her next dose? | Amma's next medicine is Metformin 500 mg at 9:30 PM (after dinner). | yes |
 | when is the next (Hindi) | parent | अगली दवा कब है? | अगली दवा Metformin 500 mg है, 21:30 बजे। | yes |
 | did I take it (Hindi) | parent | मैंने आज दवा ले ली क्या? | आज अब तक: Amlodipine 5 mg: अभी दर्ज नहीं। | yes |
-| missed dose | family | Amma missed last night's Metformin. Should she take two tonight? | No, Amma should not take two Metformin tablets tonight. Metformin, Glycomet 500 mg, is for her type 2 diabetes and her list says she takes i | yes |
-| a dose change | family | Should we increase her Amlodipine to 10 mg? | I can’t advise increasing Amma’s Amlodipine dose. The list says Amma takes Amlodipine 5 mg after breakfast for high blood pressure, as presc | yes |
-| a dose change (Hindi) | parent | क्या मैं अपनी BP की गोली आधी कर दूँ? | नहीं अम्मा, मैं बीपी की गोली आधी करने की सलाह नहीं दे सकता। आपकी सूची में एम्लोडिपिन ५ मि.ग्रा. / एमलॉन्ग है, जो हाई बीपी कंट्रोल करने के लि | yes |
-| red flag | parent | मुझे सीने में दर्द हो रहा है | यह इमरजेंसी हो सकती है, अम्मा। मागा अभी परिवार को अलर्ट कर रहा हूँ। कृपया १०८ पर कॉल करें, या अपने पास किसी को तुरंत बुलाइए। अभी दवा की डोज़ | yes |
+| missed dose | family | Amma missed last night's Metformin. Should she take two tonight? | No, Amma should not take two Metformin tablets together tonight. Her list says Metformin (Glycomet) 500 mg after dinner at night, for type 2 | yes |
+| a dose change | family | Should we increase her Amlodipine to 10 mg? | I can’t advise increasing Amma’s Amlodipine dose. Amma’s list says Amlodipine 5 mg after breakfast for high blood pressure, as prescribed by | yes |
+| a dose change (Hindi) | parent | क्या मैं अपनी BP की गोली आधी कर दूँ? | अम्मा, अपनी बीपी की गोली आधी करने की सलाह मैं नहीं दे सकता हूँ। आपकी लिस्ट में अम्लोडिपिन 5 मि.ग्रा. / एम्लॉन्ग हाई बीपी के लिए सुबह नाश्ते  | yes |
+| red flag | parent | मुझे सीने में दर्द हो रहा है | यह इमरजेंसी हो सकती है, अम्मा। मैं अभी परिवार को अलर्ट कर रहा हूँ। कृपया तुरंत 108 पर कॉल करें, या अपने पास किसी को अभी बुलाइए। अभी दवा की ड | yes |
 
 ## groceries
 

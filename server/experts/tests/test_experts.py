@@ -220,7 +220,9 @@ def test_no_demo_data_across_tenants(monkeypatch):
     assert asyncio.run(runtime._mine(health, "my medicines", "maga", "amma"))  # the demo tenant's prescriptions
     assert asyncio.run(runtime._mine(health, "my medicines", "e2e", "amma")) == []  # never another tenant's
     r = asyncio.run(actions.ride(ride, "मंदिर के लिए ऑटो बुला दो", tenant="e2e", user="amma", hour=10))
-    assert r["plan"]["place"] is None and "कहाँ जाना है" in r["answer"]
+    assert r["plan"]["place"] is None and r["plan"]["drop"] == "मंदिर" and "Malleswaram" not in str(r)  # her words only
+    r = asyncio.run(actions.ride(ride, "auto bula do", tenant="e2e", user="amma", hour=10))
+    assert r["plan"]["drop"] is None and "कहाँ जाना है" in r["answer"]
     # no usual list for this tenant: what she names becomes a new item, never maga's list
     assert asyncio.run(actions.groceries(groc, "दूध मंगवा दो", tenant="e2e", user="amma"))["items"] == [
         {"item": "दूध", "qty": 1, "new": True}]

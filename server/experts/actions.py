@@ -289,6 +289,26 @@ async def places(card: dict, request: str, tenant=None, user=None) -> list[dict]
     return usual(card, tenant, user)
 
 
+THERE = ["there", "that place", "वहाँ", "वहां", "उधर", "wahan", "wahaan", "udhar", "vahan"]
+_DEST = [re.compile(p, re.I) for p in (
+    r"\b(?:to|till|until|upto|up to)\s+(?:the\s+)?(.+?)(?:\s+(?:please|now|right now|today|by|at \d|in the)\b|[,.?!]|$)",
+    r"(.+?)\s+(?:के लिए|के लिये|तक|जाना है|जाना हैं|चलना है|ले चलो|जाना|चलो|पर जाना)",
+    r"(.+?)\s+(?:ke liye|ke liyе|tak|jaana hai|jana hai|chalna hai|le chalo|jaana|jana|chalo)\b")]
+_DROP_FILLER = set("""book get call order please a an the cab auto taxi car ride uber ola rapido mini go for amma appa her him me
+my to now मुझे आज अभी एक ऑटो कैब टैक्सी गाड़ी उबर ओला रैपिडो बुला दो दीजिए बुक करो कर कराओ करवा mujhe aaj abhi ek
+gaadi gadi bula do karo kar karwa se से""".split())
+
+
+def free_drop(request: str) -> str | None:
+    """The place she named when it isn't a saved one ('Phoenix Mall', 'express train Mandi'), as she said it."""
+    for rx in _DEST:
+        if m := rx.search(request.strip()):
+            words = [w for w in m.group(1).split() if w.lower().strip(",.?!") not in _DROP_FILLER]
+            if words:
+                return " ".join(words).strip(" ,.?!")
+    return None
+
+
 def _ranked_places(request: str, rows: list[dict]) -> list[tuple[int, dict]]:
     def score(p):
         # each alias she said counts ('hanuman mandir' beats 'mandir'); 'घर' is generic, so home counts half
@@ -363,10 +383,13 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
                                                               if w.isascii() and len(w) > 4)  # 'tired', 'raining'
     veh = "mini" if night or comfort else (veh or "auto")
     rows = ctx.get("places") or await places(card, request, tenant, user)
-    ranked = _ranked_places(request, rows)
+    # 'there' / 'वहाँ' = the place brain resolved (the last Maps place), else a saved place, else what she named
+    there = ctx.get("destination") if _has(request, THERE) and ctx.get("destination") else None
+    ranked = _ranked_places(there or request, rows)
     top = [p for sc, p in ranked if ranked and sc == ranked[0][0] and sc > 0]
     place = top[0] if len(top) == 1 else None
-    choices = [p["name"] for p in top] if len(top) > 1 else []
+    choices = [p["name"] for p in top] if len(top) > 1 and not there else []
+    free = None if place or choices else (there or free_drop(request))
     home = next((p for p in rows if p["name"].lower() == "home" or "घर" in (p.get("aliases") or [])), None)
     label = apps[app][veh]
     label_hi = f"{apps[app].get('hi', app)} {card['vehicles'][veh].get('hi', veh)}"
@@ -382,6 +405,21 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
                 notes.append(f"the fare may be over {who}'s ₹{limit} limit")
     plan = dict(base, vehicle=veh, vehicle_label=label, night=night, comfort=comfort, choices=choices,
                 stop_before="Book", over_limit=over, after_booking=None)
+    if free:  # not a saved place: search what she named in the app, confirm once
+        steps = [f"open_app {apps[app]['package']}", "Set pickup to her current location",
+                 f"Search the drop '{free}' in {app.capitalize()}; pick the top match and read its full name back",
+                 f"Choose {label}; read out the fare and the pickup time",
+                 ("Stop before Book: ask Siddarth for his OK (needs_approval) and wait" if family else
+                  "Stop before Book: ask her 'बुक कर दूँ?' / 'Shall I book it?' and wait for her yes"),
+                 "After booking: share the trip (driver, car number, live location) with Siddarth"]
+        plan.update(steps=steps, drop=free, place=None, free_text=True,
+                    after_booking=as_speaker("गाड़ी आने पर नंबर प्लेट और ड्राइवर की फ़ोटो ऐप से मिला लीजिए। मैं ट्रिप सिद्धार्थ को भेज रहा हूँ।"
+                                             if her_hi else "When it arrives, check the number plate and the driver's "
+                                             "photo match the app. I'm sending the trip to Siddarth.", speaker))
+        return out(f"{free} के लिए {label_hi} देख रहा हूँ, ठीक है?" if her_hi else f"Looking for an {label} to {free}, is that right?",
+                   f"Booking {who} an {label} to '{free}' (not a saved place: I'll search it in {app.capitalize()} and "
+                   "confirm the match)" + (". " + "; ".join(n[0].upper() + n[1:] for n in notes) if notes else "")
+                   + ". I'll wait for your OK at Book.", "caution", plan)
     if not place:
         plan["steps"] = ([f"Ask which one: {' or '.join(choices)}"] if choices else
                          ["Ask where she wants to go (a saved place or an address); never guess"])
