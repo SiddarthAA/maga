@@ -48,6 +48,9 @@ TOOLS = [
     _tool("play_youtube", "Play videos or music on YouTube, e.g. bhajans.",
           {"query": {"type": "string", "description": "what to play, in English, e.g. 'morning bhajan', 'Hanuman Chalisa'"}}, ("query",)),
     _tool("open_photos", "Show photos, optionally of one person or one album.", {"person": S, "album": S}),
+    _tool("open_maps", "Open Google Maps: search for a place ('nearest temple', 'Apollo hospital') or start directions to it.",
+          {"query": {"type": "string", "description": "the place, in English"}, "mode": {"type": "string", "enum": ["search", "navigate"]}},
+          ("query",)),
     _tool("media_control", "Control the video or song already open on her phone (see the Right now notes): resume a paused "
           "video with play instead of searching again; pause; next; previous.",
           {"action": {"type": "string", "enum": ["play", "pause", "next", "previous"]}}, ("action",)),
@@ -74,7 +77,7 @@ GUIDE = _tool("guide", "Teach her to do something on her phone herself: you poin
 DEEPER = _tool("think_deeper", "Hand this turn to a more thoughtful voice. Use it whenever she shares feelings (lonely, sad, worried), "
                "wants a real conversation, advice, an explanation or a story: anything beyond a greeting, a quick answer or an action "
                "she asked for. Call it at once, saying nothing, and call no other tool with it.")
-NO_FOLLOWUP = {"call_contact", "play_youtube", "open_photos", "open_app", "media_control", "ui_task", "guide"}  # the action is the answer
+NO_FOLLOWUP = {"call_contact", "play_youtube", "open_photos", "open_app", "open_maps", "media_control", "ui_task", "guide"}  # the action is the answer
 QUIET = {"alert_family", "remember"}  # no second round needed if the model already spoke
 
 MODE_NOTE = {
@@ -209,8 +212,11 @@ LOOK = re.compile(r"\bwhat('?s| is) (this|that|it)\b|\bwhich (medicine|tablet|pi
                   r"(ये|यह|इस|इसमें|ये वाली) ?(क्या|कौन)|कौन ?सी (दवा|दवाई|गोली|tablet)|(ये|यह|इसे) पढ़|पढ़ (के|कर) (सुनाओ|बताओ)|"
                   r"क्या लिखा (है|हुआ)|\b(ye|yeh|ise) (kya|kaun)\b|\bkaun ?si (dawa|dawai|davai|goli)\b|\b(ye|yeh|ise) padh", re.I)
 MEDICINE = re.compile(r"medicine|tablet|pill|medication|strip|दवा|दवाई|गोली|dawa|dawai|davai|goli", re.I)
-EXPERT_SAY = ("Rewrite the health expert's answer for {addr} as two or three short, calm spoken sentences in {lang}. Keep its facts "
-              "and any 'ask the doctor' advice; never add a dose, a diagnosis or new advice. No lists, no sources, no markdown.")
+EXPERT_SAY = ("Rewrite the health expert's answer for {addr} as two or three short, calm spoken sentences in {lang}. Keep its facts; "
+              "never add a dose, a diagnosis or new advice. No lists, no sources, no markdown. {escalate}")
+EXPERT_SAFE = ("This is a routine answer: end after the facts. Do NOT offer to call the doctor or the family, and don't add "
+               "'tell me if you want' offers.")
+EXPERT_CAUTION = "The expert flagged caution: keep its advice to check with the doctor, in one short sentence."
 CAMERA_NOTE = ("This is the picture from her camera. Tell her simply what it is. If it is a medicine, say its name and what it is "
                "usually for, and what her memory notes say about it; never a dose. If it isn't what she asked about, say so kindly.")
 
@@ -252,21 +258,62 @@ PAUSE_BARE = re.compile(r"^\W*(please\s+)?(pause|stop)(\s+(it|that|this|the vide
 
 
 def media_state(context: ContextPack) -> str | None:
-    """'paused' | 'playing' from the situation items, if backend reported media."""
+    """'paused' | 'playing' from the situation items, 'opened' if the last actions played YouTube, else None."""
     text = " ".join(i.text for i in (context.items if context else []) if i.kind == "situation")
-    m = re.search(r"\b(paused|playing)\b", text, re.I)
-    return m.group(1).lower() if m else None
+    if m := re.search(r"\b(paused|playing)\b", text, re.I):
+        return m.group(1).lower()
+    return "opened" if re.search(r"play_youtube|played .{0,80}youtube|youtube.{0,40}(opened|played)", text, re.I) else None
+
+
+PLAY_VERB = re.compile(r"\b(play|resume|continue|start|put on)\b|चलाओ|चला दो|चलाइए|लगाओ|लगा दो|लगाइए|प्ले कर|चालू कर|शुरू कर|"
+                       r"\b(chalao|laga do|lagao|play karo)\b", re.I)
+PLAY_FILLER = re.compile(r"\b(please|some|any|a|an|the|it|that|this|again|video|videos|song|songs|music|something|now|for me|maga|"
+                         r"amma|appa|play|resume|continue|start|put|on|karo|kar|do|koi|kuch|phir|se)\b|कोई|कुछ|एक|वो|वही|इसे|उसे|फिर से|"
+                         r"दोबारा|वीडियो|गाना|गाने|संगीत|प्लीज़|ज़रा|भी|मगा|माँ|पापा|चलाओ|चला दो|चलाइए|लगाओ|लगा दो|लगाइए|प्ले|करो|कर|दो|"
+                         r"चालू|शुरू|[^\w\s]", re.I)
+
+
+def generic_play(text: str) -> bool:
+    """'play it', 'कोई वीडियो प्ले करो', 'फिर से चलाओ': a play request that names nothing specific to search for."""
+    return bool(text and PLAY_VERB.search(text)) and not PLAY_FILLER.sub(" ", text).strip()
 
 
 def media_intent(turn: Turn, context: ContextPack) -> str | None:
+    """'play' | 'pause' | 'try_play' (media state unknown: try resuming before any search) | None."""
+    texts = [t for t in (turn.text, turn.native) if t]
     state = media_state(context)
-    if not state:
-        return None
-    if any(PLAY_BARE.search(t) for t in (turn.text, turn.native) if t):
-        return "play"
-    if any(PAUSE_BARE.search(t) for t in (turn.text, turn.native) if t):
+    if state and any(PAUSE_BARE.search(t) for t in texts):
         return "pause"
+    if any(PLAY_BARE.search(t) or generic_play(t) for t in texts):
+        return "play" if state else "try_play"
     return None
+
+
+# Places and directions go straight to Google Maps (open_maps), never the instruct guide.
+MAPS_NAV = re.compile(r"कैसे जाऊ|कैसे जाना|कैसे पहुँच|कैसे पहुंच|रास्ता|ले चलो|जाना है|जाना हैं|\b(kaise jaun|kaise jana|rasta|jana hai)\b|"
+                      r"\bhow (do|can|should|would) i (go|get|reach)\b|\bdirections?\b|\btake me (to|there)\b|\bnavigate\b|"
+                      r"\b(the )?way to\b|\broute to\b|\bi (want|need|have) to go to\b", re.I)
+MAPS_SEARCH = re.compile(r"\bnearest\b|\bnear (me|here|by)\b|\bnearby\b|\bclosest\b|\bwhere is the\b|सबसे पास|नज़दीक|नजदीक|पास में|"
+                         r"कहाँ है|\b(sabse paas|paas mein)\b", re.I)
+NOT_MAPS = re.compile(r"\b(cab|taxi|uber|ola|rapido|auto ?rickshaw|book)\b|कैब|टैक्सी|ऑटो|बुक", re.I)
+PLACE = re.compile(r".*\b(?:nearest|closest|nearby|to|reach|where is)\s+(?:the\s+|a\s+|my\s+)?"
+                   r"([\w' .&-]{2,60}?)(?:\s+(?:from here|please|now|today))?\s*[?.!]*$", re.I)
+
+
+def maps_request(turn: Turn) -> tuple[str, str] | None:
+    """(query, 'search'|'navigate') if she wants a place or directions; cab bookings and phone how-tos are not maps."""
+    text = f"{turn.text}\n{turn.native}"
+    nav, search = MAPS_NAV.search(text), MAPS_SEARCH.search(text)
+    if not (nav or search) or NOT_MAPS.search(text):
+        return None
+    app = target_app(None, text)
+    if app and app[0] != "com.google.android.apps.maps" or (HOWTO.search(text) and app):
+        return None
+    q = (turn.text or turn.native).strip()
+    if m := PLACE.search(turn.text or ""):
+        place = re.sub(r"^(nearest|closest|nearby)\s+", "", m.group(1).strip(), flags=re.I)
+        q = f"nearest {place}" if re.search(r"\b(nearest|closest|nearby)\b", turn.text or "", re.I) else place
+    return q, "navigate" if nav else "search"
 
 
 # Medicine and health questions go to the health expert (DECISIONS 40-41), a rule route like the camera gate.
@@ -402,6 +449,11 @@ def _doing_line(c: ToolCall, lines: dict) -> str | None:
     if c.name == "open_photos":
         return lines["photos"]
     return None
+
+
+def _spaced(prev: str, out: str) -> str:
+    """Backend joins say chunks as-is: keep a space between spoken segments ('…माँ। माँ, मैप्स…', not '…माँ।माँ')."""
+    return " " + out if prev and not prev[-1].isspace() and not out[:1].isspace() else out
 
 
 def _expects(last, verdict: Verdict) -> bool:
@@ -546,7 +598,7 @@ class LLMBrain:
         return self._expect.get(session, False)
 
     async def respond(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
-        buf, last, em = "", None, verdict.risk == "emergency"
+        buf, last, em, prev = "", None, verdict.risk == "emergency", ""
         self._expect[turn.session] = False
         p = persona(turn.tenant)
         hi = turn.lang.startswith("hi")
@@ -555,16 +607,16 @@ class LLMBrain:
                 if isinstance(x, ToolCall):
                     em = em or (x.name == "alert_family" and x.args.get("severity") == "critical")  # incl. an expert red flag
                     if (out := ANYTAG.sub("", buf)).strip():
-                        yield (last := out)
+                        yield (last := (prev := _spaced(prev, out)))
                     buf = ""
                     yield (last := x)
                     continue
                 buf += x.replace("*", "")  # models sometimes bold words; TTS would read the stars
                 if (cut := _cut(buf)) and (out := ANYTAG.sub("", buf[:cut])).strip():  # a pointer tag is never spoken
-                    yield (last := out)
+                    yield (last := (prev := _spaced(prev, out)))
                 buf = buf[cut:] if cut else buf
             if (out := ANYTAG.sub("", buf)).strip():
-                yield (last := out)
+                yield (last := (prev := _spaced(prev, out)))
         finally:
             self._expect[turn.session] = _expects(last, Verdict("emergency") if em else verdict)
 
@@ -605,7 +657,17 @@ class LLMBrain:
                 did.append("remember")
                 await self._wait(call)
                 return
-            if verdict.risk == "safe" and (act := media_intent(turn, context)):  # resume/pause what's open, no new search
+            act = media_intent(turn, context) if verdict.risk == "safe" else None
+            if act == "try_play":  # media state unknown: try resuming first; search (normal turn) only if nothing plays
+                call = ToolCall(_id(), "media_control", {"action": "play"})
+                yield call
+                r = await self._wait(call)
+                if r.ok and str(r.data.get("state", "")).lower() == "playing":
+                    yield (line := lines["resume"])
+                    said += line
+                    did.append(call.name)
+                    return
+            elif act:  # resume/pause what's open, no new search
                 call = ToolCall(_id(), "media_control", {"action": act})
                 if act == "play":  # speak, then play; pause first, then speak, so Maga never talks over her video
                     yield (line := lines["resume"])
@@ -614,6 +676,14 @@ class LLMBrain:
                     yield call
                     yield (line := lines["paused"])
                 said += line
+                did.append(call.name)
+                await self._wait(call)
+                return
+            if verdict.risk == "safe" and (m := maps_request(turn)):  # places and directions: Maps, never the guide
+                yield (line := lines["maps"])
+                said += line
+                call = ToolCall(_id(), "open_maps", {"query": m[0], "mode": m[1]})
+                yield call
                 did.append(call.name)
                 await self._wait(call)
                 return
@@ -642,7 +712,8 @@ class LLMBrain:
                                                           "answer": r["answer"], "citations": r["citations"]})
                     did.append("health_expert")
                     async for ev in self._llm(turn.session, self.fast, EXPERT_SAY.format(
-                            lang=p["lang"].get(lang_key(turn.lang), turn.lang), addr=who(p, turn)["addr"]),
+                            lang=p["lang"].get(lang_key(turn.lang), turn.lang), addr=who(p, turn)["addr"],
+                            escalate=EXPERT_SAFE if r["risk"] in ("safe", "low", "none", "") else EXPERT_CAUTION),
                             [{"role": "user", "content": [{"text": f"Question: {turn.native or turn.text}\nExpert answer: {r['answer']}"}]}],
                             [], purpose="expert_say", max_tokens=250):
                         if isinstance(ev, str):

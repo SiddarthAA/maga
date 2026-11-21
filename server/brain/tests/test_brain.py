@@ -31,7 +31,7 @@ def run(b, mode, device, text="x", verdict=Verdict("safe")):
         out = []
         turn = Turn("maga", "amma", "s1", text, "hi-IN", time.time())
         async for item in b.respond(turn, ContextPack(), mode, verdict):
-            out.append(item)
+            out.append(item.strip() if isinstance(item, str) else item)
             if isinstance(item, ToolCall):
                 b.tool_result("s1", device(item))
         return out
@@ -56,7 +56,7 @@ def test_chunks_and_asked_call(monkeypatch):
     scripted(monkeypatch, fn)
     b = brain()
     out = run(b, "auto", says_yes(True), text="Call Ravi")  # she asked: no confirm
-    assert out == ["अम्मा, अभी रवि को कॉल कर रहा हूँ।", " ठीक है", ToolCall("c1", "call_contact", {"name": "Ravi"})]
+    assert out == ["अम्मा, अभी रवि को कॉल कर रहा हूँ।", "ठीक है", ToolCall("c1", "call_contact", {"name": "Ravi"})]
     assert len(b.history["s1"]) == 2
 
 
@@ -162,7 +162,7 @@ def test_instruct_opens_settings_and_points(monkeypatch):
     screens = iter([MAGA_HOME, LOADING, LOADING, HOME, LOADING, DISPLAY, FONT, {**FONT, "nodes": FONT["nodes"] + [{"id": 9, "text": "Large"}]}])
     out = run(brain(), "instruct", lambda c: ToolResult(c.id, True, next(screens) if c.name == "read_screen" else {"tapped": True}),
               text="How do I make the letters bigger in settings?")
-    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    seq = [x.name if isinstance(x, ToolCall) else x.strip() for x in out]
     assert seq[:7] == ["read_screen", "चलिए सेटिंग्स खोलते हैं, माँ।", "open_app", "read_screen", "read_screen", "read_screen",
                        "नीचे डिस्प्ले दबाइए।"], seq
     assert out[2].args == {"package": SETTINGS}
@@ -181,7 +181,7 @@ def test_instruct_timeout_repeats_hint_once(monkeypatch):
     taps = iter([(False, {"error": "timeout"}), (False, {"error": "timeout"})])
     out = run(brain(), "instruct", lambda c: ToolResult(c.id, True, HOME) if c.name == "read_screen" else
               ToolResult(c.id, *next(taps)) if c.name == "highlight" else ToolResult(c.id, True))
-    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    seq = [x.name if isinstance(x, ToolCall) else x.strip() for x in out]
     assert seq == ["read_screen", "नीचे डिस्प्ले दबाइए।", "highlight", "read_screen", "माँ, जो गोला दिख रहा है, वहाँ दबाइए।",
                    "highlight", "read_screen", "कोई बात नहीं माँ, बाद में फिर से करेंगे।"], seq
 
@@ -287,7 +287,7 @@ def test_blocked_app_stops_the_guide(monkeypatch):
                     b.tool_result("s1", dev(x))
             return out
         out = asyncio.run(go())
-        seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+        seq = [x.name if isinstance(x, ToolCall) else x.strip() for x in out]
         assert seq[:3] == ["read_screen", "चलिए सेटिंग्स खोलते हैं, माँ।", "open_app"] and len(seq) == 4, seq
         assert line in seq[3]  # one line, no read_screen polling after the failed launch
 
@@ -312,7 +312,7 @@ def test_guide_never_ends_silently(monkeypatch):
             return ToolResult(c.id, r.ok, r.data)
         return ToolResult(c.id, True, {"tapped": True})
     out = run(brain(), "instruct", dev, text="How do I make the letters bigger in Settings?")
-    seq = [x.name if isinstance(x, ToolCall) else x for x in out]
+    seq = [x.name if isinstance(x, ToolCall) else x.strip() for x in out]
     assert seq[:6] == ["read_screen", "चलिए सेटिंग्स खोलते हैं, माँ।", "open_app", "read_screen", "read_screen", "read_screen"], seq
     # [POINT:none] with no words -> one 'can't see' line and one more look, then it points; [DONE] alone -> a closing line
     assert "माँ, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।" in seq and "highlight" in seq, seq
@@ -332,7 +332,7 @@ def test_what_is_this_opens_camera_first(monkeypatch):
     async def go(turn, device):
         out = []
         async for x in b.respond(turn, ContextPack(), "instruct", Verdict("safe")):
-            out.append(x)
+            out.append(x.strip() if isinstance(x, str) else x)
             if isinstance(x, ToolCall):
                 b.tool_result("s1", device(x))
         return out
@@ -534,3 +534,77 @@ def test_summarize_day(monkeypatch):
         yield
     monkeypatch.setattr(B.llm, "stream", broken)
     assert asyncio.run(B.summarize_day("Amma", ["08:05 dose taken"])) == "08:05 dose taken"
+
+
+def test_spoken_segments_are_spaced(monkeypatch):
+    def fn(model, tools, force, msgs):
+        yield "माँ, यह बिसलेरी की बोतल है।"  # no leading space from the model
+    scripted(monkeypatch, fn)
+    b = brain()
+
+    async def go():
+        t = Turn("maga", "amma", "s1", "What is this?", "hi-IN", 0, "ये क्या है?")
+        out = []
+        async for x in b.respond(t, ContextPack(), "auto", Verdict("safe")):
+            out.append(x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", ToolResult(x.id, True, {"jpeg_b64": "/9j/AA=="}))
+        return "".join(x for x in out if isinstance(x, str))  # what backend's caption becomes
+    assert asyncio.run(go()) == "ठीक है माँ, कैमरा खोलता हूँ, जो दिखाना है वो सामने रखिए। माँ, यह बिसलेरी की बोतल है।"
+
+
+def test_maps_route(monkeypatch):
+    def fn(model, tools, force, msgs):
+        raise AssertionError("maps is a rule route: no LLM, no screen reading")
+        yield
+    scripted(monkeypatch, fn)
+    cases = [("Where is the nearest temple?", "सबसे पास मंदिर कहाँ है?", ("nearest temple", "search")),
+             ("How do I get to the hospital?", "अस्पताल कैसे जाऊँ?", ("hospital", "navigate")),
+             ("I have to go to the temple", "मंदिर जाना है", ("temple", "navigate")),
+             ("Take me to Apollo Hospital", "", ("Apollo Hospital", "navigate"))]
+    for text, native, want in cases:
+        t = Turn("maga", "amma", "s1", text, "hi-IN", 0, native)
+        assert B.maps_request(t) == want, (text, B.maps_request(t))
+    assert B.maps_request(Turn("maga", "amma", "s", "Book a cab to the temple", "hi-IN", 0)) is None  # cab beat stays auto mode
+    assert B.maps_request(Turn("maga", "amma", "s", "How do I go to Settings?", "hi-IN", 0)) is None
+    b = brain()
+
+    async def go():
+        t = Turn("maga", "amma", "s1", "Where is the nearest temple?", "hi-IN", 0, "सबसे पास मंदिर कहाँ है?")
+        out = []
+        async for x in b.respond(t, ContextPack(), "instruct", Verdict("safe")):
+            out.append(x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", ToolResult(x.id, True, {"opened": True}))
+        return out
+    out = asyncio.run(go())
+    assert [x.name if isinstance(x, ToolCall) else x for x in out] == ["चलिए मैप्स में देखते हैं, माँ।", "open_maps"], out
+    assert out[1].args == {"query": "nearest temple", "mode": "search"} and b.expects_reply("s1") is False
+
+
+def test_generic_play_resumes(monkeypatch):
+    calls = []
+
+    def fn(model, tools, force, msgs):
+        calls.append(model)
+        yield "भजन ढूँढ रहा हूँ।"
+        yield ToolCall("y", "play_youtube", {"query": "bhajan"})
+    scripted(monkeypatch, fn)
+    opened = ContextPack([ContextItem("Maga played 'Hanuman Chalisa' on YouTube (play_youtube ok)", "situation", "situation", 1.0)])
+    b = brain()
+
+    async def go(pack, state):
+        t = Turn("maga", "amma", "s1", "Play some video", "hi-IN", 0, "कोई वीडियो प्ले करो")
+        out = []
+        async for x in b.respond(t, pack, "auto", Verdict("safe")):
+            out.append(x.strip() if isinstance(x, str) else x)
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", ToolResult(x.id, True, {"state": state} if x.name == "media_control" else {}))
+        return [x.name if isinstance(x, ToolCall) else x for x in out]
+    # last action was play_youtube: resume it, no search, no LLM
+    assert asyncio.run(go(opened, "playing")) == ["फिर से चला रहा हूँ, माँ।", "media_control"] and not calls
+    # state unknown: try media_control play first; it resumed -> done
+    assert asyncio.run(go(ContextPack(), "playing")) == ["media_control", "फिर से चला रहा हूँ, माँ।"] and not calls
+    # state unknown and nothing resumed -> only then the normal turn searches
+    assert asyncio.run(go(ContextPack(), "none")) == ["media_control", "भजन ढूँढ रहा हूँ।", "play_youtube"]
+    assert B.generic_play("कोई वीडियो प्ले करो") and B.generic_play("play it again") and not B.generic_play("Play Hanuman Chalisa")
