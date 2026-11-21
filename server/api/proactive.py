@@ -10,7 +10,11 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
+import uuid
+
+from core.contracts import ToolCall
 
 from . import session, store
 
@@ -78,7 +82,7 @@ async def nudge(r: Reminder, second: bool):
     user = store.one("select * from users where tenant=? and id=?", r.tenant, r.user) or {}
     first, again, question = lines(user, store.settings(r.tenant, r.user), r)
     for s in list(session.CONNECTED.get((r.tenant, r.user), ())):
-        s.sit.actions.append(f"reminded her to take {r.label} ({r.slot})")
+        s.sit.note(f"reminded her to take {r.label} ({r.slot})")
         try:
             if await s.remind(again if second else first, question):
                 r.take("confirm")
@@ -123,6 +127,82 @@ def remind_now(v, tenant: str, user: str, med: dict, retry_s: float = RETRY_S, e
     r = Reminder(v, tenant, user, med["data"], times[0])
     spawn(run(r, retry_s, escalate_s))
     return r
+
+
+# --- routine nudges (DECISIONS 46c): one gentle offer at a routine's time -------------------------
+
+DAYS = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6,
+        "somvar": 0, "mangalvar": 1, "budhvar": 2, "guruvar": 3, "shukravar": 4, "shanivar": 5, "ravivar": 6,
+        "सोमवार": 0, "मंगलवार": 1, "बुधवार": 2, "गुरुवार": 3, "शुक्रवार": 4, "शनिवार": 5, "रविवार": 6}
+PARTS = {"morning": "07:00", "afternoon": "14:00", "evening": "18:00", "night": "21:00",
+         "सुबह": "07:00", "दोपहर": "14:00", "शाम": "18:00", "रात": "21:00"}
+
+
+def parse_schedule(text: str) -> tuple[set[int] | None, str | None]:
+    """'daily at 7:00 AM' -> (None, '07:00'); 'every Tuesday' -> ({1}, '09:00'); 'daily in the evening' -> (None, '18:00')."""
+    t = text.lower()
+    days = {d for name, d in DAYS.items() if name in t} or None
+    at = None
+    if m := re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", t):
+        h = int(m[1]) % 12 + (12 if m[3] == "pm" else 0)
+        at = f"{h:02d}:{m[2] or '00'}"
+    elif m := re.search(r"\b(\d{1,2}):(\d{2})\b", t):
+        at = f"{int(m[1]):02d}:{m[2]}"
+    else:
+        at = next((v for k, v in PARTS.items() if k in t), None)
+    return days, at or ("09:00" if days else None)
+
+
+def favourite_video(s, tenant: str, user: str) -> dict:
+    """What to play: the last video she watched (learned from actions), else a preference ('especially X'), else bhajans."""
+    for a in reversed(s.sit.actions if s else []):
+        if a.get("tool") == "play_youtube" and a.get("ok") and a.get("ref"):
+            ref = a["ref"]
+            return {k: v for k, v in {"video_id": ref.get("video_id"), "query": ref.get("title")}.items() if v}
+    for p in store.rows("select data from profile where tenant=? and user=? and kind='preference'", tenant, user):
+        if m := re.search(r"especially ([^,.;]+)", p["data"].get("text", ""), re.I):
+            return {"query": m[1].strip()}
+    return {"query": "bhajan"}
+
+
+def offer(routine: dict, user: dict, settings: dict, s) -> tuple[str, str, ToolCall | None]:
+    """(question, ack, action) for a routine, in her language. Only bhajans, temple and news have an action."""
+    title = f"{routine['title']} {routine.get('details', '')}".lower()
+    _, at = parse_schedule(routine.get("schedule", ""))
+    part_hi = slot(at or "09:00")[1]
+    hi = user.get("lang", "hi-IN").startswith("hi")
+    a = (settings.get("address") or "माँ") if hi else (user.get("name") or "")
+    new = lambda name, args: ToolCall(f"nudge-{uuid.uuid4().hex[:8]}", name, args)
+    if "bhajan" in title or "भजन" in title:
+        return ((f"{a}, {part_hi} के भजन लगा दूँ?" if hi else f"{a}, shall I put on your {slot(at or '07:00')[0]} bhajans?"),
+                ("लगा रहा हूँ।" if hi else "Putting them on."), new("play_youtube", favourite_video(s, routine["tenant"], routine["user"])))
+    if "temple" in title or "mandir" in title or "मंदिर" in title:
+        return ((f"{a}, आज मंदिर जाने का दिन है। रास्ता दिखा दूँ?" if hi else f"{a}, it's your temple day. Shall I show the way?"),
+                ("रास्ता खोल रहा हूँ।" if hi else "Opening the way."), new("open_maps", {"query": "temple near me", "mode": "search"}))
+    if "news" in title or "समाचार" in title:
+        return ((f"{a}, समाचार का समय हो गया। लगा दूँ?" if hi else f"{a}, it's news time. Shall I put it on?"),
+                ("समाचार लगा रहा हूँ।" if hi else "Putting the news on."), new("play_youtube", {"query": "आज की हिंदी खबरें"}))
+    if "walk" in title or "सैर" in title:
+        return ((f"{a}, {part_hi} की सैर का समय हो गया। आज चलेंगे?" if hi else f"{a}, it's time for your walk. Going today?"),
+                ("बहुत अच्छा, आराम से जाइए।" if hi else "Lovely, take it easy."), None)
+    return ((f"{a}, {routine['title']} का समय हो गया।" if hi else f"{a}, it's time for {routine['title']}. Shall we?"),
+            ("ठीक है।" if hi else "Okay."), None)
+
+
+async def nudge_routine(v, routine: dict) -> bool:
+    """Offer once, only if her app is connected and Maga isn't in the middle of something. True if she said yes."""
+    sessions = [s for s in session.CONNECTED.get((routine["tenant"], routine["user"]), ()) if not s.busy()]
+    if not sessions:
+        return False
+    s = sessions[0]
+    user = store.one("select * from users where tenant=? and id=?", routine["tenant"], routine["user"]) or {}
+    question, ack, call = offer(routine, user, store.settings(routine["tenant"], routine["user"]), s)
+    s.sit.note(f"offered: {routine['title']}")
+    store.log_activity(routine["tenant"], routine["user"], "nudge", routine["title"])
+    if await s.remind("", question):
+        await s.act(ack, call)
+        return True
+    return False
 
 
 # --- daily summary ---------------------------------------------------------------------
@@ -205,6 +285,12 @@ async def loop(v):
                     if at == hhmm and (day, m["id"], at) not in fired:
                         fired.add((day, m["id"], at))
                         spawn(run(Reminder(v, m["tenant"], m["user"], m["data"], at)))
+            for r in store.rows("select r.* from routines r join users u on u.tenant=r.tenant and u.id=r.user "
+                                "where u.role='elder'"):
+                days, at = parse_schedule(r["schedule"])
+                if at == hhmm and (days is None or time.localtime().tm_wday in days) and (day, "r", r["id"]) not in fired:
+                    fired.add((day, "r", r["id"]))
+                    spawn(nudge_routine(v, r))
             if hhmm == SUMMARY_AT and (day, "summary") not in fired:
                 fired.add((day, "summary"))
                 for t in store.rows("select id from tenants"):

@@ -61,3 +61,48 @@ def test_letters_store_sent_summaries(client):
     client.post(f"{B}/summary-now")
     letters = client.get(f"{B}/summaries", params={"since": time.time() - 60}).json()
     assert len(letters) == 1 and letters[0]["guardian"] == "ravi" and letters[0]["text"].startswith("[Maga summary]")
+
+
+def test_action_refs_links_and_a_routine_nudge(client, monkeypatch):
+    async def respond(self, turn, context, mode, verdict):
+        yield "भजन लगा रहा हूँ।"
+        yield stubs.ToolCall(id="y1", name="play_youtube", args={"video_id": "AETFvQonfV8", "query": "hanuman chalisa"})
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    engine = client.app.state.v.engine
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        speak(ws)
+        tool = frames(ws, lambda k, m: k == "tool")[-1][1]
+        ws.send_json({"type": "tool_result", "id": tool["id"], "ok": True, "data": {"title": "Shree Hanuman Chalisa"}})
+        frames(ws, idle)
+        ws.send_json({"type": "notification", "app": "com.whatsapp", "app_label": "WhatsApp", "title": "Ravi",
+                      "text": "Amma see this https://example.org/temple-timings", "ts": 1})
+        r = client.post(f"{B}/users/amma/nudge-now", params={"routine": "bhajan"}).json()
+        assert r == {"ok": True, "routine": "Morning bhajans", "connected": True}
+        confirm = frames(ws, lambda k, m: k == "confirm")[-1][1]
+        assert confirm["question"] == "माँ, सुबह के भजन लगा दूँ?"
+        ws.send_json({"type": "tool_result", "id": confirm["id"], "ok": True, "data": {"confirmed": True}})
+        out = frames(ws, lambda k, m: k == "tool")
+        play = out[-1][1]
+        assert play["name"] == "play_youtube" and play["args"] == {"video_id": "AETFvQonfV8", "query": "Shree Hanuman Chalisa"}
+        assert [m for k, m in out if k == "say"][-1]["text"] == "लगा रहा हूँ।"
+        ws.send_json({"type": "tool_result", "id": play["id"], "ok": True, "data": {}})
+        frames(ws, idle)
+    from api import session
+    sit = "\n".join(i.text for i in session.SITUATIONS[("maga", "amma")].items())
+    assert '"video_id": "AETFvQonfV8"' in sit and '"url": "https://www.youtube.com/watch?v=AETFvQonfV8"' in sit
+    assert "https://example.org/temple-timings from Ravi (WhatsApp)" in sit
+    episode = engine.written[-1][2]
+    assert "Action: played 'hanuman chalisa' on YouTube (ok) | ref {\"video_id\": \"AETFvQonfV8\"" in episode
+    assert "Link from Ravi via WhatsApp: https://example.org/temple-timings" in episode
+    assert client.post(f"{B}/users/amma/nudge-now", params={"routine": "bhajan"}).json()["connected"] is False
+    assert client.post(f"{B}/users/amma/nudge-now", params={"routine": "golf"}).status_code == 404
+
+
+def test_schedule_parsing():
+    from api.proactive import parse_schedule
+    assert parse_schedule("daily at 7:00 AM") == (None, "07:00")
+    assert parse_schedule("every Tuesday") == ({1}, "09:00")
+    assert parse_schedule("daily in the evening") == (None, "18:00")
+    assert parse_schedule("daily at 9:00 PM") == (None, "21:00")
+    assert parse_schedule("whenever") == (None, None)

@@ -27,14 +27,14 @@ from . import store
 
 log = logging.getLogger("api.session")
 
-DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open_camera_and_capture", "media_control",
+DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open_camera_and_capture", "media_control", "open_maps",
                 "read_screen", "ui_action", "highlight"}
 TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60, "highlight": 30}  # highlight answers when she taps
 DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
 WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (DECISIONS #31)
-MEDIA_TOOLS = {"play_youtube", "open_app", "media_control"}  # never re-open the mic after these: the room/video would be heard as her
+MEDIA_TOOLS = {"play_youtube", "open_app", "media_control", "open_maps"}  # never re-open the mic after these: the room/video would be heard as her
 TOOK = re.compile(r"ले ली|ले लिया|ले ली है|खा ली|खा लिया|\b(le li|le liya|kha li|kha liya|took (it|my|the)|taken|have taken)\b")
 YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक|" + TOOK.pattern)
 NO = re.compile(r"\b(no|nope|don'?t|do not|cancel|stop|nahi|nahin|mat)\b|नहीं|नही|मत|रुको")
@@ -145,11 +145,33 @@ def did(call: ToolCall, r: ToolResult) -> str:
         "open_app": f"opened {a.get('package', '')}",
         "open_photos": f"showed photos of {a.get('person') or a.get('album') or 'the family'}",
         "media_control": f"media {a.get('action', '')}",
+        "open_maps": f"opened Maps {'directions to' if a.get('mode') in ('navigate', 'drive') else 'for'} '{a.get('query', '')}'",
         "open_camera_and_capture": f"took a photo ({a.get('purpose', '')})",
         "confirm": f"asked '{short(a.get('question', ''), 50)}' -> {'yes' if r.data.get('confirmed') else 'no'}",
         "alert_family": f"alerted the family ({a.get('severity', '')}): {short(a.get('summary', ''), 50)}",
     }.get(call.name, f"{call.name} {short(json.dumps(a, ensure_ascii=False), 40)}")
     return s if r.ok else f"{s} (failed: {short(r.data.get('error', ''), 30)})"
+
+
+def ref_of(call: ToolCall, r: ToolResult, tenant: str, user: str) -> dict:
+    """The concrete thing an action touched (DECISIONS 46a), so 'that video again' / 'the temple route' resolve exactly."""
+    a, d = call.args or {}, r.data or {}
+    if call.name in ("play_youtube", "media_control"):
+        vid = d.get("video_id") or a.get("video_id")
+        ref = {"video_id": vid, "title": d.get("title") or a.get("query"), "app": d.get("app"),
+               "url": d.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else None)}
+    elif call.name == "open_maps":
+        ref = {"query": a.get("query"), "mode": a.get("mode", "search"), "place": d.get("place")}
+    elif call.name == "call_contact":
+        who = a.get("name") or "", a.get("number") or d.get("number") or ""
+        p = store.one("select id, name, phone from people where tenant=? and user=? and (name=? or (phone!='' and phone=?))",
+                      tenant, user, *who)
+        ref = {"name": who[0] or (p or {}).get("name"), "number": who[1] or (p or {}).get("phone"), "person_id": (p or {}).get("id")}
+    elif call.name in ("open_photos", "open_app"):
+        ref = {k: a.get(k) for k in ("person", "album", "package")}
+    else:
+        return {}
+    return {k: v for k, v in ref.items() if v not in (None, "")}
 
 
 class Situation:
@@ -158,7 +180,8 @@ class Situation:
         self.front: dict = {}
         self.media: dict = {}
         self.turns: deque = deque(maxlen=6)    # (her words in English, Maga's reply)
-        self.actions: deque = deque(maxlen=5)  # did() lines
+        self.actions: deque = deque(maxlen=5)  # {line, tool, args, ok, ref, ts}
+        self.links: deque = deque(maxlen=3)    # {url, sender, app, ts} from her messages
         self.warned: dict[str, float] = {}     # app -> when Maga last warned her out loud about it
 
     def items(self) -> list[ContextItem]:
@@ -177,8 +200,15 @@ class Situation:
             out.append("Recent turns: " + " | ".join(f"she: {short(h, 70)} / Maga: {short(m, 70) or '(no words)'}"
                                                      for h, m in self.turns))
         if self.actions:
-            out.append("Recent actions (oldest first): " + "; ".join(self.actions))
+            out.append("Recent actions (oldest first): " + "; ".join(
+                a["line"] + (f" {json.dumps(a['ref'], ensure_ascii=False)}" if a.get("ref") else "") for a in self.actions))
+        if self.links:
+            out.append("Recent links in her messages: " + "; ".join(f"{l['url']} from {l['sender']} ({l['app']})" for l in self.links))
         return out
+
+    def note(self, line: str):
+        """A thing Maga did that isn't a tool call (a reminder, a nudge)."""
+        self.actions.append({"line": line, "tool": "", "args": {}, "ok": True, "ref": {}, "ts": time.time()})
 
 
 SITUATIONS: dict[tuple[str, str], Situation] = {}
@@ -416,7 +446,8 @@ class Session:
             await asyncio.wait({self.turn_task})  # never talk over her
 
         async def go():
-            await self.say(text)
+            if text:
+                await self.say(text)
             r = await self.tool(ToolCall(f"rem-{uuid.uuid4().hex[:8]}", "confirm", {"question": question}))
             return r.data.get("confirmed") if r.ok else None
         self.turn_task = asyncio.create_task(go())
@@ -424,6 +455,23 @@ class Session:
         await self.go_idle()
         t = self.turn_task
         return t.result() if t.done() and not t.cancelled() and not t.exception() else None
+
+    async def act(self, ack: str, call: ToolCall | None):
+        """After she said yes to a proactive offer: say the short ack, then do it."""
+        if self.turn_task and not self.turn_task.done():
+            await asyncio.wait({self.turn_task})
+
+        async def go():
+            if ack:
+                await self.say(ack)
+            if call:
+                await self.tool(call)
+        self.turn_task = asyncio.create_task(go())
+        await asyncio.wait({self.turn_task})
+        await self.go_idle()
+
+    def busy(self) -> bool:
+        return bool(self.turn_task and not self.turn_task.done()) or bool(self.pending)
 
     def answer_confirm(self, tr) -> bool:
         """A pending confirm answered out loud ("haan" / "nahi") instead of on the card. 'No' wins over 'yes'."""
@@ -609,9 +657,11 @@ class Session:
                 log.exception("tool %s failed", call.name)
                 r = ToolResult(call.id, False, {"error": repr(e)})
         if call.name not in QUIET_ACTIONS:
-            line_ = did(call, r)
-            self.sit.actions.append(line_)
-            self.history.append(f"Action: {line_}" + (" (ok)" if r.ok else ""))  # into the episode, context's format
+            line_, ref = did(call, r), ref_of(call, r, self.tenant, self.user)
+            self.sit.actions.append({"line": line_, "tool": call.name, "args": call.args or {}, "ok": r.ok, "ref": ref,
+                                     "ts": time.time()})
+            self.history.append(f"Action: {line_}" + (" (ok)" if r.ok else "")  # into the episode, context's format
+                                + (f" | ref {json.dumps(ref, ensure_ascii=False)}" if ref else ""))
             store.log_activity(self.tenant, self.user, "action", line_)
         return r
 
@@ -668,7 +718,10 @@ class Session:
             return
         v = await self.check(text, "notification", sender=str(n.get("title", "")), app=app)
         what = f"message to {self.user} via {n.get('app_label') or app}: \"{text}\" {v.reason}".strip()
-        if v.risk != "scam":
+        if v.risk != "scam":  # keep its links: 'open the link Siddarth sent' must resolve (never a scam's)
+            for url in re.findall(r"https?://[^\s<>\"']+", text):
+                self.sit.links.append({"url": url, "sender": str(n.get("title", "")), "app": n.get("app_label") or app, "ts": time.time()})
+                self.history.append(f"Link from {n.get('title', '')} via {n.get('app_label') or app}: {url}")
             if v.risk == "suspicious":  # silent: no speech, no Telegram, one low-priority row in the family list
                 store.add_alert(self.tenant, self.user, "info", f"Unusual {what}", notify=False)
             return

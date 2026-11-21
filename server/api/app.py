@@ -545,6 +545,18 @@ async def remind_now(tenant: str, user: str, med: str = "", retry_s: float = pro
             "connected": bool(CONNECTED.get((tenant, user)))}
 
 
+@app.post("/v1/tenants/{tenant}/users/{user}/nudge-now")
+async def nudge_now(tenant: str, user: str, routine: str = ""):
+    """Demo trigger: offer a routine now (?routine=bhajan). Needs her app connected and not busy."""
+    get_user(tenant, user)
+    rows = store.rows("select * from routines where tenant=? and user=? order by id", tenant, user)
+    r = must(next((r for r in rows if routine.lower() in f"{r['title']} {r['details']}".lower()), None), "routine")
+    connected = bool(CONNECTED.get((tenant, user)))
+    if connected:
+        proactive.spawn(proactive.nudge_routine(app.state.v, r))
+    return {"ok": connected, "routine": r["title"], "connected": connected}
+
+
 @app.get("/v1/tenants/{tenant}/users/{user}/doses")
 def list_doses(tenant: str, user: str, since: float = 0):
     """Family view: [{medication, status: taken|missed, ts, slot}], oldest first; poll with ?since=<epoch s>."""
