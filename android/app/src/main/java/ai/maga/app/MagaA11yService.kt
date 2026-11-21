@@ -75,7 +75,18 @@ class MagaA11yService : AccessibilityService() {
     override fun onDestroy() { instance = null; super.onDestroy() }
     override fun onInterrupt() {}
 
+    // ---- foreground: tell the server which app she's in (contracts.md `foreground`) ----
+    private var lastFg = ""
+    private val sendFg = Runnable {
+        val pkg = rootInActiveWindow?.packageName?.toString() ?: return@Runnable
+        if (pkg == lastFg || pkg == "com.android.systemui") return@Runnable
+        lastFg = pkg
+        val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+        Maga.send(Maga.frame("foreground").put("app", pkg).put("label", label).put("ts", System.currentTimeMillis() / 1000.0))
+    }
+
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { pointer.removeCallbacks(sendFg); pointer.postDelayed(sendFg, 500) }
         val target = pointed ?: return
         if (e.packageName == packageName || SystemClock.uptimeMillis() - pointedAt < 700) return
         when (e.eventType) {

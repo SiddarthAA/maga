@@ -8,6 +8,13 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.ComponentName
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import android.provider.Telephony
 import android.content.pm.ServiceInfo
 import android.service.notification.NotificationListenerService
@@ -36,7 +43,7 @@ class VoiceService : Service() {
 class GuardianListener : NotificationListenerService() {
     private val seen = LinkedHashMap<String, Long>()
 
-    override fun onListenerConnected() = Maga.init(this)
+    override fun onListenerConnected() { Maga.init(this); MediaWatch.start(this) }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val n = sbn.notification
@@ -74,4 +81,59 @@ class SmsReceiver : BroadcastReceiver() {
             .put("title", parts[0].displayOriginatingAddress ?: "").put("text", parts.joinToString("") { it.displayMessageBody ?: "" })
             .put("ts", parts[0].timestampMillis / 1000.0))
     }
+}
+
+/**
+ * Media sessions on the phone (contracts.md `media`): YouTube playing/paused and its title, sent on change.
+ * getActiveSessions needs the notification-listener grant, so GuardianListener starts this.
+ */
+object MediaWatch {
+    const val YT = "com.google.android.youtube"
+    private val main = Handler(Looper.getMainLooper())
+    private var comp: ComponentName? = null
+    private var watched = listOf<MediaController>()
+    private var last = ""
+    private val cb = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) = changed()
+        override fun onMetadataChanged(metadata: MediaMetadata?) = changed()
+        override fun onSessionDestroyed() = changed()
+    }
+    private val report = Runnable {
+        val c = top()
+        val key = "${c?.packageName}|${state(c)}|${title(c)}"
+        if (key == last) return@Runnable
+        last = key
+        Maga.send(Maga.frame("media").put("app", c?.packageName ?: "").put("state", state(c)).apply { title(c)?.let { put("title", it) } })
+    }
+
+    fun start(ctx: Context) {
+        if (comp != null) return
+        val m = ctx.getSystemService(MediaSessionManager::class.java)
+        val cn = ComponentName(ctx, GuardianListener::class.java)
+        runCatching {
+            m.addOnActiveSessionsChangedListener({ attach(it ?: emptyList()) }, cn, main)
+            attach(m.getActiveSessions(cn)); comp = cn
+        }.onFailure { android.util.Log.w("Maga", "media sessions unavailable", it) }
+    }
+
+    private fun attach(list: List<MediaController>) {
+        watched.forEach { it.unregisterCallback(cb) }
+        watched = list
+        list.forEach { it.registerCallback(cb, main) }
+        changed()
+    }
+
+    private fun changed() { main.removeCallbacks(report); main.postDelayed(report, 300) }
+
+    /** The session Maga means: whatever is playing, else YouTube, else the most recent. */
+    fun top(): MediaController? = watched.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        ?: watched.firstOrNull { it.packageName == YT } ?: watched.firstOrNull()
+
+    fun state(c: MediaController?): String = when (c?.playbackState?.state) {
+        PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING -> "playing"
+        PlaybackState.STATE_PAUSED -> "paused"
+        else -> "stopped"
+    }
+
+    fun title(c: MediaController?): String? = c?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
 }

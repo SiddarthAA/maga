@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun debugIntent(i: Intent) {
         i.getStringExtra("host")?.let { Maga.host = it }
+        if (i.getBooleanExtra("fakemedia", false)) fakeMedia()
         i.getStringExtra("wakepcm")?.let { f -> Maga.mic.inject = java.io.File(getExternalFilesDir(null), f).inputStream() }
         i.getStringExtra("pcm")?.let { f ->
             Maga.listen()
@@ -137,6 +138,20 @@ class MainActivity : ComponentActivity() {
             val o = JSONObject(t)
             window.decorView.postDelayed({ Tools.run(o.optString("id", "adb"), o.getString("name"), o.optJSONObject("args") ?: JSONObject()) }, 300)
         }
+    }
+
+    /** Debug: a playing media session titled "Hanuman Chalisa" that obeys play/pause, for media/media_control tests. */
+    private fun fakeMedia() {
+        val ms = android.media.session.MediaSession(this, "maga-test")
+        fun set(state: Int) = ms.setPlaybackState(android.media.session.PlaybackState.Builder()
+            .setActions(android.media.session.PlaybackState.ACTION_PLAY or android.media.session.PlaybackState.ACTION_PAUSE)
+            .setState(state, 0, 1f).build())
+        ms.setMetadata(android.media.MediaMetadata.Builder().putString(android.media.MediaMetadata.METADATA_KEY_TITLE, "Hanuman Chalisa").build())
+        ms.setCallback(object : android.media.session.MediaSession.Callback() {
+            override fun onPlay() = set(android.media.session.PlaybackState.STATE_PLAYING)
+            override fun onPause() = set(android.media.session.PlaybackState.STATE_PAUSED)
+        })
+        set(android.media.session.PlaybackState.STATE_PLAYING); ms.isActive = true
     }
 
     override fun onResume() { super.onResume(); Maga.foreground = true; MagaA11yService.instance?.syncOrb() }

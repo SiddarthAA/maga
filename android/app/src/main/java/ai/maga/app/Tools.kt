@@ -2,7 +2,11 @@ package ai.maga.app
 
 import android.content.Intent
 import android.net.Uri
+import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.util.Log
@@ -41,6 +45,14 @@ object Tools {
             }
             "play_youtube" -> {
                 val q = args.optString("query")
+                // the same video is paused in YouTube: bring it back and resume instead of searching again
+                val paused = MediaWatch.top()?.takeIf { it.packageName == YT && MediaWatch.state(it) == "paused" }
+                val title = MediaWatch.title(paused)?.lowercase()
+                if (paused != null && title != null && (q.isBlank() || q.lowercase().split(" ").any { it.length >= 4 && title.contains(it) })) {
+                    Maga.app.packageManager.getLaunchIntentForPackage(YT)?.let { Maga.launch(it) }
+                    paused.transportControls.play()
+                    return ok(JSONObject().put("resumed", true).put("title", MediaWatch.title(paused)))
+                }
                 val vid = args.optString("video_id").ifBlank { bhajans.entries.firstOrNull { q.lowercase().contains(it.key) }?.value }
                     ?: bhajans.values.first().takeIf { q.isBlank() }
                 val i = if (vid != null) Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$vid"))
@@ -64,6 +76,25 @@ object Tools {
                 if (Maga.launch(i)) ok(JSONObject().put("package", pkg)) else fail("launch failed")
             }
             "confirm" -> Maga.showAsk(id, args.optString("question"))
+            "media_control" -> {
+                val action = args.optString("action")
+                val c = MediaWatch.top()
+                if (c != null) c.transportControls.let { t ->
+                    when (action) { "play" -> t.play(); "pause" -> t.pause(); "next" -> t.skipToNext(); "previous" -> t.skipToPrevious(); else -> return fail("unknown action $action") }
+                } else {   // no session visible (no listener grant): a media key reaches whoever holds media focus
+                    val code = when (action) {
+                        "play" -> KeyEvent.KEYCODE_MEDIA_PLAY; "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                        "next" -> KeyEvent.KEYCODE_MEDIA_NEXT; "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS; else -> return fail("unknown action $action")
+                    }
+                    val am = Maga.app.getSystemService(AudioManager::class.java)
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)); am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                }
+                // reply with what actually happened once the player has reacted
+                Handler(Looper.getMainLooper()).postDelayed({
+                    val now = MediaWatch.top()
+                    ok(JSONObject().put("app", now?.packageName ?: "").put("state", MediaWatch.state(now)).put("title", MediaWatch.title(now) ?: ""))
+                }, 800)
+            }
             "read_screen" -> a11y?.sendScreen(id) ?: fail("accessibility off")
             "ui_action" -> a11y?.let {
                 val r = it.act(args.optString("action"), args.optInt("node_id", -1), args.optString("text"), args.optString("direction", "down"))
