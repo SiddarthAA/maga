@@ -2,9 +2,10 @@
 
 Streams raw 16 kHz s16le (`output_format=pcm_16000`) clause by clause through the shared ClauseTTS (cache,
 normalize_for_tts, per-clause failover to Sarvam, barge-in closes the HTTP stream).
-Switch: TTS_PROVIDER=elevenlabs (or sarvam) plus ELEVENLABS_VOICE_ID = george | eric | alice | sarah (a tuned preset)
-or any voice id (library voices work after a paid top-up). Single knobs: ELEVENLABS_MODEL, ELEVENLABS_STABILITY,
-ELEVENLABS_SIMILARITY, ELEVENLABS_SPEED.
+Switch: TTS_PROVIDER=elevenlabs (or sarvam). tts.stream(..., voice='son'|'daughter') speaks with
+ELEVENLABS_VOICE_SON (default george) or ELEVENLABS_VOICE_DAUGHTER (default alice) (DECISIONS 54); each is a preset
+name (george, eric, alice, sarah, raju, amit_gupta: voice + model + settings) or a raw voice id. Single knobs that
+override every voice: ELEVENLABS_MODEL, ELEVENLABS_STABILITY, ELEVENLABS_SIMILARITY, ELEVENLABS_SPEED.
 Keys: ELEVENLABS_API_KEYS (comma-separated) and/or ELEVENLABS_API_KEY. A key that answers 401/402 or a quota error is
 dead for the rest of the process; a 429 rests it for 60 s; the clause moves to the next key, and when every key is
 gone Sarvam speaks (ClauseTTS fallback), so she never hears silence. Keys are never logged, only their position.
@@ -63,7 +64,10 @@ def _dead_reason(status: int, body: bytes) -> str | None:
 
 
 class ElevenTTS(ClauseTTS):
+    """voice: 'son' -> ELEVENLABS_VOICE_SON (default george), 'daughter' -> ELEVENLABS_VOICE_DAUGHTER (default
+    alice), a preset name, or a raw voice id. Each voice keeps its own model and settings (presets above)."""
     name = "elevenlabs"
+    FEMALE = {"alice", "sarah"}
 
     def __init__(self):
         self.http = httpx.AsyncClient(timeout=30, limits=httpx.Limits(keepalive_expiry=600))
@@ -71,42 +75,56 @@ class ElevenTTS(ClauseTTS):
         if not self.keys:
             raise RuntimeError("TTS_PROVIDER=elevenlabs needs ELEVENLABS_API_KEYS or ELEVENLABS_API_KEY")
         self.resting: dict[int, float] = {}   # key index -> usable again at (monotonic); inf = dead
-        # ELEVENLABS_VOICE_ID is a preset name (george, eric, alice, sarah: voice + model + settings in one var)
-        # or a raw voice id (e.g. a library voice after a paid top-up); the other vars override single knobs
-        v = os.environ.get("ELEVENLABS_VOICE_ID", "george")
-        p = PRESETS.get(v.lower(), {"voice": v, "model": "eleven_flash_v2_5", "stability": 0.7, "similarity_boost": 0.75,
-                                    "speed": 0.9})
-        self.voice = p["voice"]
-        self.model = os.environ.get("ELEVENLABS_MODEL", p["model"])
-        self.settings = {"stability": float(os.environ.get("ELEVENLABS_STABILITY", p["stability"])),
-                         "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", p["similarity_boost"])),
-                         "style": 0.0, "use_speaker_boost": True,
-                         "speed": float(os.environ.get("ELEVENLABS_SPEED", p["speed"]))}  # ~0.9 for elders
+        # ELEVENLABS_VOICE_ID (round 6) still names the son voice if ELEVENLABS_VOICE_SON isn't set
+        self.son = os.environ.get("ELEVENLABS_VOICE_SON") or os.environ.get("ELEVENLABS_VOICE_ID") or "george"
+        self.daughter = os.environ.get("ELEVENLABS_VOICE_DAUGHTER") or "alice"
+        self.voice = self.son
+        self.model = self._cfg(self.son)[0]
         if os.environ.get("TTS_FALLBACK", "sarvam") != "none":  # a failed clause is spoken by Sarvam instead
             from .sarvam import SarvamTTS
             self.fallback = SarvamTTS()
 
-    def cache_key(self):
-        return json.dumps(self.settings, sort_keys=True)
+    def resolve(self, voice: str | None) -> str:
+        if voice == "daughter":
+            return self.daughter
+        if voice and (voice.lower() in PRESETS or re.fullmatch(r"[A-Za-z0-9]{20}", voice)):
+            return voice.lower() if voice.lower() in PRESETS else voice
+        return self.son  # 'son', nothing, or a Sarvam speaker name from the user's settings
+
+    def persona(self, voice: str) -> str:
+        return "daughter" if voice == self.daughter or voice in self.FEMALE else "son"
+
+    def _cfg(self, voice: str) -> tuple[str, str, dict]:
+        """(model, voice id, voice_settings) for a resolved voice; ELEVENLABS_MODEL/_STABILITY/_SIMILARITY/_SPEED
+        override every voice when set."""
+        p = PRESETS.get(voice.lower(), {"voice": voice, "model": "eleven_flash_v2_5", "stability": 0.7,
+                                        "similarity_boost": 0.75, "speed": 0.9})
+        settings = {"stability": float(os.environ.get("ELEVENLABS_STABILITY", p["stability"])),
+                    "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", p["similarity_boost"])),
+                    "style": 0.0, "use_speaker_boost": True,
+                    "speed": float(os.environ.get("ELEVENLABS_SPEED", p["speed"]))}  # ~0.9 for elders
+        return os.environ.get("ELEVENLABS_MODEL", p["model"]), p["voice"], settings
+
+    def cache_key(self, voice: str) -> str:
+        return json.dumps(self._cfg(voice), sort_keys=True)
 
     async def stream(self, text, lang, voice=None, session="voice"):
-        # the user's saved voice may be a Sarvam name ("rahul_hi_conversational"); only an ElevenLabs id applies here
-        voice = voice if voice and re.fullmatch(r"[A-Za-z0-9]{20}", voice) else None
         async with aclosing(super().stream(text, lang, voice, session)) as g:  # barge-in closes the HTTP stream too
             async for b in g:
                 yield b
 
     async def _api(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
-        body = {"text": text, "model_id": self.model, "voice_settings": self.settings}
-        if self.model in LANG_CODE_MODELS:
+        model, voice_id, settings = self._cfg(voice)
+        body = {"text": text, "model_id": model, "voice_settings": settings}
+        if model in LANG_CODE_MODELS:
             body["language_code"] = lang.split("-")[0]
-        if self.model.startswith("eleven_v3"):
+        if model.startswith("eleven_v3"):
             body["voice_settings"] = {"stability": 0.5}
         for i, key in enumerate(self.keys):
             if self.resting.get(i, 0) > time.monotonic():
                 continue
             carry = b""
-            async with self.http.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream",
+            async with self.http.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream",
                                         params={"output_format": "pcm_16000"}, json=body,
                                         headers={"xi-api-key": key}) as r:
                 if r.status_code != 200:
@@ -126,8 +144,9 @@ class ElevenTTS(ClauseTTS):
                 return
         raise KeyDead("no usable ElevenLabs key left")  # ClauseTTS hands the clause to Sarvam
 
-    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None) -> None:
+    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None,
+                   voices: tuple = ("son", "daughter")) -> None:
         await self.http.get("https://api.elevenlabs.io/v1/models", headers={"xi-api-key": self.keys[0]})  # TLS, no chars
-        await super().warm(lang, phrases)
+        await super().warm(lang, phrases, voices)
         if self.fallback:  # so a failover doesn't also pay Sarvam's cold TLS (measured 1.4 s cold)
-            await self.fallback.warm(lang, phrases)
+            await self.fallback.warm(lang, phrases, voices)

@@ -1,5 +1,6 @@
 """Offline checks (no API calls): cd server && uv run python -m voice.test_voice"""
 import asyncio
+import json
 
 from array import array
 import math
@@ -227,6 +228,74 @@ def test_eleven_keys():
     os.environ.update(saved)
 
 
+def test_voice_per_parent():
+    """DECISIONS 54: voice='son'/'daughter' picks George/Alice on ElevenLabs and rahul/kavya on Sarvam, the cache
+    key includes the voice, a raw id still works, and a daughter clause falls back to the daughter Sarvam voice."""
+    import os
+    import tempfile
+    from pathlib import Path
+    import httpx
+    import voice.common as vc
+    from voice import eleven, sarvam
+    vc.CACHE = Path(tempfile.mkdtemp())
+    saved = {k: os.environ.pop(k) for k in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEYS", "ELEVENLABS_VOICE_ID",
+                                           "ELEVENLABS_VOICE_SON", "ELEVENLABS_VOICE_DAUGHTER", "TTS_VOICE") if k in os.environ}
+    os.environ.update({"ELEVENLABS_API_KEYS": "k-good", "TTS_FALLBACK": "none"})
+    os.environ.setdefault("SARVAM_API_KEY", "x")  # SarvamTTS() below never calls the network
+    hits = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.headers["xi-api-key"] == "k-dead":
+            return httpx.Response(401, content=b"{}")
+        hits.append((req.url.path.split("/")[3], json.loads(req.content)["model_id"]))
+        return httpx.Response(200, content=b"\x01\x00" * 800)
+
+    async def speak(tts, voice, text="नमस्ते माँ।"):
+        async def chunks():
+            yield text
+        return b"".join([b async for b in tts.stream(chunks(), "hi-IN", voice, session="test")])
+
+    tts = eleven.ElevenTTS()
+    tts.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    for v in ("son", "daughter", "son", "daughter", None, "rahul_hi_conversational"):
+        asyncio.run(speak(tts, v))
+    george, alice = eleven.GEORGE, eleven.ALICE
+    assert hits == [(george, "eleven_flash_v2_5"), (alice, "eleven_flash_v2_5")], hits   # repeats are cache hits
+    asyncio.run(speak(tts, "AAAAAAAAAAAAAAAAAAA1"))                                 # a raw voice id still works
+    assert hits[-1] == ("AAAAAAAAAAAAAAAAAAA1", "eleven_flash_v2_5")
+    assert tts.acks("hi-IN", "daughter")[-1] == "देखती हूँ" and tts.acks("hi-IN", "son")[-1] == "देखता हूँ"
+    os.environ["ELEVENLABS_VOICE_SON"] = "eric"
+    assert eleven.ElevenTTS().resolve("son") == "eric"
+    # Sarvam: son -> rahul (pace 0.9, temp 0.3), daughter -> kavya (pace 1.0); ElevenLabs names map back to the son
+    sv = sarvam.SarvamTTS()
+    assert [sv.resolve(v) for v in ("son", "daughter", None, george, "george", "shubh")] == \
+        ["rahul_hi_conversational", "kavya_hi_conversational", "rahul_hi_conversational", "rahul_hi_conversational",
+         "rahul_hi_conversational", "shubh"]
+    assert sv.cache_key("rahul_hi_conversational") != sv.cache_key("kavya_hi_conversational")
+    # every ElevenLabs key dead: the daughter clause is spoken by Sarvam's daughter voice
+    used = []
+
+    class FakeSarvam(vc.ClauseTTS):
+        name, voice = "sarvam-fake", "rahul_hi_conversational"
+
+        def resolve(self, v):
+            return "kavya_hi_conversational" if v == "daughter" else self.voice
+
+        async def _api(self, text, lang, voice):
+            used.append(voice)
+            yield b"\x02\x00" * 800
+
+    os.environ["ELEVENLABS_API_KEYS"] = "k-dead"
+    tts = eleven.ElevenTTS()
+    tts.http, tts.fallback = httpx.AsyncClient(transport=httpx.MockTransport(handler)), FakeSarvam()
+    asyncio.run(speak(tts, "daughter", "दूसरी बात।"))
+    asyncio.run(speak(tts, "son", "दूसरी बात।"))
+    assert used == ["kavya_hi_conversational", "rahul_hi_conversational"], used
+    for k in ("ELEVENLABS_API_KEYS", "TTS_FALLBACK", "ELEVENLABS_VOICE_SON"):
+        os.environ.pop(k, None)
+    os.environ.update(saved)
+
+
 def test():
     # first clause goes out at the first comma; later ones wait for sentence ends
     assert asyncio.run(_clauses(["हाँ माँ, ", "रवि का फ़ोन ", "आया था। ", "वो कल आएगा, शाम को, ", "पक्का।"])) == \
@@ -275,3 +344,5 @@ if __name__ == "__main__":
     print("barge-in check ok")
     test_eleven_keys()
     print("elevenlabs key failover check ok")
+    test_voice_per_parent()
+    print("voice per parent check ok")

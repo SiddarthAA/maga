@@ -125,3 +125,16 @@ Every failover logs a `stt_failover` stage with the error.
 - Sarvam's session cap, or a dead spare, mid-utterance reconnects and replays instead of failing over.
 - New marks: `stt_provider` (per final), `stt_connect` (time spent waiting for a pair), `stt_reconnect`, and `stt_failover` (with a fails count).
 - Offline checks in `voice.test_voice` cover each case with fake sockets: one session per utterance, the cap mid-utterance, a one-utterance failover, and the breaker.
+
+## 8. Maga's voice per parent (DECISIONS 54)
+
+- `tts.stream(..., voice)` and `tts.ack(lang, voice=...)` take `'son'` or `'daughter'`.
+- **ElevenLabs:** `son` → `ELEVENLABS_VOICE_SON` (default `george`), `daughter` → `ELEVENLABS_VOICE_DAUGHTER` (default `alice`). Both are the tuned flash presets. The round-6 `ELEVENLABS_VOICE_ID` still names the son voice if `_SON` isn't set.
+- **Sarvam:** `son` → `TTS_VOICE` (default `rahul_hi_conversational`, pace 0.9, temperature 0.3), `daughter` → `TTS_VOICE_DAUGHTER` (default `kavya_hi_conversational`, pace `TTS_PACE_DAUGHTER`=1.0, the lab's best Sarvam daughter).
+- A preset name or a raw voice id still works. An ElevenLabs name reaching Sarvam maps to the son voice.
+- The cache key includes the voice and its model and settings.
+- **Fallback keeps the persona:** a daughter clause that fails on ElevenLabs (every key dead) is spoken by Sarvam's daughter voice. Polly has one voice for both.
+- **Acks:** the daughter's say "देखती हूँ".
+- **`warm()`** pre-synthesizes the acks for both voices and, if `brain.fixed_lines(lang, speaker)` exists, the brain's fixed lines too. `tts.precache(lines, lang, voice)` does it for any list, split into clauses exactly as `tts.stream` will.
+- Live check: ElevenLabs warm for both voices took 0.7 s, then first audio 198 ms (George) and 184 ms (Alice). Sarvam rahul/kavya stream fine.
+- Offline test: `test_voice_per_parent`.

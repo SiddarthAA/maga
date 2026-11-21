@@ -18,6 +18,9 @@ class PollyTTS(ClauseTTS):
         self.polly = boto3.client("polly", region_name=os.environ.get("AWS_REGION") or "us-west-2")
         self.voice = os.environ.get("POLLY_VOICE", "Kajal")
 
+    def resolve(self, voice: str | None) -> str:
+        return self.voice  # Polly has one Hindi voice (Kajal) for son and daughter alike
+
     async def _api(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
         def call():
             r = self.polly.synthesize_speech(Text=text, VoiceId=voice, Engine="neural", OutputFormat="pcm",

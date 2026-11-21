@@ -16,11 +16,12 @@ from core.latency import mark
 
 CACHE = Path(__file__).resolve().parents[1] / "data/voice_cache"
 
-# Instant acknowledgements, spoken while the brain thinks (a son's voice: masculine verb forms).
+# Instant acknowledgements, spoken while the brain thinks; Maga's own verbs follow the voice (DECISIONS 54)
 ACKS = {
     "hi-IN": ["हाँ माँ", "एक मिनट माँ", "अच्छा", "देखता हूँ"],
     "en-IN": ["Yes Maa", "One minute, Maa", "Okay", "Let me check"],
 }
+ACKS_F = {**ACKS, "hi-IN": ["हाँ माँ", "एक मिनट माँ", "अच्छा", "देखती हूँ"]}  # the daughter voice
 
 # A turn that ends on one of these is probably unfinished ("aur...", "toh..."): hold the final a bit longer.
 FILLERS = {
@@ -91,14 +92,23 @@ def ends_with_filler(text: str) -> bool:
 
 class ClauseTTS:
     """Shared TTS behaviour: clause-by-clause streaming, disk cache, acks, per-clause failover.
-    Providers set name/model/voice/pace and implement `_api(text, lang, voice)` -> raw 16 kHz s16le chunks."""
+    Providers set name/model/voice/pace and implement `_api(text, lang, voice)` -> raw 16 kHz s16le chunks.
+    `voice` may be 'son' / 'daughter' (Maga's voice per parent, DECISIONS 54) or a provider voice; `resolve` maps it."""
     name, model, voice, pace, temperature, fallback = "?", "", "", 1.0, None, None
+
+    def resolve(self, voice: str | None) -> str:
+        """'son' / 'daughter' / None / a provider voice -> the provider voice to speak with."""
+        return voice if voice and voice not in ("son", "daughter") else self.voice
+
+    def persona(self, voice: str) -> str:
+        """'son' or 'daughter' for a resolved voice (picks the fallback voice and the ack forms)."""
+        return "son"
 
     async def stream(self, text: AsyncIterator[str], lang: str, voice: str | None = None,
                      session: str = "voice") -> AsyncIterator[bytes]:
         """LLM text chunks in; 16 kHz mono s16le PCM out. Text is drained eagerly (so the caller's LLM stream and
         tool calls aren't held up) and spoken clause by clause; the first clause goes out as soon as it's complete."""
-        voice = voice or self.voice
+        voice = self.resolve(voice)
         q: asyncio.Queue = asyncio.Queue()
 
         async def drain():
@@ -126,7 +136,7 @@ class ClauseTTS:
 
     async def _synth(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
         text = normalize_for_tts(text, lang)
-        path = cache_path(self.name, self.model, voice, lang, self.cache_key(), text)
+        path = cache_path(self.name, voice, lang, self.cache_key(voice), text)
         if path.exists():
             yield path.read_bytes()
             return
@@ -141,30 +151,55 @@ class ClauseTTS:
                 raise
             logging.getLogger("voice").warning("%s tts failed (%s), clause spoken by %s",
                                                self.name, str(e)[-160:], self.fallback.name)
-            async with aclosing(self.fallback._synth(text, lang, self.fallback.voice)) as chunks:
+            fb = self.fallback.resolve(self.persona(voice))  # a daughter voice falls back to the fallback's daughter
+            async with aclosing(self.fallback._synth(text, lang, fb)) as chunks:
                 async for b in chunks:
                     yield b
             return
         path.write_bytes(bytes(out))  # only reached when the clause synthesized completely
 
-    def cache_key(self):
-        """Settings that change the sound; part of the cache key."""
-        return f"{self.pace}|{self.temperature}"
+    def cache_key(self, voice: str) -> str:
+        """Model and settings that change the sound of `voice`; part of the cache key (with the voice itself)."""
+        return f"{self.model}|{self.pace}|{self.temperature}"
 
     async def _api(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
         raise NotImplementedError
         yield b""
 
-    async def ack(self, lang: str = "hi-IN", text: str | None = None) -> bytes:
-        """A short acknowledgement ('haan maa') as PCM. Instant (disk cache) once `warm()` ran."""
-        text = text or random.choice(ACKS.get(lang, ACKS["hi-IN"]))
-        return b"".join([b async for b in self._synth(text, lang, self.voice)])
+    def acks(self, lang: str, voice: str | None = None) -> list[str]:
+        v = self.resolve(voice)
+        table = ACKS_F if self.persona(v) == "daughter" else ACKS
+        return table.get(lang, table["hi-IN"])
 
-    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None) -> None:
-        """Pre-synthesize the acknowledgements (one API call each the first time ever, free afterwards).
-        Call once at startup."""
-        for p in phrases or ACKS.get(lang, []):
-            await self.ack(lang, p)
+    async def ack(self, lang: str = "hi-IN", text: str | None = None, voice: str | None = None) -> bytes:
+        """A short acknowledgement ('haan maa') as PCM, in `voice` ('son' / 'daughter'). Instant once `warm()` ran."""
+        text = text or random.choice(self.acks(lang, voice))
+        return b"".join([b async for b in self._synth(text, lang, self.resolve(voice))])
+
+    async def precache(self, lines: list[str], lang: str = "hi-IN", voice: str | None = None) -> None:
+        """Synthesize fixed lines now (split into clauses exactly as tts.stream will) so they play from disk later."""
+        for line in lines:
+            async def once(line=line):
+                yield line
+            async for _ in self.stream(once(), lang, voice, session="precache"):
+                pass
+
+    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None,
+                   voices: tuple = ("son", "daughter")) -> None:
+        """Pre-synthesize the acknowledgements, and the brain's fixed lines if it exposes them, for both voices (one
+        API call per clause the first time ever, free afterwards). Call once at startup."""
+        try:
+            from brain import fixed_lines   # soft hook: brain renders its fixed lines per speaker
+        except Exception:
+            fixed_lines = None
+        for v in voices:
+            for p in phrases or self.acks(lang, v):
+                await self.ack(lang, p, v)
+            if fixed_lines and not phrases:
+                try:
+                    await self.precache(fixed_lines(lang, v), lang, v)
+                except Exception as e:
+                    logging.getLogger("voice").warning("fixed-line precache skipped: %s", str(e)[-160:])
 
 
 # --- normalize_for_tts: a safety net so Hindi TTS never reads Latin loanwords or digits in an English voice ----------

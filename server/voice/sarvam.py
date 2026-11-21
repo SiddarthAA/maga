@@ -14,6 +14,7 @@ import base64
 import json
 import logging
 import os
+import re
 import time
 from contextlib import AsyncExitStack, aclosing
 from typing import AsyncIterator
@@ -30,6 +31,7 @@ from core.latency import mark
 from .common import LOUD, ClauseTTS, detect_lang, ends_with_filler, peak, stt_lang
 
 log = logging.getLogger("voice.sarvam")
+ELEVEN_NAMES = {"george", "eric", "alice", "sarah", "raju", "amit_gupta"}  # ElevenLabs presets a setting may still name
 CHUNK = 3200       # 100 ms at 16 kHz s16le: Sarvam's recommended frame
 PAIR_WAIT = 1.5    # s to wait for the other socket's final; a partial is never used as the final text
 CONNECT_TIMEOUT = 3.0  # s for both handshakes; a hung Sarvam fails over to OpenAI instead of stalling 10 s
@@ -398,24 +400,44 @@ class SarvamTTS(ClauseTTS):
         self.voice = os.environ.get("TTS_VOICE", "rahul_hi_conversational")
         self.pace = float(os.environ.get("TTS_PACE", "0.9"))  # calibration knob: slower can help elderly ears
         self.temperature = float(os.environ.get("TTS_TEMPERATURE", "0.3"))
+        # the daughter voice (DECISIONS 54): kavya_hi_conversational at pace 1.0 led the lab's Sarvam daughters
+        self.daughter = os.environ.get("TTS_VOICE_DAUGHTER", "kavya_hi_conversational")
+        self.settings = {self.voice: (self.pace, self.temperature),
+                         self.daughter: (float(os.environ.get("TTS_PACE_DAUGHTER", "1.0")), None)}
         if os.environ.get("TTS_FALLBACK", "aws") == "aws":   # a failed Sarvam clause is spoken by Polly instead
             from .aws import PollyTTS
             self.fallback = PollyTTS()
 
+    def resolve(self, voice: str | None) -> str:
+        if voice == "daughter":
+            return self.daughter
+        if not voice or voice == "son" or re.fullmatch(r"[A-Za-z0-9]{20}", voice) or voice in ELEVEN_NAMES:
+            return self.voice    # 'son', nothing, or an ElevenLabs voice the user's settings still name
+        return voice
+
+    def persona(self, voice: str) -> str:
+        return "daughter" if voice == self.daughter else "son"
+
+    def cache_key(self, voice: str) -> str:
+        pace, temp = self.settings.get(voice, (self.pace, self.temperature))
+        return f"{self.model}|{pace}|{temp}"
+
     async def _api(self, text: str, lang: Lang, voice: str) -> AsyncIterator[bytes]:
         carry = b""
+        pace, temp = self.settings.get(voice, (self.pace, self.temperature))
         async with aclosing(self.client.text_to_speech.convert_stream(
-            text=text, language_code=lang, speaker=voice, model=self.model, pace=self.pace,
-            temperature=self.temperature, speech_sample_rate=16000, output_audio_codec="linear16",
+            text=text, language_code=lang, speaker=voice, model=self.model, pace=pace,
+            **({"temperature": temp} if temp is not None else {}), speech_sample_rate=16000, output_audio_codec="linear16",
         )) as chunks:
             async for b in chunks:
                 b, carry = _even(carry + b)
                 if b:
                     yield b
 
-    async def warm(self, lang: Lang = "hi-IN", phrases: list[str] | None = None) -> None:
+    async def warm(self, lang: Lang = "hi-IN", phrases: list[str] | None = None,
+                   voices: tuple = ("son", "daughter")) -> None:
         await self.client._client_wrapper.httpx_client.httpx_client.get("https://api.sarvam.ai/")  # 404, warms TLS
-        await super().warm(lang, phrases)
+        await super().warm(lang, phrases, voices)
 
 
 def _even(b: bytes) -> tuple[bytes, bytes]:
