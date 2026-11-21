@@ -255,6 +255,7 @@ class Session:
         self.mic_open = False                 # idle = drop her audio; opened by start, listen, barge_in or a window
         self.window: asyncio.Task | None = None
         self.media = False                    # this turn started media (YouTube, an app)
+        self.last_screen: dict = {}           # the latest screen the app pushed (auto mode)
         self.sit = SITUATIONS.setdefault((tenant, user), Situation())
         self.said = ""                        # Maga's words this turn (for the situation)
         self.play_end = 0.0                   # when the app will finish playing the audio sent so far (perf_counter)
@@ -383,6 +384,16 @@ class Session:
             await self.open_mic()
         elif t == "listen":  # she tapped the button, or the wake word fired
             await self.open_mic()
+        elif t == "task_screen":  # the son watches a family task: keep the latest frame for GET /v1/tasks/{id}/screen
+            from . import tasks
+            tasks.put_screen(self.tenant, self.user, str(msg.get("task", "")), msg.get("jpeg") or "")
+        elif t == "screen" and msg.get("id") not in self.pending:  # pushed on every window change during auto mode
+            self.last_screen = {k: v for k, v in msg.items() if k not in ("type", "id")}
+            if callable(f := getattr(self.v.brain, "on_screen", None)):
+                try:
+                    f(self.id, self.last_screen)
+                except Exception:
+                    log.exception("brain.on_screen failed")
         elif t in ("tool_result", "screen", "image"):
             _, fut = self.pending.get(msg.get("id"), (None, None))
             if fut and not fut.done():
@@ -507,6 +518,21 @@ class Session:
             await self.turn_task
         finally:
             await self.go_idle()
+
+    async def announce(self, text: str):
+        """One line from Maga outside a turn (a cancelled family task, ...): never over her, then idle."""
+        if self.turn_task and not self.turn_task.done():
+            await asyncio.wait({self.turn_task})
+        self.turn_task = asyncio.create_task(self.say(text))
+        await asyncio.wait({self.turn_task})
+        await self.go_idle()
+
+    def fixed(self, key: str, fallback: str) -> str:
+        try:
+            from brain import fixed_lines
+            return fixed_lines(self.tenant, self.user, self.speak_lang, self.voice).get(key) or fallback
+        except Exception:
+            return fallback
 
     async def onboard(self, step: str):
         """Voice-guided onboarding: say the line for this permission step (brain.fixed_lines 'onboard_<step>')."""

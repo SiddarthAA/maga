@@ -4,11 +4,14 @@ owns state, steps, approvals, Telegram lines, and the medicine tasks (reminders 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import re
 import secrets
 import time
+from collections import OrderedDict
 
 from core.contracts import Turn
 
@@ -19,6 +22,44 @@ log = logging.getLogger("api.tasks")
 APPROVE_TIMEOUT_S = 300
 APPROVALS: dict[str, asyncio.Future] = {}  # task id -> the son's answer
 TASKS: set[asyncio.Task] = set()
+RUNNING: dict[str, asyncio.Task] = {}      # task id -> its run(); cancelling it cancels brain's stream in her session
+CANCELLED: set[str] = set()
+ACTIVE = ("queued", "running", "needs_approval")
+SCREENS: OrderedDict[str, bytes] = OrderedDict()  # task id -> latest JPEG of her screen (the son watches it)
+SCREEN_MAX_BYTES, SCREEN_TASKS = 200_000, 30
+
+
+def put_screen(tenant: str, user: str, tid: str, jpeg_b64: str):
+    t = get(tid)
+    if not t or (t["tenant"], t["user"]) != (tenant, user) or t["state"] not in ACTIVE:
+        return  # only her own task, only while it runs
+    try:
+        jpeg = base64.b64decode(jpeg_b64, validate=True)
+    except (binascii.Error, ValueError):
+        log.warning("task_screen for %s: not base64", tid)
+        return
+    if len(jpeg) > SCREEN_MAX_BYTES or not jpeg.startswith(b"\xff\xd8"):
+        log.warning("task_screen for %s dropped (%d bytes or not a JPEG)", tid, len(jpeg))
+        return
+    SCREENS[tid] = jpeg
+    SCREENS.move_to_end(tid)
+    while len(SCREENS) > SCREEN_TASKS:
+        SCREENS.popitem(last=False)
+
+
+def cancel(tid: str) -> dict | None:
+    """The son stopped it: brain's stream is cancelled at its next await, she hears a kind line."""
+    t = get(tid)
+    if not t or t["state"] not in ACTIVE:
+        return None
+    CANCELLED.add(tid)
+    step(tid, "You stopped it")
+    t = update(tid, state="cancelled")
+    if (fut := APPROVALS.get(tid)) and not fut.done():
+        fut.set_result(False)
+    if (job := RUNNING.get(tid)) and not job.done():
+        job.cancel()
+    return t
 
 
 def get(tid: str) -> dict | None:
@@ -98,6 +139,7 @@ def create(v, tenant: str, user: str, expert: str, request: str, asker: str) -> 
 
 async def run(v, s, tid: str):
     t = get(tid)
+    RUNNING[tid] = asyncio.current_task()
     try:
         if t["expert"] == "medicine":
             await medicine(v, s, t)
@@ -125,6 +167,8 @@ async def run(v, s, tid: str):
                 step(tid, "No answer in 5 minutes, so Maga stopped.")
             finally:
                 APPROVALS.pop(tid, None)
+            if tid in CANCELLED:
+                return False
             if not ok:
                 declined.append(question)
             update(tid, state="running" if ok else "declined")
@@ -134,14 +178,23 @@ async def run(v, s, tid: str):
                     ts=time.time(), native="", speaker=s.voice)
         update(tid, state="running")
         await s.family_task(f(turn, task, lambda text: step(tid, text), ask_family))
+        if tid in CANCELLED:
+            return
         if declined:
             update(tid, state="declined", result=task.get("result"))
             return
         update(tid, state="done", result=task.get("result") or "Done.")
         tell_son(get(tid), f"Done for {store.who(t['tenant'], t['user'])['name']}: {t['request']}. {_text(task.get('result'))}".strip())
+    except asyncio.CancelledError:
+        if tid not in CANCELLED:
+            raise  # her session went away, not the son
+        s.spawn(s.announce(s.fixed("cancelled", "ठीक है, मैंने रोक दिया।")))
     except Exception as e:
         log.exception("family task %s failed", tid)
-        update(tid, state="failed", error=f"Maga couldn't finish this: {str(e)[:150] or type(e).__name__}.")
+        if tid not in CANCELLED:
+            update(tid, state="failed", error=f"Maga couldn't finish this: {str(e)[:150] or type(e).__name__}.")
+    finally:
+        RUNNING.pop(tid, None)
 
 
 RESULT_WORDS = {"driver": "Driver {}", "car": "car {}", "plate": "car {}", "vehicle": "{}", "trip": "{}", "eta": "arriving in {}",

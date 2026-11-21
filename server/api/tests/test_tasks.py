@@ -135,3 +135,52 @@ def test_banner_titles():
     assert title(t("groceries", "order her usual milk and atta")) == "दूध और आटा"
     assert title(t("groceries", "order her groceries")) == "राशन"
     assert title(t("ride", "book a cab to the temple"), "en-IN") == "Ride to the temple"
+
+
+def test_son_watches_and_cancels_a_task(client, monkeypatch):
+    import asyncio
+    import base64
+    started = {}
+
+    async def run_task(self, turn, task, on_step, ask_family):
+        started["id"] = task["id"]
+        yield "माँ, सिद्धार्थ ने आपके लिए मंदिर की गाड़ी बुक करवाई है।"
+        on_step("Opened Uber")
+        yield stubs.ToolCall(id="u1", name="open_app", args={"package": "com.ubercab"})
+        await asyncio.sleep(30)  # still choosing the ride when the son stops it
+        yield "never said"
+    monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
+    jpeg = b"\xff\xd8\xff\xe0" + b"0" * 100
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        tid = client.post(f"{B}/users/amma/tasks", json={"expert": "ride", "request": "book an auto to the temple"}).json()["task"]
+        frames(ws, lambda k, m: k == "tool")
+        assert client.get(f"/v1/tasks/{tid}/screen").status_code == 404
+        ws.send_json({"type": "task_screen", "task": tid, "jpeg": base64.b64encode(jpeg).decode()})
+        ws.send_json({"type": "task_screen", "task": tid, "jpeg": base64.b64encode(b"\xff\xd8" + b"0" * 300_000).decode()})  # too big
+        ws.send_json({"type": "task_screen", "task": "t-other", "jpeg": base64.b64encode(jpeg).decode()})
+        ws.send_json({"type": "tool_result", "id": "u1", "ok": True, "data": {}})
+        assert until(lambda: client.get(f"/v1/tasks/{tid}/screen").status_code == 200)
+        r = client.get(f"/v1/tasks/{tid}/screen")
+        assert r.content == jpeg and r.headers["content-type"] == "image/jpeg"
+        assert client.post(f"/v1/tasks/{tid}/cancel").json()["state"] == "cancelled"
+        out = frames(ws, lambda k, m: k == "say" and "रोक" in m["text"])  # she hears a kind line
+        out += frames(ws, idle)
+    banner = [m for k, m in out if k == "task"]
+    assert banner and banner[-1]["state"] == "cancelled" and "never said" not in str(out)
+    t = client.get(f"/v1/tasks/{tid}").json()
+    assert t["state"] == "cancelled" and t["steps"][-1]["text"] == "You stopped it"
+    assert client.post(f"/v1/tasks/{tid}/cancel").status_code == 409
+
+
+def test_pushed_screens_reach_the_brain(client, monkeypatch):
+    got = []
+    monkeypatch.setattr(stubs.StubBrain, "on_screen", lambda self, session, screen: got.append((session[:2], screen)), raising=False)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "screen", "app": "com.ubercab", "w": 1080, "h": 2400, "windows": [{"type": "app", "nodes": []}]})
+        ws.send_json({"type": "listen"})
+        frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
+    assert got == [("s-", {"app": "com.ubercab", "w": 1080, "h": 2400, "windows": [{"type": "app", "nodes": []}]})]

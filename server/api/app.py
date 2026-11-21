@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, WebSocket
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from . import proactive, store, stubs, tasks
@@ -687,12 +687,29 @@ def list_tasks(tenant: str, user: str, limit: int = 20):
 
 
 @app.post("/v1/tasks/{tid}/approve")
-def approve_task(tid: str, body: ApproveIn):
+async def approve_task(tid: str, body: ApproveIn):  # async: resolves a future on the loop
     must(tasks.get(tid), "task")
     t = tasks.approve(tid, body.approved)
     if t is None:
         raise HTTPException(409, "this task isn't waiting for approval")
     return _task(t)
+
+
+@app.post("/v1/tasks/{tid}/cancel")
+async def cancel_task(tid: str):  # async: it touches the loop (futures, tasks, her session)
+    must(tasks.get(tid), "task")
+    t = tasks.cancel(tid)
+    if t is None:
+        raise HTTPException(409, "this task isn't running")
+    return _task(t)
+
+
+@app.get("/v1/tasks/{tid}/screen")
+def task_screen(tid: str):
+    must(tasks.get(tid), "task")
+    if tid not in tasks.SCREENS:
+        raise HTTPException(404, "no screen yet")
+    return Response(tasks.SCREENS[tid], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 # --- onboarding: which permission steps her phone has done (frontend reports them) --------------
