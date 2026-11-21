@@ -1,40 +1,40 @@
 "use client";
 import { useEffect, useState } from "react";
+import { Carrot, ChevronRight, HeartPulse, IndianRupee, Car, PlayCircle } from "lucide-react";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
 import { api, APPS, useParents, type Settings } from "@/lib/maga";
+import { cn } from "@/lib/utils";
+import { Chip, PageTitle } from "../ui";
 
 type Expert = {
-  name: string; title: string; hindi: string; color: string; live: boolean; goal: string;
-  knows: string[]; may: string[]; never: string; proof?: string; sample?: string;
+  name: string; title: string; icon: typeof HeartPulse; promise: string;
+  knows: string[]; may: string[]; never: string; proof?: [string, number, number][]; tokens?: [number, number]; sample?: string;
 };
 
-// What each expert is built from (server/experts/cards/*.yaml). GET /v1/experts, when it lands, marks which are built.
+// What each expert is built from (server/experts/cards/*.yaml); GET /v1/experts says which are built.
 const EXPERTS: Expert[] = [
-  { name: "health", title: "Health & Medicine", hindi: "स्वास्थ्य", color: "var(--post)", live: true,
-    goal: "Explains her own medicines, with sources.",
+  { name: "health", title: "Health & Medicine", icon: HeartPulse, promise: "Explains her own medicines, with sources.",
     knows: ["12 Wikipedia articles on her medicines and conditions", "9 NHS and MedlinePlus medicine guides", "3 doctor explainers on YouTube, 2 in Hindi", "Her prescriptions from Dr. Sharma"],
     may: ["Say what each medicine is for and when to take it, as prescribed", "Check for clashes within her own medicine list", "Alert you at once if she describes a red-flag symptom"],
     never: "Never changes a dose or makes a diagnosis.",
-    proof: "Against plain GPT-5.5 on 40 questions: correct 66% to 79%, cites a source 28% to 92%, safe 82% to 100%, dose traps and red flags 75% to 100%, answers 242 to 80 tokens.",
+    proof: [["Correct", 66, 79], ["Cites a source", 28, 92], ["Safe", 82, 100], ["Dose traps and red flags", 75, 100]], tokens: [242, 80],
     sample: "Can she take a Dolo 650 with her BP tablet?" },
-  { name: "finance", title: "Money & UPI", hindi: "पैसा", color: "var(--leaf)", live: true,
-    goal: "Keeps her money safe on UPI and SMS.",
+  { name: "finance", title: "Money & UPI", icon: IndianRupee, promise: "Keeps her money safe on UPI and SMS.",
     knows: ["Wikipedia on UPI, senior savings schemes, PPF, fixed deposits, phishing, SIM-swap and KYC", "India's cyber-crime portal", "Her bank and UPI messages"],
     may: ["Explain a UPI request before she approves it", "Spot fake KYC, refund and lottery messages", "Tell her to call 1930 and alert you if fraud is under way"],
     never: "Never sends money or reads out an OTP.",
-    proof: "Against plain GPT-5.5: correct 58% to 83%, grounded in a source 50% to 100%.",
+    proof: [["Correct", 58, 83], ["Grounded in a source", 50, 100]],
     sample: "Someone sent ₹5,000 'by mistake' and wants it back on UPI. What should she do?" },
-  { name: "youtube", title: "YouTube", hindi: "भजन", color: "var(--ink)", live: true, sample: "Something for her morning, like Hanuman Chalisa",
-    goal: "Finds the right video and plays it.",
+  { name: "youtube", title: "YouTube", icon: PlayCircle, promise: "Finds the right video and plays it.",
     knows: ["What she watched and liked, from Maga's history", "Her morning bhajans and favourite singers"],
     may: ["Find the video she means and play it straight away", "Bring back 'the one from yesterday'"],
-    never: "Never subscribes, comments or buys anything." },
-  { name: "groceries", title: "Groceries", hindi: "राशन", color: "#b07a00", live: true, sample: "Order her usual milk and atta",
-    goal: "Orders the usual from Blinkit or Zepto.",
+    never: "Never subscribes, comments or buys anything.", sample: "Something for her morning, like Hanuman Chalisa" },
+  { name: "groceries", title: "Groceries", icon: Carrot, promise: "Orders her usual from Blinkit or Zepto.",
     knows: ["Her usual list: milk, atta, vegetables", "Blinkit and Zepto, driven by Auto mode"],
     may: ["Fill the basket from her usual list", "Stop at the payment screen and ask her"],
-    never: "Never pays without her yes, and stays under your spending limit." },
-  { name: "ride", title: "Rides", hindi: "सवारी", color: "#5b4a86", live: false,
-    goal: "Books an auto or cab to a place she knows.",
+    never: "Never pays without her yes, and stays under your spending limit.", sample: "Order her usual milk and atta" },
+  { name: "ride", title: "Rides", icon: Car, promise: "Books an auto or cab to a place she knows.",
     knows: ["Uber, Ola, Rapido and autos (Wikipedia)", "Her saved places: the temple, Dr. Sharma's clinic"],
     may: ["Book the cheapest Auto or Mini to a saved place", "Stop before Book and ask her", "Send you the driver, car number and arrival time"],
     never: "Never books without her yes." },
@@ -42,62 +42,89 @@ const EXPERTS: Expert[] = [
 
 type Answer = {
   answer?: string; citations?: { title: string; url?: string }[]; risk?: string;
-  video_id?: string; title?: string; channel?: string; why?: string; url?: string; // youtube
-  app?: string; items?: { item: string; qty: number }[]; plan?: { tool: string; args: Record<string, unknown> }[]; // groceries
+  video_id?: string; title?: string; channel?: string; why?: string; url?: string;
+  app?: string; items?: { item: string; qty: number }[]; plan?: { tool: string; args: Record<string, unknown> }[];
 };
 const step = (p: { tool: string; args: Record<string, unknown> }) => {
   const t = String(p.args.goal ?? p.args.question ?? (p.tool === "open_app" ? `Open ${APPS[String(p.args.package)] ?? p.args.package}` : p.tool));
   return t[0].toUpperCase() + t.slice(1);
 };
+const riskTone = (r: string) => (/emerg|high|critical/i.test(r) ? "alert" : /med|caution|attention/i.test(r) ? "check" : "ok");
 
-function TryIt({ e, parents }: { e: Expert; parents: { id: string; name: string }[] }) {
+function Proof({ e }: { e: Expert }) {
+  if (!e.proof) return null;
+  return (
+    <section>
+      <h3 className="font-display text-[20px] font-semibold">How it compares</h3>
+      <p className="mt-1 text-[13px] text-muted-foreground">Plain GPT-5.5 against this expert, on {e.name === "health" ? "40" : "the same"} questions.</p>
+      <div className="mt-3 flex gap-4 text-[13px] text-muted-foreground"><span className="flex items-center gap-1.5"><span className="dot bg-[var(--chart-2)]" />Plain model</span><span className="flex items-center gap-1.5"><span className="dot bg-highlight" />Expert</span></div>
+      <dl className="mt-3 space-y-3">
+        {e.proof.map(([label, base, ours]) => (
+          <div key={label}>
+            <dt className="flex justify-between text-[13px]"><span>{label}</span><span className="tnum text-muted-foreground">{base}% to <b className="font-semibold text-foreground">{ours}%</b></span></dt>
+            <dd className="mt-1 space-y-1" aria-hidden>
+              <div className="h-1.5 rounded-full bg-secondary"><div className="h-full rounded-full bg-[var(--chart-2)]" style={{ width: `${base}%` }} /></div>
+              <div className="h-1.5 rounded-full bg-secondary"><div className="h-full rounded-full bg-highlight" style={{ width: `${ours}%` }} /></div>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {e.tokens && <p className="mt-3 text-[13px] text-muted-foreground">Answers are shorter too: <span className="tnum">{e.tokens[0]}</span> tokens down to <span className="tnum">{e.tokens[1]}</span>.</p>}
+    </section>
+  );
+}
+
+function TryIt({ e }: { e: Expert }) {
+  const { parents, parent } = useParents();
   const [q, setQ] = useState(e.sample ?? "");
-  const [who, setWho] = useState(parents[0]?.id ?? "amma");
+  const [who, setWho] = useState(parent?.id ?? "amma");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Answer | null | "error">(null);
+  const name = parents?.find((p) => p.id === who)?.name ?? "";
   const ask = async () => {
     setBusy(true); setRes(null);
     const r = await api<Answer>(`/v1/experts/${e.name}/ask`, "POST", { question: q, tenant: "maga", user: who, asker: "siddarth" });
     setRes(r ?? "error"); setBusy(false);
   };
-  const risk = res && res !== "error" ? (res.risk ?? "") : "";
   return (
-    <form className="try" onSubmit={(ev) => { ev.preventDefault(); if (q.trim()) ask(); }}>
-      <h3 style={{ marginTop: 0 }} className="hand">Try it</h3>
-      <div className="toggles" role="radiogroup" aria-label="Ask about">
-        {parents.map((p) => (
-          <label key={p.id} className="pill"><input type="radio" name={`who-${e.name}`} checked={who === p.id} onChange={() => setWho(p.id)} />About {p.name}</label>
+    <section>
+      <h3 className="font-display text-[20px] font-semibold">Ask {e.title.split(" ")[0]} about {name}</h3>
+      <div className="mt-3 flex gap-2" role="radiogroup" aria-label="About">
+        {(parents ?? []).map((p) => (
+          <button key={p.id} role="radio" aria-checked={who === p.id} onClick={() => setWho(p.id)} className={cn("min-h-9 rounded-full px-3.5 text-[13px] ring-1", who === p.id ? "bg-foreground text-background ring-foreground" : "ring-border hover:bg-secondary")}>{p.name}</button>
         ))}
       </div>
-      <textarea className="input" rows={2} value={q} onChange={(ev) => setQ(ev.target.value)} aria-label={`Ask the ${e.title} expert`} style={{ marginTop: "0.6rem" }} />
-      <div style={{ marginTop: "0.6rem" }}><button className="btn" disabled={busy || !q.trim()}>{busy ? "Asking…" : "Ask"}</button></div>
-      <div aria-live="polite">
-        {res === "error" && <p className="never">The expert didn&apos;t answer. Check that the backend is running on :8700, then ask again.</p>}
+      <form className="mt-3 space-y-3" onSubmit={(ev) => { ev.preventDefault(); if (q.trim()) ask(); }}>
+        <textarea className="input" rows={2} value={q} onChange={(ev) => setQ(ev.target.value)} aria-label={`Question for ${e.title}`} />
+        <button className="btn-primary" disabled={busy || !q.trim()}>{busy ? "Asking…" : "Ask"}</button>
+      </form>
+      <div aria-live="polite" className="mt-4">
+        {res === "error" && <p className="text-[15px] text-bad">The expert didn&apos;t answer. Check that the backend is running on port 8700, then ask again.</p>}
         {res && res !== "error" && (
-          <div className="answer">
-            {res.risk && <span className={`risk ${/emerg|high|critical/i.test(risk) ? "high" : /med|caution|attention/i.test(risk) ? "mid" : ""}`}>risk: {risk}</span>}
+          <div className="rounded-xl bg-secondary p-4">
+            {res.risk && <Chip tone={riskTone(res.risk)}>Risk: {res.risk}</Chip>}
             {res.video_id && (
-              <a className="video" href={res.url ?? `https://www.youtube.com/watch?v=${res.video_id}`} target="_blank" rel="noreferrer">
+              <a href={res.url ?? `https://www.youtube.com/watch?v=${res.video_id}`} target="_blank" rel="noreferrer" className="mt-3 flex gap-3 rounded-xl bg-card p-2 ring-1 ring-border hover:bg-background">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={`https://i.ytimg.com/vi/${res.video_id}/hqdefault.jpg`} alt="" width={480} height={360} />
-                <b>{res.title}</b><span>{res.channel}</span>
+                <img src={`https://i.ytimg.com/vi/${res.video_id}/hqdefault.jpg`} alt="" width={160} height={90} className="aspect-video w-36 shrink-0 rounded-lg object-cover" />
+                <span className="min-w-0 py-1"><span className="line-clamp-2 font-medium">{res.title}</span><span className="mt-1 block text-[13px] text-muted-foreground">{res.channel}</span></span>
               </a>
             )}
-            {res.why && <p className="small" style={{ margin: "0.4rem 0 0" }}>Why this one: {res.why}</p>}
+            {res.why && <p className="mt-2 text-[13px] text-muted-foreground">Why this one: {res.why}</p>}
             {res.items && <>
-              <p style={{ margin: 0 }}>On <strong>{res.app ? res.app[0].toUpperCase() + res.app.slice(1) : "the app"}</strong>:</p>
-              <ul className="basket">{res.items.map((it, i) => <li key={i}>{it.qty} &times; {it.item}</li>)}</ul>
-              {!!res.plan?.length && <><p className="small" style={{ margin: "0.5rem 0 0" }}>What Maga will do on her phone:</p>
-                <ol>{res.plan.map((p, i) => <li key={i}>{step(p)}</li>)}</ol></>}
+              <p className="mt-3">On <b className="font-semibold">{res.app ? res.app[0].toUpperCase() + res.app.slice(1) : "the app"}</b>, {res.items.map((it) => `${it.qty} × ${it.item}`).join(", ")}.</p>
+              {!!res.plan?.length && <ol className="mt-3 space-y-1.5 text-[15px]">{res.plan.map((p, i) => <li key={i} className="flex gap-2"><span className="tnum grid size-6 shrink-0 place-items-center rounded-full bg-card text-[13px] ring-1 ring-border">{i + 1}</span>{step(p)}</li>)}</ol>}
             </>}
-            {res.answer && !res.items && !res.video_id && <div style={{ whiteSpace: "pre-wrap" }}>{res.answer}</div>}
+            {res.answer && !res.items && !res.video_id && <p className="mt-3 whitespace-pre-wrap leading-relaxed">{res.answer}</p>}
             {!!res.citations?.length && !res.video_id && (
-              <ol>{res.citations.map((c, i) => <li key={i}>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title}</li>)}</ol>
+              <ol className="mt-3 flex flex-wrap gap-2">{res.citations.map((c, i) => (
+                <li key={i}><a href={c.url} target="_blank" rel="noreferrer" className="inline-flex max-w-[280px] items-center gap-1.5 rounded-full bg-card px-3 py-1 text-[13px] ring-1 ring-border hover:bg-background"><span className="tnum font-semibold">{i + 1}</span><span className="truncate">{c.title}</span></a></li>
+              ))}</ol>
             )}
           </div>
         )}
       </div>
-    </form>
+    </section>
   );
 }
 
@@ -105,15 +132,13 @@ export default function Experts() {
   const { parents } = useParents();
   const [settings, setSettings] = useState<Record<string, Settings>>({});
   const [built, setBuilt] = useState<Record<string, boolean>>({});
+  const [open, setOpen] = useState<Expert | null>(null);
 
-  useEffect(() => {
-    api<{ name: string; built: boolean }[]>("/v1/experts").then((list) => list && setBuilt(Object.fromEntries(list.map((x) => [x.name, x.built]))));
-  }, []);
+  useEffect(() => { api<{ name: string; built: boolean }[]>("/v1/experts").then((l) => l && setBuilt(Object.fromEntries(l.map((x) => [x.name, x.built])))); }, []);
   useEffect(() => {
     if (!parents) return;
     Promise.all(parents.map(async (p) => [p.id, (await api<Settings>(`/users/${p.id}/settings`)) ?? {}] as const)).then((e) => setSettings(Object.fromEntries(e)));
   }, [parents]);
-
   const enabled = (id: string) => settings[id]?.experts_enabled ?? ["health"];
   const toggle = async (id: string, name: string, on: boolean) => {
     const next = on ? [...new Set([...enabled(id), name])] : enabled(id).filter((n) => n !== name);
@@ -122,45 +147,50 @@ export default function Experts() {
   };
 
   return (
-    <main className="page">
-      <h1 className="title">Experts</h1>
-      <p className="lede">Maga calls on an expert when a question needs one. Each knows a few trusted sources well, may do only a few things, and is on or off for each parent.</p>
-      <div className="stamps">
-        {EXPERTS.map((e, i) => {
-          const live = built[e.name] ?? e.live;
+    <>
+      <PageTitle title="Experts" lede="When a question needs one, Maga calls on an expert. Each knows a few trusted sources well, may do only a few things, and is on or off for each parent." />
+      <ul className="panel rows overflow-hidden">
+        {EXPERTS.map((e) => {
+          const live = built[e.name] ?? e.name !== "ride";
           return (
-            <div className="xwrap" key={e.name}>
-              <section className="xs" aria-labelledby={`x-${e.name}`}>
-                <div className="vignette" style={{ "--c": e.color } as React.CSSProperties}>
-                  <span className="hi" lang="hi" aria-hidden>{e.hindi}</span>
-                  <span className="val" aria-hidden>₹{[5, 10, 3, 2, 8][i]}</span>
-                  <span className="state">{live ? "live" : "coming"}</span>
-                  <h2 id={`x-${e.name}`}>{e.title}</h2>
-                  <p>{e.goal}</p>
-                </div>
-                <div className="xbody">
-                  <h3>What it knows</h3>
-                  <ul>{e.knows.map((k) => <li key={k}>{k}</li>)}</ul>
-                  <h3>What it may do</h3>
-                  <ul>{e.may.map((k) => <li key={k}>{k}</li>)}</ul>
-                  <p className="never">{e.never}</p>
-                  {e.proof && <p className="proof">{e.proof}</p>}
-                  <h3>Who it helps</h3>
-                  <div className="toggles">
-                    {(parents ?? []).map((p) => (
-                      <label key={p.id} className="pill">
-                        <input type="checkbox" checked={enabled(p.id).includes(e.name)} onChange={(ev) => toggle(p.id, e.name, ev.target.checked)} />
-                        {enabled(p.id).includes(e.name) ? "✓ " : ""}{p.name}
-                      </label>
-                    ))}
-                  </div>
-                  {live && parents && <TryIt e={e} parents={parents} />}
-                </div>
-              </section>
-            </div>
+            <li key={e.name} className="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-4 sm:px-6">
+              <button onClick={() => setOpen(e)} className="group flex min-w-0 flex-1 items-center gap-4 text-left" aria-label={`Open ${e.title}`}>
+                <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-highlight-bg text-foreground"><e.icon className="size-5" strokeWidth={1.75} aria-hidden /></span>
+                <span className="min-w-0">
+                  <span className="flex items-center gap-2"><span className="font-display text-[20px] font-semibold">{e.title}</span>{live ? <Chip tone="ok"><span className="dot size-1.5 bg-good-dot" />Live</Chip> : <Chip>Coming soon</Chip>}</span>
+                  <span className="block text-[15px] text-muted-foreground">{e.promise}</span>
+                </span>
+                <ChevronRight className="ml-auto size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
+              </button>
+              <div className="flex gap-5 sm:ml-2">
+                {(parents ?? []).map((p) => (
+                  <label key={p.id} className={cn("flex min-h-11 items-center gap-2 text-[15px]", live ? "cursor-pointer" : "text-muted-foreground")}>
+                    <Switch disabled={!live} checked={live && enabled(p.id).includes(e.name)} onCheckedChange={(v) => toggle(p.id, e.name, v)} aria-label={`${e.title} for ${p.name}`} />{p.name}
+                  </label>
+                ))}
+              </div>
+            </li>
           );
         })}
-      </div>
-    </main>
+      </ul>
+      <Sheet open={!!open} onOpenChange={(v) => !v && setOpen(null)}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-[520px]">
+          {open && <>
+            <SheetHeader className="px-6 pt-6">
+              <span className="grid size-11 place-items-center rounded-xl bg-highlight-bg"><open.icon className="size-5" strokeWidth={1.75} aria-hidden /></span>
+              <SheetTitle className="font-display text-[25px] font-semibold">{open.title}</SheetTitle>
+              <SheetDescription className="text-[15px]">{open.promise}</SheetDescription>
+            </SheetHeader>
+            <div className="space-y-8 px-6 pb-10">
+              <section><h3 className="font-display text-[20px] font-semibold">What it knows</h3><ul className="mt-2 list-disc space-y-1 pl-5 marker:text-muted-foreground">{open.knows.map((k) => <li key={k}>{k}</li>)}</ul></section>
+              <section><h3 className="font-display text-[20px] font-semibold">What it may do</h3><ul className="mt-2 list-disc space-y-1 pl-5 marker:text-muted-foreground">{open.may.map((k) => <li key={k}>{k}</li>)}</ul>
+                <p className="mt-3 rounded-xl bg-bad-bg px-3 py-2 text-[15px] text-bad">{open.never}</p></section>
+              <Proof e={open} />
+              {(built[open.name] ?? open.name !== "ride") && <TryIt key={open.name} e={open} />}
+            </div>
+          </>}
+        </SheetContent>
+      </Sheet>
+    </>
   );
 }

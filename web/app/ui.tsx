@@ -1,64 +1,123 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { hindiName, type Parent } from "@/lib/maga";
+import { useEffect, useState, type ReactNode } from "react";
+import { Bell, BookHeart, House, MessagesSquare, Pill, QrCode, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger, useSidebar,
+} from "@/components/ui/sidebar";
+import { cn } from "@/lib/utils";
+import { STATUS_WORDS, hindiName, useParents, type Parent, type Status } from "@/lib/maga";
 
-const PAGES = [
-  ["/", "Letters"], ["/setup", "Set up a parent"], ["/care", "Care settings"],
-  ["/experts", "Experts"], ["/memory", "What Maga knows"], ["/history", "History"],
+const NAV = [
+  ["/", "Today", House], ["/conversations", "Conversations", MessagesSquare], ["/medicines", "Medicines", Pill],
+  ["/experts", "Experts", Sparkles], ["/memory", "What Maga knows", BookHeart], ["/history", "Alerts and letters", Bell],
+  ["/setup", "Set up a parent", QrCode], ["/settings", "Settings", SlidersHorizontal],
 ] as const;
 
-export function Nav() {
+export const STATUS_DOT: Record<Status, string> = { ok: "bg-good-dot", check: "bg-highlight", alert: "bg-bad" };
+
+export function ParentAvatar({ p, className }: { p: Parent; className?: string }) {
+  return (
+    <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-full bg-secondary font-heading text-[15px] text-foreground ring-1 ring-border", className)}>
+      {hindiName(p).slice(0, 2)}
+    </span>
+  );
+}
+
+export function AppSidebar() {
   const path = usePathname();
+  const { parents, parent, setCurrent, status } = useParents();
+  const { setOpenMobile } = useSidebar();
   return (
-    <nav className="nav" aria-label="Pages">
-      {PAGES.map(([href, label]) => (
-        <Link key={href} href={href} aria-current={path === href ? "page" : undefined}>{label}</Link>
-      ))}
-    </nav>
+    <Sidebar>
+      <SidebarHeader className="px-4 pb-2 pt-5">
+        <Link href="/" className="flex items-baseline gap-2" onClick={() => setOpenMobile(false)}>
+          <span className="font-display text-[25px] font-semibold leading-none">Maga</span>
+          <span className="text-[13px] text-muted-foreground">for family</span>
+        </Link>
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupLabel className="text-[13px] font-normal text-muted-foreground">Looking after</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu className="gap-1">
+              {(parents ?? []).map((p) => (
+                <SidebarMenuItem key={p.id}>
+                  <SidebarMenuButton size="lg" isActive={p.id === parent?.id} onClick={() => setCurrent(p.id)} className="h-auto rounded-xl py-2 data-active:bg-card data-active:ring-1 data-active:ring-border">
+                    <ParentAvatar p={p} />
+                    <span className="flex min-w-0 flex-col leading-tight">
+                      <span className="font-medium">{p.name}</span>
+                      <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                        <span className={cn("dot size-1.5", STATUS_DOT[status[p.id] ?? "ok"])} />
+                        {status[p.id] ? STATUS_WORDS[status[p.id]] : "Checking…"}
+                      </span>
+                    </span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {NAV.map(([href, label, Icon]) => (
+                <SidebarMenuItem key={href}>
+                  <SidebarMenuButton isActive={path === href} render={<Link href={href} onClick={() => setOpenMobile(false)} />} className="rounded-lg text-[15px] data-active:font-medium">
+                    <Icon className="size-4" strokeWidth={1.75} />
+                    <span>{label}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+    </Sidebar>
   );
 }
 
-export function Stamp({ parent, big }: { parent: Parent; big?: boolean }) {
-  return <span className={`stamp${big ? " big" : ""}`} aria-hidden><i lang="hi">{hindiName(parent)}</i></span>;
-}
-
-/** A round postmark: place and date, with wavy cancellation lines. */
-export function Postmark({ place, date }: { place: string; date: string }) {
+export function TopBar() {
+  const [today, setToday] = useState("");
+  useEffect(() => setToday(new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" })), []);
   return (
-    <svg className="postmark" viewBox="0 0 220 120" aria-hidden>
-      <g fill="none" stroke="var(--ink)" strokeWidth="2.2">
-        <circle cx="60" cy="60" r="50" />
-        <circle cx="60" cy="60" r="38" />
-        {[34, 50, 66, 82].map((y) => (
-          <path key={y} d={`M118 ${y} q12 -8 24 0 t24 0 t24 0 t24 0`} />
-        ))}
-      </g>
-      <defs><path id="pm-arc" d="M22 60 a38 38 0 0 1 76 0" /><path id="pm-arc2" d="M18 64 a42 42 0 0 0 84 0" /></defs>
-      <text fontSize="11" fill="var(--ink)" letterSpacing="2" fontFamily="var(--font-literata)">
-        <textPath href="#pm-arc" startOffset="50%" textAnchor="middle">{place.toUpperCase()}</textPath>
-      </text>
-      <text fontSize="10" fill="var(--ink)" letterSpacing="2" fontFamily="var(--font-literata)">
-        <textPath href="#pm-arc2" startOffset="50%" textAnchor="middle">MAGA POST</textPath>
-      </text>
-      <text x="60" y="65" fontSize="13" fill="var(--ink)" textAnchor="middle" fontFamily="var(--font-literata)" fontWeight="600">{date}</text>
-    </svg>
+    <header className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-4 pt-4 sm:px-8 sm:pt-6">
+      <SidebarTrigger className="-ml-1 md:hidden" aria-label="Open menu" />
+      <span className="ml-auto min-h-5 text-[13px] text-muted-foreground">{today && `${today}, at home`}</span>
+    </header>
   );
 }
 
-/** One envelope per parent; picking one opens their page. */
-export function Envelopes({ parents, current, onPick, notes }: {
-  parents: Parent[]; current?: string; onPick: (id: string) => void; notes?: Record<string, { text: string; warn?: boolean }>;
-}) {
+export function PageTitle({ title, lede, children }: { title: string; lede?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="envelopes" role="tablist" aria-label="Parent">
-      {parents.map((p) => (
-        <button key={p.id} role="tab" type="button" className="env" aria-selected={p.id === current} onClick={() => onPick(p.id)}>
-          <Stamp parent={p} />
-          <span className="to">
-            <b>To {p.name}</b>
-            <span>{notes?.[p.id] ? <><i className={`dot${notes[p.id].warn ? " warn" : ""}`} aria-hidden />{notes[p.id].text}</> : "at home"}</span>
-          </span>
+    <div className="mb-8 mt-4 flex flex-wrap items-end justify-between gap-4">
+      <div className="max-w-[640px]">
+        <h1 className="font-display text-[31px] font-semibold leading-tight sm:text-[39px]">{title}</h1>
+        {lede && <p className="mt-2 text-[15px] text-muted-foreground">{lede}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+const CHIP = {
+  ok: "bg-good-bg text-good", check: "bg-warn-bg text-warn", alert: "bg-bad-bg text-bad", quiet: "bg-secondary text-muted-foreground",
+} as const;
+export function Chip({ tone = "quiet", children, className }: { tone?: keyof typeof CHIP; children: ReactNode; className?: string }) {
+  return <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[13px] font-medium", CHIP[tone], className)}>{children}</span>;
+}
+
+/** A parent picker inline on pages (the sidebar has one too; on phones it's tucked away). */
+export function ParentTabs() {
+  const { parents, parent, setCurrent } = useParents();
+  return (
+    <div role="tablist" aria-label="Parent" className="inline-flex rounded-full bg-secondary p-1">
+      {(parents ?? []).map((p) => (
+        <button key={p.id} role="tab" aria-selected={p.id === parent?.id} onClick={() => setCurrent(p.id)}
+          className={cn("min-h-9 rounded-full px-4 text-[15px] transition-colors", p.id === parent?.id ? "bg-card font-medium shadow-[0_1px_2px_rgba(31,37,71,.08)] ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}>
+          {p.name}
         </button>
       ))}
     </div>

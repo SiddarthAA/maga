@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
+// Client helpers: the backend proxy, shared parent state, and the day model behind Today.
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 export const TENANT = "maga";
 const T = `/api/v1/tenants/${TENANT}`;
@@ -25,21 +26,71 @@ export type Dose = { medication: string; status: "taken" | "missed"; ts: number;
 export type Alert = { id: number; user: string; severity: "info" | "attention" | "critical"; text: string; ts: number; acked: number };
 export type Settings = { mode?: string; allowed_apps?: string[]; spend_limit?: number; experts_enabled?: string[]; voice?: string; address?: string; pronoun?: string };
 
-/** The family's parents, plus which one is open (remembered per browser). */
-export function useParents() {
+export type Memory = { id: string; kind: string; text: string; ts: number; source?: string };
+export type Status = "ok" | "check" | "alert";
+type Ctx = { parents: Parent[] | null; parent?: Parent; setCurrent: (id: string) => void; status: Record<string, Status> };
+const ParentCtx = createContext<Ctx>({ parents: null, setCurrent: () => {}, status: {} });
+
+/** The family's parents, which one is open (remembered per browser), and a status per parent for the switcher. */
+export function ParentProvider({ children }: { children: ReactNode }) {
   const [parents, setParents] = useState<Parent[] | null>(null);
   const [current, setCurrentState] = useState<string>("amma");
+  const [status, setStatus] = useState<Record<string, Status>>({});
   useEffect(() => {
     try { const saved = localStorage.getItem("maga.parent"); if (saved) setCurrentState(saved); } catch {}
     api<Parent[]>("/users?role=elder").then((p) => setParents(p ?? []));
   }, []);
+  useEffect(() => {
+    if (!parents?.length) return;
+    const { midnight } = istNow();
+    Promise.all(parents.map(async (p) => {
+      const d = await loadDay(p.id, midnight);
+      return [p.id, dayStatus(d)] as const;
+    })).then((e) => setStatus(Object.fromEntries(e)));
+  }, [parents]);
   const setCurrent = (id: string) => {
     setCurrentState(id);
     try { localStorage.setItem("maga.parent", id); } catch {}
   };
   const parent = parents?.find((p) => p.id === current) ?? parents?.[0];
-  return { parents, parent, setCurrent };
+  return <ParentCtx.Provider value={{ parents, parent, setCurrent, status }}>{children}</ParentCtx.Provider>;
 }
+export const useParents = () => useContext(ParentCtx);
+
+/** Everything Today needs about one parent's day. */
+export type Day = { meds: Med[]; doses: Dose[]; alerts: Alert[]; memories: Memory[]; settings: Settings };
+export async function loadDay(user: string, since: number): Promise<Day> {
+  const [meds, doses, alerts, memories, settings] = await Promise.all([
+    api<Row<Med>[]>(`/users/${user}/profile/medications`), api<Dose[]>(`/users/${user}/doses?since=${since}`),
+    api<Alert[]>(`/alerts?since=${since}&user=${user}`), api<Memory[]>(`/users/${user}/memory?limit=80`),
+    api<Settings>(`/users/${user}/settings`),
+  ]);
+  return {
+    meds: (meds ?? []).map((r) => r.data), doses: doses ?? [], alerts: (alerts ?? []).filter((a) => a.user === user),
+    memories: (Array.isArray(memories) ? memories : []).filter((m) => m.ts >= since), settings: settings ?? {},
+  };
+}
+export type Slot = { med: Med; time: string; status: "taken" | "missed" | "due" | "unmarked"; ts?: number };
+/** Each prescribed time today, matched with what the dose log says happened. */
+export function slots(day: Day, now = istNow().minutes): Slot[] {
+  const out: Slot[] = [];
+  for (const med of day.meds) {
+    const events = day.doses.filter((d) => d.medication.toLowerCase().startsWith(med.name.toLowerCase())).sort((a, b) => a.ts - b.ts);
+    [...med.times].sort().forEach((time, i) => {
+      const e = events[i];
+      out.push(e ? { med, time, status: e.status, ts: e.ts } : { med, time, status: hhmm(time) > now ? "due" : "unmarked" });
+    });
+  }
+  return out.sort((a, b) => hhmm(a.time) - hhmm(b.time));
+}
+export const isScam = (a: Alert) => /scam|fraud|suspicious|kyc|otp|lottery/i.test(a.text);
+export function dayStatus(d: Day): Status {
+  const s = slots(d);
+  if (s.some((x) => x.status === "missed") || d.alerts.some((a) => a.severity === "critical")) return "alert";
+  if (s.some((x) => x.status === "unmarked") || d.alerts.some((a) => a.severity === "attention" && !a.acked)) return "check";
+  return "ok";
+}
+export const STATUS_WORDS: Record<Status, string> = { ok: "Doing well", check: "One thing to check", alert: "Needs you" };
 
 /** Her name in Devanagari, if the family gave one (for the stamp). */
 export const hindiName = (p: Parent) => p.aliases.filter((a) => /[\u0900-\u097F]/.test(a)).sort((a, b) => b.length - a.length)[0] ?? p.name;
@@ -47,6 +98,7 @@ export const pronoun = (p: Parent, s?: Settings) => (s?.pronoun === "his" || p.i
 
 // Home is in India: every time on these pages is shown in IST.
 const IST = "Asia/Kolkata";
+export const clockOf = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
 export const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString("en-IN", { timeZone: IST, hour: "numeric", minute: "2-digit" }).replace(/\s?(am|pm)/i, (m) => " " + m.trim().toUpperCase());
 export const dayName = (ts: number) => new Date(ts * 1000).toLocaleDateString("en-IN", { timeZone: IST, weekday: "long", day: "numeric", month: "long" });
 export function istNow() {

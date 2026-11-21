@@ -1,135 +1,203 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, clock, dayName, hhmm, istNow, pronoun, timeWords, useParents, type Alert, type Dose, type Med, type Parent, type Row, type Settings } from "@/lib/maga";
-import { Envelopes, Postmark, Stamp } from "./ui";
+import { Check, MessageCircle, Music, Phone, Pill, ShieldAlert, TriangleAlert, X } from "lucide-react";
+import { api, clock, clockOf, dayStatus, hhmm, isScam, istNow, loadDay, pronoun, slots, useParents, type Alert, type Day, type Memory, type Parent, type Slot } from "@/lib/maga";
+import { cn } from "@/lib/utils";
+import { Chip } from "./ui";
 
-type Routine = { title: string; kind: string; schedule: string; details: string };
-type Day = { meds: Med[]; doses: Dose[]; alerts: Alert[]; routines: Routine[]; settings: Settings; summary?: string };
-type Slot = { med: Med; time: string; status: "taken" | "missed" | "due" | "unmarked"; ts?: number };
+// The sun path: 5 AM at the left horizon, 11 PM at the right.
+const START = 5 * 60, END = 23 * 60, W = 1000, H = 250, CX = 500, BASE = 225, RX = 440, RY = 190;
+const at = (min: number) => {
+  const f = Math.min(1, Math.max(0, (min - START) / (END - START)));
+  const t = Math.PI * (1 - f);
+  return { x: CX + RX * Math.cos(t), y: BASE - RY * Math.sin(t) };
+};
+const minOf = (ts: number) => { const d = new Date(ts * 1000 + 5.5 * 3600 * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 
-const isScam = (a: Alert) => /scam|fraud|suspicious|kyc|otp|lottery/i.test(a.text);
+type Mark = { min: number; kind: "taken" | "due" | "missed" | "unmarked" | "music" | "call" | "scam" | "talk"; label: string };
+const memKind = (m: Memory): Mark["kind"] | null =>
+  m.kind === "episode" ? "talk" : m.kind !== "event" ? null : /youtube|bhajan|video|chalisa|play/i.test(m.text) ? "music" : /call|phone/i.test(m.text) ? "call" : "talk";
 
-/** Each prescribed time today, matched with what the dose log says happened. */
-function slots(day: Day, now: number): Slot[] {
-  const out: Slot[] = [];
-  for (const med of day.meds) {
-    const events = day.doses.filter((d) => d.medication.toLowerCase().startsWith(med.name.toLowerCase())).sort((a, b) => a.ts - b.ts);
-    [...med.times].sort().forEach((time, i) => {
-      const e = events[i];
-      out.push(e ? { med, time, status: e.status, ts: e.ts } : { med, time, status: hhmm(time) > now ? "due" : "unmarked" });
-    });
-  }
-  return out.sort((a, b) => hhmm(a.time) - hhmm(b.time));
+function marks(day: Day, s: Slot[]): Mark[] {
+  const out: Mark[] = s.map((x) => ({
+    min: x.ts ? minOf(x.ts) : hhmm(x.time), kind: x.status,
+    label: `${x.med.name} ${x.status === "taken" ? `taken at ${clock(x.ts!)}` : x.status === "due" ? `due at ${clockOf(x.time)}` : x.status === "missed" ? `missed at ${clockOf(x.time)}` : `not marked yet (${clockOf(x.time)})`}`,
+  }));
+  day.alerts.filter(isScam).forEach((a) => out.push({ min: minOf(a.ts), kind: "scam", label: `Scam message blocked at ${clock(a.ts)}` }));
+  day.memories.forEach((m) => { const k = memKind(m); if (k) out.push({ min: minOf(m.ts), kind: k, label: `${clock(m.ts)}: ${m.text.split("\n")[0].slice(0, 90)}` }); });
+  // keep markers from piling up: one per kind per 20 minutes
+  return out.filter((m, i) => !out.slice(0, i).some((o) => o.kind === m.kind && Math.abs(o.min - m.min) < 20));
 }
 
-function Letter({ p, day }: { p: Parent; day: Day }) {
-  const { her, she, She, him, Her } = pronoun(p, day.settings);
-  const now = istNow();
-  const s = slots(day, now.minutes);
-  const scams = day.alerts.filter(isScam);
-  const urgent = day.alerts.filter((a) => a.severity === "critical" && !isScam(a));
-  const routines = day.routines.filter((r) => /daily|every day/i.test(r.schedule) || r.schedule.toLowerCase().includes(now.weekday.toLowerCase()));
-  const label = (m: Med) => <><strong>{m.name}</strong> ({m.dose}{m.purpose ? `, for ${m.purpose}` : ""})</>;
-  const taken = s.filter((x) => x.status === "taken");
-  const due = s.filter((x) => x.status === "due");
-  const open = s.filter((x) => x.status === "unmarked");
-  const missed = s.filter((x) => x.status === "missed");
+const MARK_STYLE: Record<Mark["kind"], string> = {
+  taken: "bg-good-dot text-white", missed: "bg-bad text-white", due: "bg-card text-foreground ring-2 ring-highlight",
+  unmarked: "bg-card text-warn ring-2 ring-dashed ring-highlight", music: "bg-card text-foreground ring-1 ring-border",
+  call: "bg-card text-foreground ring-1 ring-border", scam: "bg-bad-bg text-bad ring-1 ring-bad/40", talk: "bg-card text-muted-foreground ring-1 ring-border",
+};
+const MARK_ICON = { taken: Check, missed: X, due: Pill, unmarked: Pill, music: Music, call: Phone, scam: ShieldAlert, talk: MessageCircle };
 
+function DayArc({ day, s }: { day: Day; s: Slot[] }) {
+  const now = istNow().minutes;
+  const n = at(now);
+  const ms = marks(day, s);
   return (
-    <article className="letter arrive" key={p.id} aria-label={`Today's letter about ${p.name}`}>
-      <Stamp parent={p} big />
-      <Postmark place={p.household === "home" ? "Home" : p.household} date={new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "2-digit" }).toUpperCase()} />
-      <div className="sheet">
-        <div className="ruled">
-          <p className="dateline">{dayName(Date.now() / 1000)}, at home</p>
-          <p className="salute">Dear Siddarth,</p>
-          {s.length === 0 && <p>I don&apos;t have any of {p.name}&apos;s medicines yet. Add them on <a href="/memory">What Maga knows</a> and I&apos;ll remind {him} at the right times.</p>}
-          {taken.length > 0 && (
-            <p>{p.name} took {her} {taken.map((x, i) => <span key={x.med.name + x.time}>{i > 0 && (i === taken.length - 1 ? " and " : ", ")}{label(x.med)} at {clock(x.ts!)}{x.med.food ? `, ${x.med.food}` : ""}</span>)}.{" "}
-              {due.length === 0 && open.length === 0 && missed.length === 0 && <>That&apos;s everything for today.</>}</p>
-          )}
-          {missed.length > 0 && (
-            <p><span className="miss">{She} missed {her} {missed.map((x) => `${x.med.name} at ${timeWords(x.time)}`).join(" and ")}.</span> I reminded {him} twice and let you know on Telegram.</p>
-          )}
-          {open.length > 0 && (
-            <p>{She} hasn&apos;t told me about {her} {open.map((x, i) => <span key={x.med.name + x.time}>{i > 0 && " or "}{x.med.name} from {timeWords(x.time).replace(" tonight", " at night")}</span>)} yet. I&apos;ll ask {him} gently, and tell you if it&apos;s missed.</p>
-          )}
-          {due.length > 0 && (
-            <p>{due.map((x, i) => <span key={x.med.name + x.time}>{i > 0 && " "}{i === 0 ? <>{Her} </> : <>Then {her} </>}{label(x.med)} is due at {timeWords(x.time)}{x.med.food ? `, ${x.med.food}` : ""}.</span>)}{" "}
-              I&apos;ll remind {him} then, and again ten minutes later if needed.</p>
-          )}
-          {urgent.map((a) => <p key={a.id}><span className="miss">At {clock(a.ts)}: {a.text}</span> I alerted you straight away.</p>)}
-          <p>{scams.length === 0
-            ? <>No suspicious messages reached {him} today.</>
-            : <>I stopped <strong>{scams.length} {scams.length === 1 ? "message" : "messages"}</strong> that looked like a scam. The last one, at {clock(scams.at(-1)!.ts)}: &ldquo;{scams.at(-1)!.text.slice(0, 140)}&rdquo; I warned {him} calmly and told you.</>}
-          </p>
-          {routines.length > 0 && <p>{routines.map((r) => `${r.title} (${r.schedule.replace(/^daily at /i, "")})`).join(", ")}: the usual, today too.</p>}
-          {day.summary && <p><em>From tonight&apos;s note:</em> {day.summary}</p>}
-          <p>{She}&apos;s in <strong>{day.settings.mode === "auto" ? "Auto" : "Instruct"}</strong> mode: {day.settings.mode === "auto" ? `I do things for ${him}, and always ask before paying.` : `I show ${him} where to tap, and ${she} does the rest.`}</p>
-          <p className="sign">With love from home,<b>Maga</b></p>
-        </div>
-        <aside className="margin" aria-label="Today at a glance">
-          <h3>Today&apos;s medicines</h3>
-          <ul className="ledger">
-            {s.map((x) => (
-              <li key={x.med.name + x.time}>
-                <span className={`tick ${x.status}`} aria-hidden>{x.status === "taken" ? "✓" : x.status === "missed" ? "✗" : "○"}</span>
-                <div><b>{x.med.name}</b> {x.med.dose}
-                  <span>{x.status === "taken" ? `taken at ${clock(x.ts!)}` : x.status === "missed" ? `missed (${x.time})` : x.status === "due" ? `due at ${x.time}` : `not marked yet (${x.time})`}</span>
-                </div>
-              </li>
-            ))}
-            {s.length === 0 && <li><span className="tick">○</span><div><span>No medicines added yet</span></div></li>}
-          </ul>
-          <div className="tally">
-            <div><b>{taken.length}/{s.length}</b>taken</div>
-            <div><b>{scams.length}</b>{scams.length === 1 ? "scam" : "scams"} stopped</div>
-            <div><b>{day.alerts.length}</b>{day.alerts.length === 1 ? "alert" : "alerts"}</div>
-          </div>
-        </aside>
-      </div>
-    </article>
+    <div className="relative w-full" style={{ aspectRatio: `${W} / ${H}` }}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 size-full overflow-visible" aria-hidden>
+        <path d={`M ${CX - RX} ${BASE} A ${RX} ${RY} 0 0 1 ${CX + RX} ${BASE}`} pathLength={1} className="arc-path arc-draw" fill="none" stroke="var(--border)" strokeWidth="2" strokeLinecap="round" />
+        {now > START && <path d={`M ${CX - RX} ${BASE} A ${RX} ${RY} 0 0 1 ${n.x} ${n.y}`} pathLength={1} className="arc-path arc-draw" fill="none" stroke="var(--highlight)" strokeOpacity="0.55" strokeWidth="2.5" strokeLinecap="round" />}
+        <line x1={CX - RX - 30} x2={CX + RX + 30} y1={BASE} y2={BASE} stroke="var(--border)" strokeWidth="1" />
+      </svg>
+      {[[START, "5 AM", "left"], [12 * 60, "Noon", "top"], [END, "11 PM", "right"]].map(([m, l, side]) => {
+        const p = at(m as number);
+        return <span key={l as string} className="absolute text-[13px] text-muted-foreground" style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, transform: side === "top" ? "translate(-50%, -190%)" : "translate(-50%, 70%)" }}>{l}</span>;
+      })}
+      <ul aria-label="Today on the day arc">
+        {ms.sort((a, b) => a.min - b.min).map((m, i, all) => {
+          // markers close in time step outward from the arc instead of piling up
+          let lvl = 0;
+          for (let j = i - 1; j >= 0 && m.min - all[j].min < 30; j--) lvl++;
+          const a = at(m.min), dx = a.x - CX, dy = (a.y - BASE) * (RX / RY), len = Math.hypot(dx, dy) || 1;
+          const p = { x: a.x + (dx / len) * lvl * 38, y: a.y + (dy / len) * lvl * 38 };
+          const Icon = MARK_ICON[m.kind];
+          return (
+            <li key={i} title={m.label} className={cn("arc-marker absolute grid size-8 place-items-center rounded-full", MARK_STYLE[m.kind])} style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, ["--i" as string]: i }}>
+              <Icon className="size-4" strokeWidth={2} aria-hidden /><span className="sr-only">{m.label}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {now > START && now < END && (
+        <span className="arc-marker absolute" style={{ left: `${(n.x / W) * 100}%`, top: `${(n.y / H) * 100}%`, ["--i" as string]: ms.length }}>
+          <span className="block size-3.5 rounded-full bg-highlight ring-4 ring-highlight/25" />
+          <span className="sr-only">Now, {clockOf(`${Math.floor(now / 60)}:${now % 60}`)}</span>
+        </span>
+      )}
+    </div>
   );
 }
 
-export default function Home() {
-  const { parents, parent, setCurrent } = useParents();
-  const [days, setDays] = useState<Record<string, Day>>({});
+function sentence(p: Parent, day: Day, s: Slot[]) {
+  const { her, She } = pronoun(p, day.settings);
+  const st = dayStatus(day);
+  const missed = s.find((x) => x.status === "missed");
+  const open = s.find((x) => x.status === "unmarked");
+  const crit = day.alerts.find((a) => a.severity === "critical");
+  if (st === "alert") return { st, head: `${p.name} needs you.`, sub: crit ? crit.text : `${She} missed ${her} ${clockOf(missed!.time)} ${missed!.med.name}. Maga reminded twice.` };
+  if (st === "check") return { st, head: `${p.name} is doing fine, with one thing to check.`, sub: open ? `${She} hasn't marked ${her} ${clockOf(open.time)} ${open.med.name} as taken yet. Maga will ask again.` : "There's an alert waiting for you below." };
+  return { st, head: `${p.name} is doing well today.`, sub: s.length ? `${She}'s taken every medicine due so far.` : "Nothing needs you right now." };
+}
 
+type Event = { ts: number; icon: typeof Check; text: string; tone?: "ok" | "alert" };
+function happenings(day: Day): Event[] {
+  const out: Event[] = [];
+  day.doses.forEach((d) => out.push({ ts: d.ts, icon: d.status === "taken" ? Check : X, text: `${d.status === "taken" ? "Took" : "Missed"} ${d.medication}`, tone: d.status === "taken" ? "ok" : "alert" }));
+  day.alerts.forEach((a) => out.push({ ts: a.ts, icon: isScam(a) ? ShieldAlert : TriangleAlert, text: a.text, tone: a.severity === "info" ? undefined : "alert" }));
+  day.memories.forEach((m) => {
+    if (m.kind === "event") out.push({ ts: m.ts, icon: memKind(m) === "music" ? Music : memKind(m) === "call" ? Phone : MessageCircle, text: m.text });
+    if (m.kind === "episode") { const said = m.text.split("\n").find((l) => !/^(conversation|maga:|action:)/i.test(l)); if (said) out.push({ ts: m.ts, icon: MessageCircle, text: `Talked with Maga: “${said.replace(/^[^:]+:\s*/, "")}”` }); }
+  });
+  return out.sort((a, b) => b.ts - a.ts).slice(0, 8);
+}
+
+const SLOT_CHIP: Record<Slot["status"], ["ok" | "check" | "alert" | "quiet", string]> = {
+  taken: ["ok", "Taken"], due: ["quiet", "Due"], missed: ["alert", "Missed"], unmarked: ["check", "Not marked"],
+};
+
+export default function Today() {
+  const { parent } = useParents();
+  const [days, setDays] = useState<Record<string, Day>>({});
   useEffect(() => {
-    if (!parents?.length) return;
-    const { midnight } = istNow();
-    const load = async () => {
-      const [alerts, sums] = await Promise.all([api<Alert[]>(`/alerts?since=${midnight}`), api<{ user?: string; text?: string; ts: number }[]>(`/summaries?since=${midnight}`)]);
-      const entries = await Promise.all(parents.map(async (p) => {
-        const [meds, doses, routines, settings] = await Promise.all([
-          api<Row<Med>[]>(`/users/${p.id}/profile/medications`), api<Dose[]>(`/users/${p.id}/doses?since=${midnight}`),
-          api<Routine[]>(`/users/${p.id}/routines`), api<Settings>(`/users/${p.id}/settings`),
-        ]);
-        const summary = sums?.filter((x) => !x.user || x.user === p.id).at(-1)?.text;
-        return [p.id, { meds: (meds ?? []).map((r) => r.data), doses: doses ?? [], routines: routines ?? [], settings: settings ?? {}, alerts: (alerts ?? []).filter((a) => a.user === p.id), summary }] as const;
-      }));
-      setDays(Object.fromEntries(entries));
-    };
+    if (!parent) return;
+    const load = () => loadDay(parent.id, istNow().midnight).then((d) => setDays((x) => ({ ...x, [parent.id]: d })));
     load();
     const t = setInterval(load, 30_000);
     return () => clearInterval(t);
-  }, [parents]);
+  }, [parent]);
+  const day = parent && days[parent.id];
+  if (!parent || !day) return <div className="hero mt-4 h-[420px] animate-pulse bg-card" aria-label="Loading today" />;
 
-  const notes = Object.fromEntries(Object.entries(days).map(([id, d]) => {
-    const s = slots(d, istNow().minutes);
-    const bad = s.filter((x) => x.status === "missed").length + d.alerts.filter((a) => a.severity !== "info").length;
-    return [id, { text: bad ? `${bad} to look at` : `${s.filter((x) => x.status === "taken").length} of ${s.length} medicines taken`, warn: bad > 0 }];
-  }));
+  const s = slots(day);
+  const { st, head, sub } = sentence(parent, day, s);
+  const last = [...day.memories].sort((a, b) => b.ts - a.ts)[0];
+  const events = happenings(day);
+  const attention = day.alerts.filter((a) => a.severity !== "info" && !a.acked);
+  const taken = s.filter((x) => x.status === "taken").length;
+  const ack = async (a: Alert) => { await api(`/alerts/${a.id}`, "PATCH", { acked: true }); setDays((x) => ({ ...x, [parent.id]: { ...day, alerts: day.alerts.map((y) => (y.id === a.id ? { ...y, acked: 1 } : y)) } })); };
 
   return (
-    <main className="page">
-      <h1 className="title">Letters from home</h1>
-      <p className="lede">What Amma and Appa did today, written up by Maga, the voice on their phones. It updates by itself through the day.</p>
-      {parents && parents.length === 0 && <p className="empty" style={{ marginTop: "2rem" }}>No parents set up yet. <a href="/setup">Set up a parent</a> to get the first letter.</p>}
-      {parents && parents.length > 0 && <Envelopes parents={parents} current={parent?.id} onPick={setCurrent} notes={notes} />}
-      {parent && days[parent.id] && <Letter p={parent} day={days[parent.id]} />}
-      {parent && !days[parent.id] && <div className="letter"><div className="sheet"><p className="hand" style={{ fontSize: "1.4rem" }}>Opening the letter…</p></div></div>}
-    </main>
+    <div key={parent.id} className="space-y-6">
+      <section className="hero mt-4 px-5 pb-8 pt-8 sm:px-10 sm:pt-10" aria-labelledby="status">
+        <div className="mx-auto max-w-[820px]"><DayArc day={day} s={s} /></div>
+        <ul className="mx-auto mt-6 flex max-w-[820px] flex-wrap justify-center gap-x-5 gap-y-2 text-[13px] text-muted-foreground" aria-label="Key">
+          <li className="flex items-center gap-1.5"><span className="dot bg-good-dot" />Medicine taken</li>
+          <li className="flex items-center gap-1.5"><span className="dot ring-2 ring-highlight" />Due or not marked</li>
+          <li className="flex items-center gap-1.5"><span className="dot bg-bad" />Missed or scam</li>
+          <li className="flex items-center gap-1.5"><span className="dot ring-1 ring-muted-foreground" />Talked or played something</li>
+          <li className="flex items-center gap-1.5"><span className="dot bg-highlight ring-2 ring-highlight/25" />Now</li>
+        </ul>
+        <div className="mt-8 sm:mt-10">
+          <h1 id="status" className="font-display text-[31px] font-medium leading-[1.12] sm:text-[44px]">
+            <span className={cn("dot mr-3 size-3 align-middle", st === "ok" ? "bg-good-dot" : st === "check" ? "bg-highlight" : "bg-bad")} aria-hidden />
+            {head}
+          </h1>
+          <p className="mt-3 max-w-[620px] text-[16px] text-muted-foreground">{sub}</p>
+          <dl className="mt-6 flex flex-wrap gap-x-8 gap-y-3 text-[15px]">
+            <div className="flex items-baseline gap-2"><dt className="sr-only">Medicines</dt><dd className="tnum font-display text-[25px] font-semibold">{taken}/{s.length}</dd><span className="text-muted-foreground">medicines taken</span></div>
+            <div className="flex items-baseline gap-2"><dt className="sr-only">Scams</dt><dd className="tnum font-display text-[25px] font-semibold">{day.alerts.filter(isScam).length}</dd><span className="text-muted-foreground">scams blocked</span></div>
+            <div className="flex items-baseline gap-2"><dt className="sr-only">Talks</dt><dd className="tnum font-display text-[25px] font-semibold">{day.memories.filter((m) => m.kind === "episode").length}</dd><span className="text-muted-foreground">talks with Maga</span></div>
+            <div className="flex items-baseline gap-2"><dt className="sr-only">Last active</dt><span className="text-muted-foreground">{last ? `Last spoke with Maga at ${clock(last.ts)}` : "Hasn't spoken with Maga yet today"}</span></div>
+          </dl>
+        </div>
+      </section>
+
+      {attention.length > 0 && (
+        <section className="panel border-bad/30 bg-bad-bg/50 p-5 sm:p-6" aria-labelledby="attn">
+          <h2 id="attn" className="font-display text-[20px] font-semibold">Needs your attention</h2>
+          <ul className="rows mt-3">
+            {attention.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center gap-3 py-3">
+                <TriangleAlert className="size-4 text-bad" aria-hidden />
+                <span className="tnum w-16 text-[13px] text-muted-foreground">{clock(a.ts)}</span>
+                <span className="min-w-0 flex-1">{a.text}</span>
+                <button onClick={() => ack(a)} className="min-h-9 rounded-full px-3 text-[13px] font-medium ring-1 ring-border hover:bg-card">Mark as seen</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
+        <section className="panel p-5 sm:p-6" aria-labelledby="meds">
+          <h2 id="meds" className="font-display text-[20px] font-semibold">Medicines today</h2>
+          {s.length === 0 ? <p className="mt-3 text-muted-foreground">No medicines yet. Add them in What Maga knows, and Maga reminds {parent.name} on time.</p> : (
+            <ul className="rows mt-3">
+              {s.map((x) => (
+                <li key={x.med.name + x.time} className="flex items-center gap-4 py-3.5">
+                  <span className="tnum w-[72px] shrink-0 text-[15px] text-muted-foreground">{clockOf(x.time)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium">{x.med.name}</span> <span className="text-muted-foreground">{x.med.dose}</span>
+                    <span className="block text-[13px] text-muted-foreground">{[x.med.purpose && `For ${x.med.purpose}`, x.med.food].filter(Boolean).join(", ")}</span>
+                  </span>
+                  <Chip tone={SLOT_CHIP[x.status][0]}>{x.status === "taken" ? `Taken ${clock(x.ts!)}` : SLOT_CHIP[x.status][1]}</Chip>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section className="panel p-5 sm:p-6" aria-labelledby="happened">
+          <h2 id="happened" className="font-display text-[20px] font-semibold">What happened today</h2>
+          {events.length === 0 ? <p className="mt-3 text-muted-foreground">A quiet day so far. Things {parent.name} does with Maga show up here.</p> : (
+            <ol className="relative mt-4 space-y-4 before:absolute before:bottom-2 before:left-[15px] before:top-2 before:w-px before:bg-border">
+              {events.map((e, i) => (
+                <li key={i} className="relative flex gap-3">
+                  <span className={cn("z-10 grid size-8 shrink-0 place-items-center rounded-full bg-card ring-1 ring-border", e.tone === "ok" && "text-good", e.tone === "alert" && "text-bad")}><e.icon className="size-4" aria-hidden /></span>
+                  <span className="min-w-0 pt-1"><span className="tnum block text-[13px] text-muted-foreground">{clock(e.ts)}</span><span className="line-clamp-2">{e.text}</span></span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </div>
+    </div>
   );
 }

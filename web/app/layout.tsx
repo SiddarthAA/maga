@@ -1,27 +1,36 @@
 import type { Metadata } from "next";
-import { Kalam, Literata, Tiro_Devanagari_Hindi } from "next/font/google";
-import { Nav } from "./ui";
+import { Geist_Mono, Instrument_Sans, Mukta, Newsreader } from "next/font/google";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ParentProvider } from "@/lib/maga";
+import { AppSidebar, TopBar } from "./ui";
 import "./globals.css";
 
-const kalam = Kalam({ variable: "--font-kalam", weight: ["400", "700"], subsets: ["latin", "devanagari"] });
-const literata = Literata({ variable: "--font-literata", subsets: ["latin"] });
-const tiro = Tiro_Devanagari_Hindi({ variable: "--font-tiro", weight: "400", subsets: ["latin", "devanagari"] });
+const newsreader = Newsreader({ variable: "--font-newsreader", subsets: ["latin"], weight: ["500", "600"], style: ["normal", "italic"] });
+const instrument = Instrument_Sans({ variable: "--font-instrument", subsets: ["latin"] });
+const mukta = Mukta({ variable: "--font-mukta", subsets: ["devanagari"], weight: ["400", "500", "600"] });
+const mono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Maga for Family",
-  description: "Letters from home: how Amma and Appa are doing, and how Maga looks after them.",
+  description: "How Amma and Appa are doing today, and how Maga looks after them.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${kalam.variable} ${literata.variable} ${tiro.variable} antialiased`}>
-      <body>
-        <div className="edge" aria-hidden />
-        <header className="bar">
-          <a className="mark" href="/"><b>Maga</b><span>for the family, from far away</span></a>
-          <Nav />
-        </header>
-        {children}
+    <html lang="en" className={`${newsreader.variable} ${instrument.variable} ${mukta.variable} ${mono.variable} antialiased`}>
+      <body className="font-sans">
+        <TooltipProvider>
+          <ParentProvider>
+            <SidebarProvider>
+              <AppSidebar />
+              <SidebarInset className="bg-background">
+                <TopBar />
+                <div className="mx-auto w-full max-w-[1120px] px-4 pb-16 pt-2 sm:px-8">{children}</div>
+              </SidebarInset>
+            </SidebarProvider>
+          </ParentProvider>
+        </TooltipProvider>
       </body>
     </html>
   );
