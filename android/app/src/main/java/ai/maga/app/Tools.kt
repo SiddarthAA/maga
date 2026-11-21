@@ -6,6 +6,10 @@ import android.os.Bundle
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Device tools from the contracts.md table. Each replies with exactly one frame for its id. */
@@ -26,13 +30,14 @@ object Tools {
         val fail = { why: String -> Maga.toolResult(id, false, JSONObject().put("error", why)) }
         when (name) {
             "call_contact" -> {
-                val number = args.optString("number").ifBlank { lookup(args.optString("name")) }
-                    ?: return fail("no number for ${args.optString("name")}")
-                runCatching {
-                    Maga.app.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null),
-                        Bundle().apply { putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, true) })
-                }.onSuccess { ok(JSONObject().put("number", number)) }
-                    .onFailure { if (Maga.launch(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))) ok(JSONObject().put("dialer", true)) else fail("${it.message}") }
+                val name = args.optString("name")
+                val number = args.optString("number").ifBlank { lookup(name) }
+                if (number != null) { call(number, ok, fail); return }
+                // not in the phone's contacts: the family's people list on the backend (name or alias)
+                CoroutineScope(Dispatchers.IO).launch {
+                    val n = runCatching { familyNumber(name) }.getOrNull()
+                    withContext(Dispatchers.Main) { if (n != null) call(n, ok, fail) else fail("no number for $name") }
+                }
             }
             "play_youtube" -> {
                 val q = args.optString("query")
@@ -62,10 +67,24 @@ object Tools {
                 if (r == null) ok(JSONObject()) else fail(r)
             } ?: fail("accessibility off")
             "highlight" -> a11y?.let {
-                if (it.highlight(args.optInt("node_id", -1), args.optInt("x", -1), args.optInt("y", -1), args.optString("hint"))) ok(JSONObject()) else fail("no such node")
+                if (!it.highlight(id, args.optInt("node_id", -1), args.optInt("x", -1), args.optInt("y", -1), args.optString("hint"))) fail("no such node")
             } ?: fail("accessibility off")
             else -> fail("unknown tool $name")
         }
+    }
+
+    private fun call(number: String, ok: (JSONObject) -> Unit, fail: (String) -> Unit) = runCatching {
+        Maga.app.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null),
+            Bundle().apply { putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, true) })
+    }.onSuccess { ok(JSONObject().put("number", number)) }
+        .onFailure { if (Maga.launch(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))) ok(JSONObject().put("number", number).put("dialer", true)) else fail("${it.message}") }
+
+    private suspend fun familyNumber(name: String): String? {
+        val q = name.trim().lowercase().ifBlank { return null }
+        return Api.list("${Api.u}/people").firstOrNull { p ->
+            val names = listOf(p.optString("name")) + (p.optJSONArray("aliases")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList())
+            names.any { it.lowercase().let { n -> n == q || n.contains(q) || q.contains(n) } }
+        }?.optString("phone")?.ifBlank { null }
     }
 
     private fun lookup(name: String): String? {

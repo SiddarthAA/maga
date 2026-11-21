@@ -118,7 +118,10 @@ object Maga {
 
     private fun handle(o: JSONObject) {
         when (o.optString("type")) {
-            "transcript" -> { heard.value = o.optString("text"); lastHeard = System.currentTimeMillis() }
+            "transcript" -> {
+                heard.value = o.optString("text"); lastHeard = System.currentTimeMillis()
+                said.value = ""   // her new turn: drop the old reply
+            }
             "say" -> said.value = o.optString("text") // backend sends the full reply so far, so replace
             "audio_start" -> setStatus("speaking")
             "audio_end" -> {}
@@ -140,14 +143,19 @@ object Maga {
 
     // ---- talk button ---------------------------------------------------------------------
 
-    /** The one button: idle -> listen, listening -> "I'm done", speaking -> interrupt. */
-    fun tap() {
-        when (status.value) {
-            "speaking" -> { player.stop(); send(frame("barge_in")); listen() }
-            "listening" -> { send(frame("end_of_speech")); setStatus("thinking") }
-            "thinking", "acting" -> {}
-            else -> listen()
-        }
+    /**
+     * The one button. Press: idle -> listen, speaking -> interrupt and listen.
+     * Release: after a hold (push-to-talk) or on a second tap, she's done -> end_of_speech (saves the server's
+     * ~1 s silence wait). A quick first tap leaves the mic open and the server endpoints by itself.
+     */
+    fun press(): Boolean = when (status.value) {
+        "speaking" -> { player.stop(); send(frame("barge_in")); listen(); true }
+        "idle" -> { listen(); true }
+        else -> false
+    }
+
+    fun release(heldMs: Long, started: Boolean) {
+        if (status.value == "listening" && (!started || heldMs > 600)) { send(frame("end_of_speech")); setStatus("thinking") }
     }
 
     private fun listen() {
@@ -184,6 +192,7 @@ object Maga {
 
     class Mic {
         @Volatile var running = false
+        @Volatile var inject: java.io.InputStream? = null   // debug: a 16k PCM file replaces the mic (headless emulator)
 
         @SuppressLint("MissingPermission")
         fun start() {
@@ -202,6 +211,10 @@ object Maga {
                     val n = rec.read(buf, 0, frame)
                     if (n <= 0) continue
                     if (!talking || status.value != "listening") { level.value = 0f; continue }
+                    inject?.let { f ->
+                        val k = f.read(buf, 0, n)
+                        if (k < n) { java.util.Arrays.fill(buf, maxOf(k, 0), n, 0); f.close(); inject = null; main.postDelayed({ release(0, false) }, 300) }
+                    }
                     ws?.send(buf.toByteString(0, n))
                     var sum = 0.0
                     for (i in 0 until n / 2) {

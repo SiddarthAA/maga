@@ -56,6 +56,7 @@ class MagaA11yService : AccessibilityService() {
     private var pointedId = -1
     private var pointedRect = Rect()
     private var pointedAt = 0L
+    private var pendingCall: String? = null
 
     override fun onServiceConnected() {
         instance = this
@@ -86,7 +87,7 @@ class MagaA11yService : AccessibilityService() {
                     else -> "tapped_other"
                 }
                 Maga.send(Maga.frame("ui_event").put("event", ev).put("node_id", pointedId).put("app", e.packageName?.toString() ?: ""))
-                clearHighlight()
+                clearHighlight(ev)
             }
             // the page scrolled or re-laid out: follow the node, or let go if it's gone
             else -> if (target.refresh() && target.isVisibleToUser) {
@@ -94,7 +95,7 @@ class MagaA11yService : AccessibilityService() {
                 if (r != pointedRect) { pointedRect = r; pointer.moveTo(RectF(r)) }
             } else {
                 Maga.send(Maga.frame("ui_event").put("event", "target_gone").put("node_id", pointedId))
-                clearHighlight()
+                clearHighlight("target_gone")
             }
         }
     }
@@ -106,10 +107,12 @@ class MagaA11yService : AccessibilityService() {
         val size = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         val frame = Maga.frame("screen").put("id", id).put("app", app).put("w", size.width()).put("h", size.height()).put("nodes", arr)
         val labelled = (0 until arr.length()).count { arr.getJSONObject(it).let { n -> n.getBoolean("clickable") && n.getString("text").isNotBlank() } }
-        if (labelled >= 5 || win == null || Build.VERSION.SDK_INT < 34) return Maga.send(frame)
-        // thin tree (WebView, Flutter, canvas): add a screenshot of the app window, which excludes our overlay
+        if (win == null || Build.VERSION.SDK_INT < 34) return Maga.send(frame)
+        // the window screenshot (excludes our overlay) tells us FLAG_SECURE (payments: she does it herself),
+        // and a thin tree (WebView, Flutter, canvas) also gets the image itself
         takeScreenshotOfWindow(win, mainExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(shot: ScreenshotResult) {
+                if (labelled >= 5) { shot.hardwareBuffer.close(); return Maga.send(frame) }
                 runCatching {
                     val hw = Bitmap.wrapHardwareBuffer(shot.hardwareBuffer, shot.colorSpace)!!
                     val b = hw.copy(Bitmap.Config.ARGB_8888, false); shot.hardwareBuffer.close()
@@ -120,7 +123,10 @@ class MagaA11yService : AccessibilityService() {
                 }
                 Maga.send(frame)
             }
-            override fun onFailure(code: Int) = Maga.send(frame)   // FLAG_SECURE etc: tree only (that's handover anyway)
+            override fun onFailure(code: Int) {
+                if (code == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) frame.put("secure", true)
+                Maga.send(frame)
+            }
         })
     }
 
@@ -139,7 +145,7 @@ class MagaA11yService : AccessibilityService() {
                 .put("cls", n.className?.toString()?.substringAfterLast('.') ?: "")
                 .put("bounds", JSONArray(listOf(r.left, r.top, r.right, r.bottom)))
                 .put("clickable", clickable).apply {
-                    if (n.isEditable) put("edit", true)
+                    if (n.isEditable) put("editable", true)
                     if (n.isScrollable) put("scroll", true)
                     if (n.isPassword) put("password", true)
                     n.viewIdResourceName?.let { put("rid", it.substringAfter('/')) }
@@ -225,17 +231,25 @@ class MagaA11yService : AccessibilityService() {
 
     // ---- highlight (the Clicky pointer) ------------------------------------------------------
 
-    fun highlight(id: Int, x: Int, y: Int, hint: String): Boolean {
+    /** Draws the pointer; the tool_result for `call` goes out when she taps (contracts.md), via clearHighlight. */
+    fun highlight(call: String, id: Int, x: Int, y: Int, hint: String): Boolean {
         val i = if (id >= 0) id else if (x >= 0 && y >= 0) nodeAt(x, y) ?: return false else return false
         val n = node(i) ?: return false
         val r = Rect().also(n::getBoundsInScreen)
         val o = orb?.let { v -> IntArray(2).also(v::getLocationOnScreen).let { (ox, oy) -> ox + v.width / 2f to oy + v.height / 2f } }
+        settle("replaced")
         pointer.pointAt(RectF(r), hint, o)
-        pointed = n; pointedId = i; pointedRect = r; pointedAt = SystemClock.uptimeMillis()
+        pointed = n; pointedId = i; pointedRect = r; pointedAt = SystemClock.uptimeMillis(); pendingCall = call
         return true
     }
 
-    fun clearHighlight() { pointed = null; pointedId = -1; pointer.clear() }
+    /** Drop the pointer and answer the pending highlight: ok only when she tapped the ringed node. */
+    fun clearHighlight(event: String = "cleared") { settle(event); pointed = null; pointedId = -1; pointer.clear() }
+
+    private fun settle(event: String) {
+        pendingCall?.let { Maga.toolResult(it, event == "tapped", JSONObject().put("tapped", event == "tapped").put("event", event)) }
+        pendingCall = null
+    }
 
     // ---- floating talk orb + confirm card (touchable, only while our app is in the background) ----
 
@@ -246,7 +260,14 @@ class MagaA11yService : AccessibilityService() {
         if (orb != null) return
         orb = OrbView(this).also {
             it.status = Maga.status.value
-            it.setOnClickListener { Maga.tap() }
+            var t0 = 0L; var started = false
+            it.setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> { t0 = ev.eventTime; started = Maga.press() }
+                    android.view.MotionEvent.ACTION_UP -> Maga.release(ev.eventTime - t0, started)
+                }
+                true
+            }
             val px = (resources.displayMetrics.density * 84).toInt()
             wm.addView(it, LP(px, px, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
                 gravity = Gravity.BOTTOM or Gravity.END; x = px / 4; y = px * 2
@@ -254,7 +275,7 @@ class MagaA11yService : AccessibilityService() {
         }
     }
 
-    @SuppressLint("SetTextI18n")
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     fun showAsk(a: Ask) {
         hideAsk()
         val d = resources.displayMetrics.density

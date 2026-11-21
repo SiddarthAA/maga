@@ -77,6 +77,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -117,9 +119,16 @@ class MainActivity : ComponentActivity() {
         debugIntent(intent)
     }
 
-    /** adb hooks: --es host 10.0.2.2:8700, --es tool '{"name":"open_photos","args":{"person":"Priya"}}' */
+    /**
+     * adb hooks: --es host 10.0.2.2:8700 | --es tool '{"name":"open_photos","args":{"person":"Priya"}}'
+     * | --es pcm ravi.pcm (16 kHz s16le in /sdcard/Android/data/ai.maga.app/files/, spoken as if into the mic)
+     */
     private fun debugIntent(i: Intent) {
         i.getStringExtra("host")?.let { Maga.host = it }
+        i.getStringExtra("pcm")?.let { f ->
+            Maga.press()
+            Maga.mic.inject = java.io.File(getExternalFilesDir(null), f).inputStream()
+        }
         i.getStringExtra("tool")?.let { t ->
             val o = JSONObject(t)
             window.decorView.postDelayed({ Tools.run(o.optString("id", "adb"), o.getString("name"), o.optJSONObject("args") ?: JSONObject()) }, 300)
@@ -180,7 +189,7 @@ fun ElderScreen() {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (heard.isNotBlank()) Text("“$heard”", fontSize = 26.sp, color = Muted, lineHeight = 34.sp)
-            Text(said.ifBlank { "नमस्ते अम्मा! मैं मगा हूँ।\nकुछ भी पूछिए।" }, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
+            Text(if (said.isBlank() && heard.isBlank()) "नमस्ते अम्मा! मैं मगा हूँ।\nकुछ भी पूछिए।" else said, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
                 color = Ink, lineHeight = 44.sp)
         }
         TalkButton(status)
@@ -198,7 +207,14 @@ fun TalkButton(status: String) {
     val lvl by Maga.level.collectAsState()
     val level by animateFloatAsState(lvl, label = "lvl")
     val color = Color(statusColor(status))
-    Canvas(Modifier.size(300.dp).clickable(remember { MutableInteractionSource() }, null) { Maga.tap() }) {
+    Canvas(Modifier.size(300.dp).pointerInput(Unit) {
+        detectTapGestures(onPress = {
+            val t0 = System.currentTimeMillis()
+            val started = Maga.press()
+            tryAwaitRelease()
+            Maga.release(System.currentTimeMillis() - t0, started)
+        })
+    }) {
         val c = center
         val r = size.minDimension * 0.33f
         val wave = (sin(t * 2 * PI) .toFloat() + 1) / 2
