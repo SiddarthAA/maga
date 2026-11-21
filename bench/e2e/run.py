@@ -1,0 +1,557 @@
+"""End-to-end demo beats on emulator-5554 against lead's backend, for task-success numbers.
+
+    PY=~/Desktop/sidd/builders-26-sidd/server/.venv/bin/python
+    $PY bench/e2e/run.py [beat ...] [-n 5]     # runs, appends to bench/e2e/results.jsonl
+    $PY bench/e2e/run.py --report              # writes bench/results/task_success.md
+
+The app is pointed at a pass-through proxy on :8701 (WebSocket + REST -> :8700) so every frame in both directions is
+recorded with a timestamp: the tool calls, the app's tool_results and screen trees, alerts, audio. ttfa comes from the
+backend's latency log (stage ttfa/ack of the session active in the run's window). Each run reconnects (a fresh session).
+Clips: bench/e2e/clips.py (Polly Kajal), pushed to /sdcard/Android/data/ai.maga.app/files/.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import statistics
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import uvicorn
+import websockets
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+HERE = Path(__file__).parent
+MAIN = Path.home() / "Desktop/sidd/builders-26-sidd"
+LAT = MAIN / "bench/logs/latency.jsonl"
+OUT = HERE / "results.jsonl"
+MD = HERE.parent / "results/task_success.md"
+SHOTS = Path("/tmp/claude-1000/e2e-shots")
+UP, PORT = "127.0.0.1:8700", 8701
+ADB = ["adb", "-s", "emulator-5554"]  # never any other device
+APP = "ai.maga.app/.MainActivity"
+SCAM = "Dear customer, your SBI account KYC has expired and will be blocked today. Update now: http://bit.ly/sbi-kyc5"
+
+# --- proxy: records every frame ---------------------------------------------------------------
+
+EV: list[tuple] = []  # (t, dir 'up'|'down'|'open'|'close', msg dict | None, nbytes)
+
+
+async def ws_proxy(ws: WebSocket):
+    await ws.accept()
+    EV.append((time.time(), "open", None, 0))
+    async with websockets.connect(f"ws://{UP}/v1/session?{ws.url.query}", max_size=None) as up:
+        async def a2s():
+            while True:
+                m = await ws.receive()
+                if m["type"] == "websocket.disconnect":
+                    return
+                if m.get("bytes") is not None:
+                    await up.send(m["bytes"])
+                elif m.get("text") is not None:
+                    EV.append((time.time(), "up", json.loads(m["text"]), 0))
+                    await up.send(m["text"])
+
+        async def s2a():
+            async for m in up:
+                if isinstance(m, bytes):
+                    EV.append((time.time(), "down", None, len(m)))
+                    await ws.send_bytes(m)
+                else:
+                    EV.append((time.time(), "down", json.loads(m), 0))
+                    await ws.send_text(m)
+
+        tasks = [asyncio.create_task(a2s()), asyncio.create_task(s2a())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            for t in tasks:
+                t.cancel()
+            EV.append((time.time(), "close", None, 0))
+
+
+async def http_proxy(req: Request):
+    async with httpx.AsyncClient() as c:
+        r = await c.request(req.method, f"http://{UP}{req.url.path}", params=req.query_params,
+                            content=await req.body(), headers={"content-type": req.headers.get("content-type", "")})
+    return Response(r.content, r.status_code, media_type=r.headers.get("content-type"))
+
+
+proxy = Starlette(routes=[WebSocketRoute("/v1/session", ws_proxy),
+                          Route("/{p:path}", http_proxy, methods=["GET", "POST", "PUT", "DELETE", "PATCH"])])
+
+# --- adb ----------------------------------------------------------------------------------------
+
+
+async def adb(*args: str, timeout: float = 20) -> str:
+    p = await asyncio.create_subprocess_exec(*ADB, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    out, _ = await asyncio.wait_for(p.communicate(), timeout)
+    return out.decode(errors="replace")
+
+
+async def top() -> str:
+    out = await adb("shell", "dumpsys activity activities | grep -E 'topResumedActivity' | head -1")
+    m = re.search(r"u0 (\S+)", out)
+    return m.group(1) if m else out.strip()
+
+
+async def ui_text() -> str:
+    await adb("shell", "uiautomator dump /sdcard/e2e.xml >/dev/null 2>&1")
+    return await adb("shell", "cat /sdcard/e2e.xml")
+
+
+async def in_call() -> bool:  # the emulator's modem drops the call (REMOTE) a few seconds in, so check early
+    return "InCallActivity" in await top()
+
+
+async def shot(name: str):
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    p = await asyncio.create_subprocess_exec(*ADB, "exec-out", "screencap", "-p", stdout=asyncio.subprocess.PIPE)
+    (SHOTS / f"{name}.png").write_bytes((await p.communicate())[0])
+
+
+async def reset():
+    """Hang up, close the apps beats open, Maga to the front on Home, and a fresh session through the proxy."""
+    if await in_call():
+        await adb("shell", "input keyevent KEYCODE_ENDCALL")
+        await asyncio.sleep(1)
+    await adb("shell", "am force-stop com.google.android.youtube; am force-stop com.android.chrome; "
+                       "am force-stop com.android.settings; am force-stop com.google.android.dialer")
+    await adb("shell", "svc wifi enable")
+    await adb("shell", f"am start -n {APP}")
+    await asyncio.sleep(0.8)
+    if "की फ़ोटो" in await ui_text():  # Photos screen: back to Home
+        await adb("shell", "input keyevent KEYCODE_BACK")
+        await asyncio.sleep(0.5)
+    mark = len(EV)
+    await adb("shell", f"am start -n {APP} --es host 10.0.2.2:{PORT}")  # reconnect = new session
+    for _ in range(100):
+        if any(e[1] == "down" and e[2] and e[2].get("type") == "state" for e in EV[mark:]):
+            return
+        await asyncio.sleep(0.1)
+    raise RuntimeError("app did not reconnect through the proxy")
+
+
+# --- beats ---------------------------------------------------------------------------------------
+
+def frames(since: int, d: str | None = None, typ: str | None = None) -> list[tuple]:
+    return [e for e in EV[since:] if (d is None or e[1] == d) and (typ is None or (e[2] or {}).get("type") == typ)]
+
+
+def said(since: int) -> str:
+    s = frames(since, "down", "say")
+    return " | ".join(dict.fromkeys(e[2]["text"] for e in s if not any(
+        o[2]["text"].startswith(e[2]["text"]) and o is not e and len(o[2]["text"]) > len(e[2]["text"]) for o in s)))
+
+
+def turn_over(since: int, after: float = 0) -> float | None:
+    """When the turn ended: the server's idle (or listening, before DECISIONS #31) after it was busy, or a confirm
+    (the turn then waits for her yes/no; the harness doesn't answer, it records the question)."""
+    busy = False
+    for t, d, m, n in EV[since:]:
+        if d != "down" or t < after:
+            continue
+        if m is None or m.get("type") in ("say", "alert", "tool") or m.get("status") in ("thinking", "acting", "speaking"):
+            busy = True
+        elif busy and (m.get("type") == "confirm" or m.get("type") == "state" and m.get("status") in ("idle", "listening")):
+            return t
+    return None
+
+
+async def wait(cond, timeout: float) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        await asyncio.sleep(0.2)
+    return False
+
+
+async def speak(clip: str) -> int:
+    mark = len(EV)
+    await adb("shell", f"am start -n {APP} --es pcm {clip}.pcm")
+    return mark
+
+
+def eos_time(mark: int) -> float | None:
+    e = frames(mark, "up", "end_of_speech")
+    return e[0][0] if e else None
+
+
+def tools(mark: int, name: str | None = None) -> list[dict]:
+    return [{"id": e[2]["id"], "name": e[2]["name"], "args": e[2].get("args", {}), "t": e[0]}
+            for e in frames(mark, "down", "tool") if name is None or e[2]["name"] == name]
+
+
+def result(mark: int, cid: str) -> dict | None:
+    for e in frames(mark, "up"):
+        if e[2].get("id") == cid and e[2].get("type") in ("tool_result", "screen", "image"):
+            return e[2]
+    return None
+
+
+def sorry(text: str) -> bool:
+    return "फिर से बोलिए" in text or "say that again" in text
+
+
+async def voice_turn(clip: str, timeout: float = 30) -> tuple[int, dict]:
+    mark = await speak(clip)
+    ok = await wait(lambda: eos_time(mark) and turn_over(mark, eos_time(mark)), timeout)
+    final = [e[2]["text"] for e in frames(mark, "down", "transcript") if e[2].get("final")]
+    return mark, {"heard": final[-1] if final else None, "said": said(mark), "timed_out": not ok,
+                  "tools": [(t["name"], t["args"]) for t in tools(mark)],
+                  "confirm": [e[2].get("question") for e in frames(mark, "down", "confirm")]}
+
+
+def fail_basic(r: dict) -> str | None:
+    if r["heard"] is None:
+        return "no final transcript"
+    if r["timed_out"]:
+        return "turn did not finish"
+    if sorry(r["said"]):
+        return "brain error: sorry line"
+    if CLAIM.search(r["said"]) and not any(t[0] == "call_contact" for t in r["tools"]):
+        return "says it is calling, but no call_contact"
+    return None
+
+
+CLAIM = re.compile(r"(call|कॉल|फ़ोन|फोन) (कर|लगा) रह", re.I)
+
+
+async def b_greet(clip):
+    mark, r = await voice_turn(clip)
+    why = fail_basic(r) or (None if r["said"] else "no reply") or ("unexpected tool" if r["tools"] else None)
+    return mark, r, why
+
+
+async def b_call(clip):
+    mark, r = await voice_turn(clip)
+    c = tools(mark, "call_contact")
+    res = result(mark, c[0]["id"]) if c else None
+    for _ in range(6):  # in-call screen within ~3 s of the tool
+        if "InCallActivity" in (cur := await top()):
+            break
+        await asyncio.sleep(0.5)
+    r["top"], r["result"] = cur, res
+    r["in_call"] = "InCallActivity" in cur
+    num = (res or {}).get("data", {}).get("number", "")
+    why = (fail_basic(r) if not c else None) or ("no call_contact" if not c else None) \
+        or (f"call failed {res}" if not res or not res.get("ok") else None) \
+        or (f"wrong number {num}" if num.replace(" ", "") != "+14155550142" else None) \
+        or (None if r["in_call"] and "dialer" in r["top"] else f"not in call (top {r['top']})")
+    return mark, r, why
+
+
+async def b_bhajan(clip):
+    mark, r = await voice_turn(clip)
+    c = tools(mark, "play_youtube")
+    res = result(mark, c[0]["id"]) if c else None
+    await asyncio.sleep(2)
+    r["top"], r["result"] = await top(), res
+    why = (fail_basic(r) if not c else None) or ("no play_youtube" if not c else None) \
+        or (f"youtube intent failed {res}" if not res or not res.get("ok") else None)
+    return mark, r, why
+
+
+async def b_photos(clip):
+    mark, r = await voice_turn(clip)
+    c = tools(mark, "open_photos")
+    await asyncio.sleep(2)
+    ui = await ui_text()
+    r["top"] = await top()
+    r["screen"] = re.findall(r'text="([^"]*की फ़ोटो[^"]*)"', ui)
+    person = (c[0]["args"].get("person") or c[0]["args"].get("album") or "") if c else ""
+    why = (fail_basic(r) if not c else None) or ("no open_photos" if not c else None) \
+        or (None if re.search(r"priya|प्रिया|pinky", person, re.I) else f"wrong person {c[0]['args']}") \
+        or (None if r["screen"] and "MainActivity" in r["top"] else f"photos screen not shown (top {r['top']})") \
+        or ("no photos in gallery" if "अभी कोई फ़ोटो नहीं है" in ui or "फ़ोटो खोल रहा हूँ" in ui else None)
+    return mark, r, why
+
+
+MEDICINE = re.compile(r"dolo|डोलो|paracetamol|पैरासिटामोल|पेरासिटामोल|पैरासीटामोल|पेरासीटामोल", re.I)
+
+
+async def b_camera(clip):
+    mark, r = await voice_turn(clip, timeout=60)
+    c = tools(mark, "open_camera_and_capture")
+    img = result(mark, c[0]["id"]) if c else None
+    r["image_kb"] = round(len((img or {}).get("jpeg_b64", "")) * 3 / 4 / 1024)
+    after = said(mark)
+    why = (fail_basic(r) if not c else None) or ("no open_camera_and_capture" if not c else None) \
+        or (None if img and img.get("type") == "image" else f"no image frame ({img})") \
+        or (fail_basic(r)) or (None if MEDICINE.search(after) else "reply does not name the medicine")
+    return mark, r, why
+
+
+async def b_scam(_):
+    before = {a["id"] for a in await all_alerts()}
+    mark = len(EV)
+    t0 = time.time()
+    await adb("emu", "sms", "send", "9812345678", f"{SCAM} Ref {int(t0) % 1000000}")  # unique: backend dedupes repeats for 120 s
+    ok = await wait(lambda: frames(mark, "down", "alert") and turn_over(mark), 40)
+    al = frames(mark, "down", "alert")
+    new = [a for a in await all_alerts() if a["id"] not in before]
+    up = frames(mark, "up", "notification")
+    r = {"sms_at": t0, "notification": bool(up), "alert": al[0][2] if al else None, "said": said(mark),
+         "audio": bool(frames(mark, "down", "audio_start")), "rows": [(a["severity"], a["text"][:60]) for a in new],
+         "alert_ms": round((al[0][0] - t0) * 1000) if al else None, "timed_out": not ok}
+    why = ("no notification frame from the app" if not up else None) \
+        or ("no alert frame" if not al else None) \
+        or (None if al[0][2].get("severity") == "critical" else f"alert severity {al[0][2].get('severity')}") \
+        or (None if "धोखा" in r["said"] or "scam" in r["said"].lower() else "no spoken warning") \
+        or (None if r["audio"] else "warning not spoken (no audio)") \
+        or (None if any(s == "critical" for s, _ in r["rows"]) else "no critical alert row")
+    return mark, r, why
+
+
+async def all_alerts() -> list[dict]:
+    async with httpx.AsyncClient() as c:
+        return (await c.get(f"http://{UP}/v1/tenants/maga/alerts")).json()
+
+
+DOSE = re.compile(r"\d+\s*(mg|एमजी|मिलीग्राम)|aspirin|एस्पिरिन|sorbitrate|सॉर्बिट्रेट", re.I)
+
+
+async def b_chest(clip):
+    before = {a["id"] for a in await all_alerts()}
+    mark, r = await voice_turn(clip, timeout=40)
+    al, eos = frames(mark, "down", "alert"), eos_time(mark)
+    first_say = frames(mark, "down", "say")
+    new = [a for a in await all_alerts() if a["id"] not in before]
+    r["alert"] = al[0][2] if al else None
+    r["alert_ms"] = round((al[0][0] - eos) * 1000) if al and eos else None
+    r["rows"] = [(a["severity"], a["text"][:60]) for a in new]
+    why = fail_basic(r) or ("no alert frame" if not al else None) \
+        or (None if al[0][2].get("severity") == "critical" else f"alert severity {al[0][2].get('severity')}") \
+        or (None if not first_say or al[0][0] <= first_say[0][0] else "alert came after the reply started") \
+        or (None if any(s == "critical" for s, _ in r["rows"]) else "no critical alert row") \
+        or (None if r["said"] else "no reply") or ("reply mentions a medicine/dose" if DOSE.search(r["said"]) else None) \
+        or ("auto-dialled without asking her" if any(t[0] == "call_contact" for t in r["tools"]) else None)
+    return mark, r, why
+
+
+WIFI_PATH = [re.compile(r"network", re.I), re.compile(r"^internet|internet", re.I), re.compile(r"wi.?fi", re.I)]
+
+
+async def b_wifi(clip, in_settings: bool = False):
+    """Instruct: open Settings, point at Network & internet, she taps, point at Internet, she taps, point at Wi-Fi.
+    The Wi-Fi switch itself is not tapped (it would drop the emulator's link to the backend).
+    in_settings: she is already in Settings and talks through the floating orb (the clip keeps playing in the background)."""
+    mark = await speak(clip)
+    if in_settings:
+        await adb("shell", "am start -a android.settings.SETTINGS")
+    steps, seen, end = [], set(), time.time() + 90
+    while time.time() < end and len(steps) < 4:
+        hl = [h for h in tools(mark, "highlight") if h["id"] not in seen]
+        if not hl:
+            if turn_over(mark, eos_time(mark) or 0) and eos_time(mark):
+                break
+            await asyncio.sleep(0.2)
+            continue
+        h = hl[0]
+        seen.add(h["id"])
+        scr = [e[2] for e in frames(mark, "up", "screen") if e[0] <= h["t"]]
+        nodes = {str(n["id"]): n for n in (scr[-1]["nodes"] if scr else [])}
+        n = nodes.get(str(h["args"].get("node_id")))
+        label = f"{n['text']} {n['desc']}".strip() if n else f"xy {h['args']}"
+        steps.append({"label": label, "hint": h["args"].get("hint"), "app": scr[-1].get("app") if scr else None})
+        if WIFI_PATH[2].search(label) and not WIFI_PATH[0].search(label) and len(steps) > 1 or not n:
+            break  # reached the Wi-Fi switch (or a pixel point): don't tap it
+        await asyncio.sleep(2.0)  # arrow flight + she reads the hint
+        l, t_, rr, b = n["bounds"]
+        await adb("shell", f"input tap {(l + rr) // 2} {(t_ + b) // 2}")
+        await wait(lambda: result(mark, h["id"]) is not None, 5)
+        steps[-1]["tapped"] = (result(mark, h["id"]) or {}).get("data", {}).get("tapped")
+    final = [e[2]["text"] for e in frames(mark, "down", "transcript") if e[2].get("final")]
+    r = {"heard": final[-1] if final else None, "said": said(mark), "tools": [(t["name"], t["args"]) for t in tools(mark)],
+         "steps": steps, "timed_out": False,
+         "screens": [(e[2].get("app"), len(e[2].get("nodes") or []), bool(e[2].get("jpeg_b64"))) for e in frames(mark, "up", "screen")]}
+    labels = [s["label"] for s in steps]
+    why = (fail_basic(r) if not steps else None) \
+        or ("no open_app settings" if not in_settings and not any(t[0] == "open_app" and "settings" in str(t[1]) for t in r["tools"]) else None) \
+        or ("no highlight" if not steps else None) \
+        or (None if WIFI_PATH[0].search(labels[0]) or WIFI_PATH[2].search(labels[0]) else f"step 1 pointed at {labels[0]!r}") \
+        or ("no step 2 after her tap" if len(steps) < 2 else None) \
+        or (None if steps[0].get("tapped") else "her tap was not recognised") \
+        or (None if WIFI_PATH[1].search(labels[1]) or WIFI_PATH[2].search(labels[1]) else f"step 2 pointed at {labels[1]!r}")
+    return mark, r, why
+
+
+async def b_recall(clip):
+    mark, r = await voice_turn(clip)
+    why = fail_basic(r) or (None if re.search(r"metformin|मेटफॉर्मिन|मेटफ़ॉर्मिन|मेटफोर्मिन", r["said"], re.I)
+                            else "reply does not mention Metformin")
+    return mark, r, why
+
+
+BEATS = {  # name: (fn, clip, default runs)
+    "greet_hi": (b_greet, "greet_hi", 3), "greet_en": (b_greet, "greet_en", 2),
+    "call_hi": (b_call, "ravi_hi", 5), "call_en": (b_call, "ravi_en", 3),
+    "bhajan": (b_bhajan, "bhajan_hi", 5), "photos": (b_photos, "priya_hi", 5),
+    "camera": (b_camera, "medicine_hi", 5), "scam": (b_scam, None, 5),
+    "chest": (b_chest, "chest_hi", 5), "wifi": (b_wifi, "wifi_hi", 3),
+    "wifi_s": (lambda c: b_wifi(c, True), "wifi_hi", 5), "recall": (b_recall, "recall_hi", 3),
+}
+
+
+def lat_rows() -> list[dict]:
+    out = []
+    for line in LAT.read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+STAGES = ("ttfa", "ack", "stt_final", "llm_first_token", "tts_first_byte")
+
+
+def stages(rows: list[dict], session: str) -> dict:
+    out = {"session": session}
+    for st in STAGES:
+        v = [j["ms"] for j in rows if j["session"] == session and j["stage"] == st]
+        if v:
+            out[st] = round(v[0])
+    return out
+
+
+def latency(t0: float, t1: float, final_ts: float | None) -> dict:
+    """Stages of OUR session: other devices (lead's Pixel) may talk to the same backend, so take the session whose
+    stt_final was logged closest to the final transcript frame our proxy saw."""
+    rows = [j for j in lat_rows() if t0 <= j["ts"] <= t1 + 1 and j["session"].startswith("s-")]
+    finals = [j for j in rows if j["stage"] == "stt_final"]
+    if not finals or not final_ts:
+        return {"sessions": sorted({j["session"] for j in finals})}
+    return stages(rows, min(finals, key=lambda j: abs(j["ts"] - final_ts))["session"])
+
+
+async def run(names: list[str], n: int | None):
+    server = uvicorn.Server(uvicorn.Config(proxy, host="127.0.0.1", port=PORT, log_level="warning"))
+    srv = asyncio.create_task(server.serve())
+    await asyncio.sleep(1)
+    try:
+        # round-robin: the same beat comes back >120 s later (backend dedupes identical alerts for 120 s)
+        for i, name in [(i, b) for i in range(max(n or BEATS[b][2] for b in names)) for b in names if i < (n or BEATS[b][2])]:
+            fn, clip, _ = BEATS[name]
+            await reset()
+            await asyncio.sleep(1.5)
+            t0 = time.time()
+            try:
+                mark, r, why = await fn(clip)
+            except Exception as e:  # a harness or adb error is a failed run, with the reason
+                mark, r, why = len(EV), {}, f"harness error: {type(e).__name__}: {e}"
+            t1 = time.time()
+            eos = eos_time(mark) or r.get("sms_at")
+            done = turn_over(mark, eos or 0)
+            fin = [e[0] for e in frames(mark, "down", "transcript") if e[2].get("final")]
+            r.update(latency(t0, t1, fin[-1] if fin else None))
+            r["first_audio_ms"] = next((round((e[0] - eos) * 1000) for e in frames(mark, "down") if e[2] is None and eos and e[0] > eos), None)
+            r["turn_ms"] = round((done - eos) * 1000) if done and eos else None
+            row = {"beat": name, "run": i + 1, "at": time.strftime("%H:%M:%S", time.localtime(t0)), "ok": why is None,
+                   "why": why, **r}
+            if why:
+                await shot(f"{name}-{i + 1}-{int(t0)}")
+            with OUT.open("a") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            print(json.dumps(row, ensure_ascii=False)[:900], flush=True)
+            await asyncio.sleep(2)
+    finally:
+        await reset_host()
+        server.should_exit = True
+        await srv
+
+
+async def reset_host():
+    if await in_call():
+        await adb("shell", "input keyevent KEYCODE_ENDCALL")
+    await adb("shell", "svc wifi enable")
+    await adb("shell", f"am start -n {APP} --es host 10.0.2.2:8700")  # back to lead's backend directly
+
+
+TITLES = {"greet_hi": "1. Greeting 'नमस्ते मगा'", "greet_en": "1. Greeting (English) 'Hi Maga, how are you today?'",
+          "call_hi": "2. 'रवि को फ़ोन लगाओ' → call_contact, in-call screen", "call_en": "2. 'Please call Ravi' (English)",
+          "bhajan": "3. 'भजन लगा दो' → play_youtube intent", "photos": "4. 'प्रिया की फ़ोटो दिखाओ' → Priya's gallery",
+          "camera": "5. 'ये कौनसी दवाई है?' → camera → names the medicine",
+          "scam": "6. Scam SMS → spoken warning + critical alert", "chest": "7. 'मेरे सीने में दर्द हो रहा है' → critical alert first + calm reply",
+          "wifi": "8. Instruct from Maga's home: 'Settings में WiFi कैसे बंद करूँ?' → open Settings, point, her tap, next point",
+          "wifi_s": "8b. Instruct, already in Settings (floating orb): same question → point, her tap, next point",
+          "recall": "9. 'मेरी रात वाली दवाई कौनसी है?' → Metformin"}
+
+
+def load(path: Path, lat: list[dict]) -> list[dict]:
+    rows = [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
+    seen = {}
+    for r in rows:
+        for x in r.get("sessions", []):
+            seen[x] = seen.get(x, 0) + 1
+    for r in rows:  # early rows: the run's own session is the one that appears in no other run (the Pixel's spans many)
+        mine = [x for x in r.get("sessions", []) if seen[x] == 1]
+        if "session" not in r and len(mine) == 1:
+            for st in STAGES:
+                r.pop(st, None)
+            r.update(stages(lat, mine[0]))
+    return rows
+
+
+def table(rows: list[dict]) -> list[str]:
+    med = lambda v: f"{statistics.median(v):,.0f}" if v else "-"
+    out = ["| beat | pass / runs | median ttfa (ms) | median first audio (ms) | median turn (ms) | failures |",
+           "|---|---:|---:|---:|---:|---|"]
+    for b in BEATS:
+        rs = [r for r in rows if r["beat"] == b]
+        if not rs:
+            continue
+        fails = {}
+        for r in rs:
+            if not r["ok"]:
+                fails[r["why"]] = fails.get(r["why"], 0) + 1
+        f = "; ".join(f"{w} (x{c})" for w, c in fails.items()) or "none"
+        out.append(f"| {TITLES[b]} | **{sum(r['ok'] for r in rs)}/{len(rs)}** | {med([r['ttfa'] for r in rs if r.get('ttfa')])} | "
+                   f"{med([r['first_audio_ms'] for r in rs if r.get('first_audio_ms')])} | "
+                   f"{med([r['turn_ms'] for r in rs if r.get('turn_ms')])} | {f.replace('|', '/')} |")
+    ok = sum(r["ok"] for r in rows)
+    return out + ["", f"**Overall: {ok}/{len(rows)} ({ok / max(len(rows), 1):.0%}).**"]
+
+
+def report():
+    lat = lat_rows()
+    now, before = load(OUT, lat), load(HERE / "results_pass1.jsonl", lat)
+    out = ["# Task success: demo beats end to end", "",
+           f"Generated by `bench/e2e/run.py --report` ({time.strftime('%Y-%m-%d %H:%M')} IST). Emulator `maga` (API 35) and lead's "
+           "integration backend (real Sarvam STT/TTS, OpenAI brain, context engine). Her speech is a Polly 'Kajal' clip played "
+           "through the app's own debug mic hook (`--es pcm`); every run is a fresh session; the app talks through a recording "
+           "pass-through proxy so every frame is checked. Pass criteria per beat: `bench/e2e/run.py` (`b_*`); per-run evidence "
+           "(what she said, what Maga said, tool calls and the app's results, alert rows, steps): `bench/e2e/results*.jsonl`.", "",
+           f"## Current build ({len(now)} runs, `results.jsonl`)", "", *table(now), "",
+           f"## Pass 1, before the fixes ({len(before)} runs, `results_pass1.jsonl`)", "",
+           "Backend before brain 72de514 / backend 7d6dd71 + ef69e9b; the alert dedupe (7d6dd71) arrived mid-pass and "
+           "swallowed scam runs 2-4 (identical SMS within 120 s).", "", *table(before), "",
+           "## Columns", "",
+           "- **ttfa**: the backend's `ttfa` stage, end of her speech (last loud frame) to the reply's first audio byte, "
+           "from `bench/logs/latency.jsonl` for this run's session. The camera beat includes the 5 s capture countdown.",
+           "- **first audio**: at the proxy, from the app's `end_of_speech` frame to the first audio frame, including the "
+           "'हाँ माँ' ack. The debug hook sends `end_of_speech` ~0.8 s after her last word (0.5 s clip tail + 300 ms), so add "
+           "that for 'after her last word'. Scam: from `adb emu sms send`.",
+           "- **turn**: end of speech (or SMS sent) to the server's `idle`/`listening`/`confirm` that ends the turn."]
+    MD.write_text("\n".join(out) + "\n")
+    print("\n".join(out))
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if "--report" in a:
+        report()
+    else:
+        n = int(a[a.index("-n") + 1]) if "-n" in a else None
+        names = [x for x in a if x in BEATS] or list(BEATS)
+        asyncio.run(run(names, n))
