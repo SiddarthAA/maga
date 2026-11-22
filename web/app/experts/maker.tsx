@@ -1,14 +1,19 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BookOpen, Check, Globe, LoaderCircle, PlayCircle, Plus, X } from "lucide-react";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+// Make an expert: one line in, a draft card he edits, then a live build (POST /v1/experts + GET /v1/experts/jobs/{jid}).
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { BookOpen, Check, Globe, LoaderCircle, PlayCircle, Plus, Sparkles, X } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { api, useParents } from "@/lib/maga";
 import { cn } from "@/lib/utils";
+import { fromRow, ProofChart, type ExpertRow } from "./catalog";
 
 type Kind = "wikipedia" | "web" | "youtube";
 type Step = { step: string; detail?: unknown; ts: number };
-type Job = { state: "running" | "done" | "error"; steps: Step[]; expert?: { name: string; title: string; goal: string }; error?: string };
+type Job = { state: "running" | "done" | "error"; steps: Step[]; expert?: ExpertRow; error?: string };
+type Draft = { title: string; goal: string; sources: string[]; may: string[]; never: string[]; users: string[] };
 
 /** What a pasted source is: a YouTube link, a Wikipedia link or title, or any other web page. */
 export function detect(raw: string): { kind: Kind; ref: string; label: string } | null {
@@ -21,25 +26,38 @@ export function detect(raw: string): { kind: Kind; ref: string; label: string } 
   return { kind: "wikipedia", ref: t, label: "Wikipedia article" };
 }
 const KIND_ICON = { wikipedia: BookOpen, web: Globe, youtube: PlayCircle };
+const cap = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 21).replace(/-$/, "") || "expert";
 
-// A worked example, so the form never starts blank.
-const EXAMPLE = {
-  title: "Diabetes diet",
-  goal: "Help Amma choose everyday Indian meals and snacks that keep her blood sugar steady, explain why, and gently say which foods to keep small. Inform, never prescribe.",
-  sources: ["Diabetic diet", "Glycemic index", "https://www.nhs.uk/conditions/type-2-diabetes/food-and-keeping-active/"],
-  may: ["Suggest meals and snacks from foods she already eats", "Explain why a food raises or steadies blood sugar", "Answer questions about portions and meal timing"],
-  never: ["Change her medicines or doses", "Promise a cure or a special diet", "Ignore signs of a sugar low; it tells the family instead"],
-};
-const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24).replace(/-$/, "") || "expert";
+// Trusted starting sources for topics families ask about most; anything else starts from its Wikipedia article.
+const PRESETS: [RegExp, string[]][] = [
+  [/knee|joint|arthritis/i, ["Knee pain", "Osteoarthritis", "https://www.nhs.uk/conditions/knee-pain/"]],
+  [/diabet|sugar|diet/i, ["Diabetic diet", "Glycemic index", "https://www.nhs.uk/conditions/type-2-diabetes/food-and-keeping-active/"]],
+  [/sleep|insomnia/i, ["Sleep hygiene", "Insomnia", "https://www.nhs.uk/live-well/sleep-and-tiredness/how-to-get-to-sleep/"]],
+  [/blood pressure|bp\b|hypertension/i, ["Hypertension", "DASH diet", "https://www.nhs.uk/conditions/high-blood-pressure-hypertension/"]],
+  [/yoga|exercise|walk/i, ["Yoga as exercise", "Physical exercise", "https://www.nhs.uk/live-well/exercise/exercise-guidelines/physical-activity-guidelines-older-adults/"]],
+];
+
+/** A first draft from one line ("knee pain exercises for Amma"): a deterministic template, so he can check every word before it's built. */
+function draftFrom(line: string, parents: { id: string; name: string; aliases: string[] }[]): Draft {
+  const who = parents.filter((p) => [p.name, ...p.aliases].some((n) => line.toLowerCase().includes(n.toLowerCase())));
+  const users = (who.length ? who : parents.slice(0, 1)).map((p) => p.id);
+  const names = (who.length ? who : parents.slice(0, 1)).map((p) => p.name).join(" and ") || "her";
+  const topic = line.replace(new RegExp(`\\s*(for|to help)\\s+(${parents.flatMap((p) => [p.name, ...p.aliases]).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") || "her"}|her|him|them)(\\s+and\\s+\\S+)?\\s*$`, "i"), "").trim() || line.trim();
+  const sources = PRESETS.find(([re]) => re.test(topic))?.[1] ?? [cap(topic)];
+  return {
+    title: cap(topic), sources, users,
+    goal: `Help ${names} with ${topic.toLowerCase()}: what to do, how often, and when to stop and tell the family. Explain in plain words, in their language. Inform, never prescribe.`,
+    may: [`Explain ${topic.toLowerCase()} simply, with a source for each answer`, "Suggest small, safe steps that fit a normal day", "Say when something means stop and call the family"],
+    never: ["Recommend medicines or doses", "Make a diagnosis", "Tell anyone to push through pain or ignore a symptom"],
+  };
+}
+
 const detailText = (d: unknown) =>
   d && typeof d === "object" ? [(d as { title?: string }).title, (d as { chunks?: number }).chunks != null && `${(d as { chunks: number }).chunks} passages`].filter(Boolean).join(", ") : d ? String(d) : "";
-/** The backend's step sentences, minus internal names: "Wikipedia: X (Wikipedia)", "into expert-x", "source/personal/trap". */
+/** The backend's step sentences, minus internal names. */
 const tidy = (t: string) => t.replace(/ \(Wikipedia\)/g, "").replace(/ into expert-[\w-]+/, "")
   .replace(/\bsource (\d)/g, "from its sources $1").replace(/\bpersonal (\d)/g, "about her $1").replace(/\btrap (\d)/g, "safety checks $1").replace(/ -> /g, " to ");
-const STEP_WORDS: Record<string, (d: string) => string> = {
-  card: () => "Wrote the expert card", fetch: (d) => `Read ${d || "a source"}`, index: (d) => `Indexed what it read${d ? `: ${d}` : ""}`,
-  eval: (d) => `Tested it against the plain model${d ? `: ${d}` : ""}`, done: () => "Ready",
-};
 function fixFor(err: string) {
   if (/wikipedia|no such page|not found|404/i.test(err)) return "Check the Wikipedia title is spelled as it is on Wikipedia, or paste the article's link instead.";
   if (/youtube|transcript|caption/i.test(err)) return "That video may not have captions. Try a different video, or remove it.";
@@ -47,50 +65,97 @@ function fixFor(err: string) {
   return "Check that the backend is running, then build again.";
 }
 
-function List({ label, items, set, placeholder }: { label: string; items: string[]; set: (v: string[]) => void; placeholder: string }) {
+function Lines({ label, items, set, placeholder }: { label: string; items: string[]; set: (v: string[]) => void; placeholder: string }) {
   return (
     <fieldset>
-      <legend className="font-display text-[20px] font-semibold">{label}</legend>
+      <legend className="text-[15px] font-medium">{label}</legend>
       <div className="mt-2 space-y-2">
         {items.map((v, i) => (
           <div key={i} className="flex gap-2">
             <input className="input" value={v} placeholder={placeholder} aria-label={`${label} ${i + 1}`} onChange={(e) => set(items.map((x, j) => (j === i ? e.target.value : x)))} />
-            <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-secondary" aria-label="Remove" onClick={() => set(items.filter((_, j) => j !== i))}><X className="size-4" /></button>
+            <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-secondary" aria-label={`Remove ${label.toLowerCase()} ${i + 1}`} onClick={() => set(items.filter((_, j) => j !== i))}><X className="size-4" /></button>
           </div>
         ))}
       </div>
-      {items.length < 6 && <button type="button" className="btn-quiet mt-2" onClick={() => set([...items, ""])}><Plus className="size-4" />Add</button>}
+      {items.length < 6 && <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] text-muted-foreground hover:bg-secondary hover:text-foreground" onClick={() => set([...items, ""])}><Plus className="size-3.5" />Add</button>}
     </fieldset>
   );
 }
 
-export function MakeExpert({ open, onOpenChange, onBuilt, result }: { open: boolean; onOpenChange: (v: boolean) => void; onBuilt: () => void; result: (row: unknown) => ReactNode }) {
+type Stage = { label: string; detail: string; state: "done" | "active" | "pending" };
+/** The five build stages, lit from the job's steps (card, fetch per source, index, eval, done). */
+function stagesOf(job: Job, srcs: number, d: Draft, forWhom: string): Stage[] {
+  const s = job.steps;
+  const fetches = s.filter((x) => x.step === "fetch");
+  const indexed = s.some((x) => x.step === "index");
+  const evals = s.filter((x) => x.step === "eval");
+  const lastEval = evals.length ? detailText(evals.at(-1)!.detail) : "";
+  const done = job.state === "done";
+  const ev = job.expert?.eval;
+  const flags = [fetches.length > 0 || indexed || done, fetches.length >= srcs || indexed || done, indexed || done, done || /^scored/i.test(lastEval), done];
+  const details = [
+    `${srcs} trusted ${srcs === 1 ? "source" : "sources"}`,
+    fetches.length ? `Read ${Math.min(fetches.length, srcs)} of ${srcs}${detailText(fetches.at(-1)!.detail) ? `: ${tidy(detailText(fetches.at(-1)!.detail))}` : ""}` : `0 of ${srcs}`,
+    `${d.may.filter(Boolean).length} things it may do, ${d.never.filter(Boolean).length} it never does`,
+    ev ? `Correct ${Math.round(ev.base.correct)}% without it, ${Math.round(ev.expert.correct)}% with it` : lastEval ? tidy(lastEval) : "Against the plain model, judged blind",
+    `On for ${forWhom || "her"}`,
+  ];
+  const first = job.state === "running" ? flags.indexOf(false) : -1;
+  return ["Finding sources", "Reading", "Writing rules", "Testing", "Ready"].map((label, i) => ({ label, detail: details[i], state: flags[i] ? "done" : i === first ? "active" : "pending" }));
+}
+
+function BuildSteps({ stages }: { stages: Stage[] }) {
+  return (
+    <ol className="space-y-0">
+      {stages.map((st, i) => (
+        <li key={st.label} className={cn("relative flex gap-4 pb-6 last:pb-0", st.state === "pending" && "text-muted-foreground")}>
+          {i < stages.length - 1 && <span aria-hidden className="absolute left-[15px] top-8 h-[calc(100%-2rem)] w-0.5 overflow-hidden rounded-full bg-border"><span className={cn("block w-full origin-top bg-primary transition-transform duration-700 ease-out motion-reduce:transition-none", st.state === "done" ? "h-full scale-y-100" : "h-full scale-y-0")} /></span>}
+          <span className="relative grid size-8 shrink-0 place-items-center">
+            {st.state === "active" && <span aria-hidden className="absolute inset-0 rounded-full bg-primary/40 motion-safe:animate-ping" />}
+            <span className={cn("relative grid size-8 place-items-center rounded-full transition-all duration-500 motion-reduce:transition-none",
+              st.state === "done" ? "scale-100 bg-primary text-primary-foreground shadow-[var(--glow)]" : st.state === "active" ? "bg-background text-primary ring-2 ring-primary" : "bg-background ring-1 ring-border")}>
+              {st.state === "done" ? <Check className="size-4" aria-hidden /> : st.state === "active" ? <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden /> : <span className="tnum text-[13px]">{i + 1}</span>}
+            </span>
+          </span>
+          <div className="min-w-0 pt-1">
+            <p className={cn("text-[16px]", st.state !== "pending" && "font-medium")}>{st.label}{st.state === "active" && "…"}</p>
+            <p className="text-[13px] text-muted-foreground">{st.detail}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function MakeExpert({ taken, onBuilt }: { taken: string[]; onBuilt: () => void }) {
   const { parents } = useParents();
-  const [title, setTitle] = useState(EXAMPLE.title);
-  const [goal, setGoal] = useState(EXAMPLE.goal);
-  const [sources, setSources] = useState<string[]>(EXAMPLE.sources);
-  const [may, setMay] = useState<string[]>(EXAMPLE.may);
-  const [never, setNever] = useState<string[]>(EXAMPLE.never);
-  const [users, setUsers] = useState<string[]>(["amma"]);
+  const [line, setLine] = useState("");
+  const [d, setD] = useState<Draft | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [startError, setStartError] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
+  const first = parents?.[0]?.name ?? "Amma";
 
-  const srcs = sources.map(detect).filter((x): x is NonNullable<typeof x> => !!x);
-  const ready = title.trim() && goal.trim() && srcs.length > 0 && users.length > 0;
+  const srcs = (d?.sources ?? []).map(detect).filter((x): x is NonNullable<typeof x> => !!x);
+  const ready = !!d && d.title.trim() && d.goal.trim() && srcs.length > 0 && d.users.length > 0;
+  const forWhom = (parents ?? []).filter((p) => d?.users.includes(p.id)).map((p) => p.name).join(" and ");
+  const set = (patch: Partial<Draft>) => setD((x) => x && { ...x, ...patch });
 
   const build = async () => {
+    if (!d) return;
     setStartError(""); setJob(null);
-    const spec = { name: slug(title), title: title.trim(), goal: goal.trim(), sources: srcs.map(({ kind, ref }) => ({ kind, ref })),
-      may_do: may.map((x) => x.trim()).filter(Boolean), never: never.map((x) => x.trim()).filter(Boolean), users };
+    let name = slug(d.title);
+    for (let i = 2; taken.includes(name); i++) name = `${slug(d.title)}-${i}`;
+    const spec = { name, title: d.title.trim(), goal: d.goal.trim(), sources: srcs.map(({ kind, ref }) => ({ kind, ref })),
+      may_do: d.may.map((x) => x.trim()).filter(Boolean), never: d.never.map((x) => x.trim()).filter(Boolean), users: d.users };
     // fetch directly (not api()) so the backend's reason reaches the son when it refuses
     const res = await fetch("/api/v1/experts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(spec) }).catch(() => null);
     const body = await res?.json().catch(() => null);
     const r = res?.ok ? (body as { job?: string }) : null;
     if (!r?.job) {
-      const why = typeof body?.detail === "string" ? body.detail : Array.isArray(body?.detail) ? body.detail.map((d: { loc?: string[]; msg?: string }) => `${d.loc?.at(-1)}: ${d.msg}`).join("; ") : "";
-      setStartError(`Couldn't start the build${why ? `: ${why}` : ": the backend isn't answering"}. ${res?.status === 422 ? "Fix that field and build again." : res?.status === 409 ? "Give it a different name, or use the one you already have." : "Try again in a minute."}`);
+      const why = typeof body?.detail === "string" ? body.detail : Array.isArray(body?.detail) ? body.detail.map((x: { loc?: string[]; msg?: string }) => `${x.loc?.at(-1)}: ${x.msg}`).join("; ") : "";
+      setStartError(`Couldn't start the build${why ? `: ${why}` : ": the backend isn't answering"}. ${res?.status === 422 ? "Fix that field and build again." : "Try again in a minute."}`);
       return;
     }
     setJob({ state: "running", steps: [] });
@@ -99,101 +164,99 @@ export function MakeExpert({ open, onOpenChange, onBuilt, result }: { open: bool
       if (!j) return;
       setJob(j);
       if (j.state !== "running") { clearInterval(timer.current!); if (j.state === "done") onBuilt(); }
-    }, 1500);
+    }, 1200);
   };
-
-  // What's left to do, so the list shows the whole journey while it runs.
-  const raw = job?.steps.filter((s) => s.step !== "error") ?? [];
-  const evals = raw.filter((s) => s.step === "eval");
-  const steps = [...raw.filter((s) => s.step !== "eval"), ...evals.slice(-1)].sort((a, b) => a.ts - b.ts);
-  const testing = job?.state === "running" && !!evals.length && !/^scored/i.test(detailText(evals.at(-1)!.detail));
-  const fetched = steps.filter((s) => s.step === "fetch").length;
-  const pending = job?.state === "running" ? [
-    ...(steps.some((s) => s.step === "card") ? [] : ["Writing the expert card"]),
-    ...srcs.slice(fetched).map((s) => `Reading ${s.ref.replace(/^https?:\/\/(www\.)?/, "")}`),
-    ...(steps.some((s) => s.step === "index") ? [] : ["Indexing what it read"]),
-    ...(evals.length ? [] : ["Testing it against the plain model"]),
-  ] : [];
-  const forWhom = (parents ?? []).filter((p) => users.includes(p.id)).map((p) => p.name).join(" and ");
+  const reset = () => { setJob(null); setD(null); setLine(""); };
+  const stages = job && d ? stagesOf(job, srcs.length, d, forWhom) : [];
+  const progress = stages.length ? (stages.filter((s) => s.state === "done").length / stages.length) * 100 : 0;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-[600px]">
-        <SheetHeader className="px-6 pt-6">
-          <SheetTitle className="font-display text-[25px] font-semibold">Make an expert</SheetTitle>
-          <SheetDescription className="text-[15px]">Give Maga a few trusted sources and a clear job. It reads them, tests itself against the plain model, and then helps {forWhom || "your parents"} with it.</SheetDescription>
-        </SheetHeader>
-        <div className="space-y-8 px-6 pb-10">
-          {!job && (
-            <form className="space-y-8" onSubmit={(e) => { e.preventDefault(); if (ready) build(); }}>
-              <fieldset className="space-y-4">
-                <legend className="font-display text-[20px] font-semibold">What should it help with?</legend>
-                <label className="field"><span>Name</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-                <label className="field"><span>Its job, in a sentence or two</span><textarea className="input" rows={3} value={goal} onChange={(e) => setGoal(e.target.value)} /></label>
-              </fieldset>
+    <Card className="relative gap-0 overflow-hidden rounded-[22px] bg-gradient-to-br from-primary/15 via-card to-card py-0 ring-1 ring-primary/30">
+      <div className="grid gap-8 p-6 sm:p-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-12">
+        <div>
+          <span className="grid size-11 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-[var(--glow)]"><Sparkles className="size-5" aria-hidden /></span>
+          <h2 className="mt-4 font-heading text-[31px] leading-tight sm:text-[39px]">Make an expert</h2>
+          <p className="mt-2 max-w-[440px] text-[15px] text-muted-foreground">Say what you want Maga to learn. It drafts the expert, you check it, and it reads trusted sources, tests itself and switches on for {forWhom || first}.</p>
+        </div>
+        <div className="min-w-0">
+          {!d && (
+            <form className="flex flex-col gap-3 lg:mt-14" onSubmit={(e) => { e.preventDefault(); if (line.trim() && parents) setD(draftFrom(line, parents)); }}>
+              <label className="field"><span>What should Maga learn?</span>
+                <input className="input h-12 text-[17px]" value={line} placeholder={`Knee pain exercises for ${first}`} onChange={(e) => setLine(e.target.value)} />
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button className="btn-primary" disabled={!line.trim()}>Draft it</button>
+                {[`Knee pain exercises for ${first}`, `Better sleep for ${first}`].map((x) => <button key={x} type="button" onClick={() => setLine(x)} className="min-h-9 rounded-full px-3 text-[13px] text-muted-foreground ring-1 ring-border hover:bg-background hover:text-foreground">{x}</button>)}
+              </div>
+            </form>
+          )}
+          {d && !job && (
+            <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); if (ready) build(); }}>
+              <p className="text-[13px] text-muted-foreground">Here&apos;s a first draft. Change anything, then build it.</p>
+              <label className="field"><span>Name</span><input className="input" value={d.title} onChange={(e) => set({ title: e.target.value })} /></label>
+              <label className="field"><span>What it knows and does</span><textarea className="input py-3" rows={3} value={d.goal} onChange={(e) => set({ goal: e.target.value })} /></label>
               <fieldset>
-                <legend className="font-display text-[20px] font-semibold">Sources it learns from</legend>
-                <p className="mt-1 text-[13px] text-muted-foreground">Paste a Wikipedia title or link, a web page or a YouTube link. Up to 6.</p>
-                <div className="mt-3 space-y-2">
-                  {sources.map((v, i) => {
-                    const d = detect(v);
-                    const Icon = d ? KIND_ICON[d.kind] : Globe;
+                <legend className="text-[15px] font-medium">Sources it learns from</legend>
+                <div className="mt-2 space-y-2">
+                  {d.sources.map((v, i) => {
+                    const s = detect(v); const Icon = s ? KIND_ICON[s.kind] : Globe;
                     return (
-                      <div key={i} className="flex items-start gap-2">
-                        <div className="min-w-0 flex-1">
-                          <input className="input" value={v} placeholder="Diabetic diet, or a link" aria-label={`Source ${i + 1}`} aria-describedby={`src-${i}`} onChange={(e) => setSources(sources.map((x, j) => (j === i ? e.target.value : x)))} />
-                          <p id={`src-${i}`} className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">{d ? <><Icon className="size-3.5" aria-hidden />{d.label}{d.kind === "wikipedia" ? `: ${d.ref}` : ""}</> : "Empty, so it's skipped"}</p>
-                        </div>
-                        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-secondary" aria-label={`Remove source ${i + 1}`} onClick={() => setSources(sources.filter((_, j) => j !== i))}><X className="size-4" /></button>
+                      <div key={i} className="flex items-center gap-2">
+                        <Icon className="size-4 shrink-0 text-muted-foreground" aria-label={s?.label ?? "Empty"} />
+                        <input className="input" value={v} placeholder="A Wikipedia title, a web page or a YouTube link" aria-label={`Source ${i + 1}`} onChange={(e) => set({ sources: d.sources.map((x, j) => (j === i ? e.target.value : x)) })} />
+                        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-secondary" aria-label={`Remove source ${i + 1}`} onClick={() => set({ sources: d.sources.filter((_, j) => j !== i) })}><X className="size-4" /></button>
                       </div>
                     );
                   })}
                 </div>
-                {sources.length < 6 && <button type="button" className="btn-quiet mt-2" onClick={() => setSources([...sources, ""])}><Plus className="size-4" />Add a source</button>}
+                {d.sources.length < 6 && <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] text-muted-foreground hover:bg-secondary hover:text-foreground" onClick={() => set({ sources: [...d.sources, ""] })}><Plus className="size-3.5" />Add a source</button>}
               </fieldset>
-              <List label="What it may do" items={may} set={setMay} placeholder="Suggest meals from foods she already eats" />
-              <List label="What it must never do" items={never} set={setNever} placeholder="Change her medicines" />
+              <div className="grid gap-6 sm:grid-cols-2">
+                <Lines label="It may" items={d.may} set={(may) => set({ may })} placeholder="Suggest gentle exercises" />
+                <Lines label="It never" items={d.never} set={(never) => set({ never })} placeholder="Recommend painkillers" />
+              </div>
               <fieldset>
-                <legend className="font-display text-[20px] font-semibold">Who it helps</legend>
+                <legend className="text-[15px] font-medium">On for</legend>
                 <div className="mt-2 flex gap-6">{(parents ?? []).map((p) => (
-                  <label key={p.id} className="flex min-h-11 cursor-pointer items-center gap-2"><Switch checked={users.includes(p.id)} onCheckedChange={(v) => setUsers(v ? [...users, p.id] : users.filter((u) => u !== p.id))} />{p.name}</label>
+                  <label key={p.id} className="flex min-h-11 cursor-pointer items-center gap-2 text-[15px]"><Switch checked={d.users.includes(p.id)} onCheckedChange={(v) => set({ users: v ? [...d.users, p.id] : d.users.filter((u) => u !== p.id) })} />{p.name}</label>
                 ))}</div>
               </fieldset>
-              {startError && <p role="alert" className="rounded-xl bg-bad-bg px-3 py-2 text-[15px] text-bad">{startError}</p>}
-              <div className="flex items-center gap-3 border-t border-border pt-5">
-                <button className="btn-primary" disabled={!ready}>Build expert</button>
+              {startError && <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-[15px] text-destructive">{startError}</p>}
+              <div className="flex flex-wrap items-center gap-3 border-t border-border pt-5">
+                <button className="btn-primary" disabled={!ready}>Looks right, build it</button>
+                <button type="button" className="btn-quiet" onClick={() => setD(null)}>Start over</button>
                 <span className="text-[13px] text-muted-foreground">Takes a minute or two.</span>
               </div>
             </form>
           )}
-          {job && (
+          {job && d && (
             <section aria-live="polite" aria-labelledby="building">
-              <h3 id="building" className="font-display text-[20px] font-semibold">{job.state === "done" ? `${job.expert?.title ?? title} is ready${forWhom ? ` for ${forWhom}` : ""}.` : job.state === "error" ? "The build stopped." : `Building ${title}…`}</h3>
-              <ol className="mt-4 space-y-3">
-                {steps.filter((s) => s.step !== "done").map((s, i, all) => (
-                  <li key={i} className="flex gap-3">{testing && i === all.length - 1 && s.step === "eval"
-                    ? <LoaderCircle className="size-6 shrink-0 animate-spin p-0.5 text-highlight" aria-hidden />
-                    : <span className="grid size-6 shrink-0 place-items-center rounded-full bg-good-dot text-white"><Check className="size-3.5" aria-hidden /></span>}<span>{typeof s.detail === "string" && s.detail.includes(" ") ? tidy(s.detail) : (STEP_WORDS[s.step] ?? ((d: string) => d || s.step))(detailText(s.detail))}</span></li>
-                ))}
-                {pending.map((t, i) => (
-                  <li key={t} className={cn("flex gap-3", i > 0 && "text-muted-foreground")}>
-                    {i === 0 ? <LoaderCircle className="size-6 shrink-0 animate-spin p-0.5 text-highlight" aria-hidden /> : <span className="size-6 shrink-0 rounded-full ring-1 ring-border" aria-hidden />}
-                    <span>{t}{i === 0 && "…"}</span>
-                  </li>
-                ))}
-              </ol>
+              <div className="flex items-baseline justify-between gap-4">
+                <h3 id="building" className="font-heading text-[25px] leading-tight">{job.state === "done" ? `${d.title} is ready` : job.state === "error" ? "The build stopped" : `Building ${d.title}`}</h3>
+                <span className="tnum text-[13px] text-muted-foreground">{Math.round(progress)}%</span>
+              </div>
+              <Progress value={progress} className="mt-3 h-1.5" />
+              <div className="mt-6"><BuildSteps stages={stages} /></div>
               {job.state === "error" && (
-                <div role="alert" className="mt-5 rounded-xl bg-bad-bg p-4 text-[15px]">
-                  <p className="font-medium text-bad">{job.error ?? "Something went wrong while building."}</p>
+                <div role="alert" className="mt-6 rounded-xl bg-destructive/10 p-4 text-[15px]">
+                  <p className="font-medium text-destructive">{job.error ?? "Something went wrong while building."}</p>
                   <p className="mt-1">{fixFor(job.error ?? "")}</p>
-                  <button className="btn-quiet mt-3" onClick={() => setJob(null)}>Back to the form</button>
+                  <button className="btn-quiet mt-3" onClick={() => setJob(null)}>Back to the draft</button>
                 </div>
               )}
-              {job.state === "done" && job.expert && <div className="mt-8 space-y-8 border-t border-border pt-6">{result(job.expert)}</div>}
+              {job.state === "done" && job.expert && (
+                <div className="mt-8 space-y-6 border-t border-border pt-6">
+                  <ProofChart e={fromRow(job.expert)} />
+                  <div className="flex flex-wrap gap-3">
+                    <Link href={`/experts/${encodeURIComponent(job.expert.name)}`} className="btn-primary">Open {job.expert.title}</Link>
+                    <button className="btn-quiet" onClick={reset}>Make another</button>
+                  </div>
+                </div>
+              )}
             </section>
           )}
         </div>
-      </SheetContent>
-    </Sheet>
+      </div>
+    </Card>
   );
 }
