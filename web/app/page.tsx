@@ -54,30 +54,40 @@ function DayStrip({ day, s }: { day: Day; s: Slot[] }) {
     ...day.memories.flatMap((m) => { const k = kindOf(m); return k ? [{ min: minOf(m.ts), kind: k, label: `Talked with Maga at ${clock(m.ts)}` }] : []; }),
   ];
   const x = (m: number) => (Math.min(1, Math.max(0, (m - START) / (END - START)))) * w;
-  // markers closer than 40 px merge into the most important one, with a count
+  const lead = (g: Mark[]) => [...g].sort((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind))[0];
+  // a word under each marker; close markers merge (by on-screen space for their labels) and show the most important one
+  const word = (g: Mark[]) => {
+    const m = lead(g), meds = g.filter((k) => k.kind === "taken").length;
+    return m.kind === "taken" ? (meds > 1 ? "medicines" : m.label.split(":")[0]) : m.kind === "scam" ? "scam stopped" : m.kind === "music" ? "bhajan"
+      : m.kind === "call" ? "call" : m.kind === "talk" ? "talked" : m.kind === "missed" ? `missed ${m.label.split(":")[0]}` : m.label.split(":")[0];
+  };
+  const room = (g: Mark[]) => Math.max(28, word(g).length * 6.6 + 10);
   const groups: Mark[][] = [];
-  [...ms].sort((a, b) => a.min - b.min).forEach((m) => { const g = groups.at(-1); if (g && x(m.min) - x(g[0].min) < 40) g.push(m); else groups.push([m]); });
+  [...ms].sort((a, b) => a.min - b.min).forEach((m) => {
+    const g = groups.at(-1);
+    if (g && x(m.min) - x(lead(g).min) < (room(g) + room([m])) / 2) g.push(m); else groups.push([m]);
+  });
   const now = istNow().minutes;
   return (
-    <div ref={box} className="relative mt-7 h-14" aria-label="Her day so far">
-      <div className="absolute inset-x-0 top-4 h-px bg-border" />
-      {now > START && <div className="absolute left-0 top-4 h-px bg-highlight/70" style={{ width: x(now) }} />}
-      {now > START && now < END && <span className="absolute top-4 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-highlight ring-4 ring-highlight/20" style={{ left: x(now) }} title={`Now, ${clockOf(`${Math.floor(now / 60)}:${now % 60}`)}`} />}
+    <div ref={box} className="relative mt-7 h-[68px]" aria-label="Her day so far">
+      {[[START, "6 AM"], [12 * 60, "Noon"], [18 * 60, "6 PM"], [END, "11 PM"]].map(([m, l]) => (
+        <span key={l} className="absolute top-0 -translate-x-1/2 whitespace-nowrap text-[11px] text-muted-foreground/80 first:translate-x-0 last:-translate-x-full" style={{ left: x(m as number) }}>{l}</span>
+      ))}
+      <div className="absolute inset-x-0 top-7 h-px bg-border" />
+      {now > START && <div className="absolute left-0 top-7 h-px bg-highlight/70" style={{ width: x(now) }} />}
+      {now > START && now < END && <span className="absolute top-7 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-highlight ring-4 ring-highlight/20" style={{ left: x(now) }} title={`Now, ${clockOf(`${Math.floor(now / 60)}:${now % 60}`)}`} />}
       <ul>
         {groups.map((g) => {
-          const lead = [...g].sort((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind))[0], Icon = ICON[lead.kind];
+          const m = lead(g), Icon = ICON[m.kind];
           return (
-            <li key={lead.min + lead.kind} title={g.map((m) => m.label).join("\n")} className={cn("absolute top-4 z-10 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full", TONE[lead.kind])} style={{ left: x(lead.min) }}>
-              <Icon className="size-3.5" strokeWidth={2.2} aria-hidden />
-              {g.length > 1 && <span aria-hidden className="tnum absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-foreground px-1 text-[10px] font-semibold text-background">+{g.length - 1}</span>}
-              <span className="sr-only">{g.map((m) => m.label).join(". ")}</span>
+            <li key={m.min + m.kind} title={g.map((k) => k.label).join("\n")} className="absolute top-7 z-10 flex -translate-x-1/2 flex-col items-center" style={{ left: x(m.min), marginTop: -14 }}>
+              <span className={cn("grid size-7 place-items-center rounded-full", TONE[m.kind])}><Icon className="size-3.5" strokeWidth={2.2} aria-hidden /></span>
+              <span aria-hidden className={cn("mt-1 whitespace-nowrap text-[12px]", m.kind === "missed" || m.kind === "scam" ? "text-bad" : "text-muted-foreground")}>{word(g)}</span>
+              <span className="sr-only">{g.map((k) => k.label).join(". ")}</span>
             </li>
           );
         })}
       </ul>
-      {[[START, "6 AM"], [12 * 60, "Noon"], [18 * 60, "6 PM"], [END, "11 PM"]].map(([m, l]) => (
-        <span key={l} className="absolute top-9 -translate-x-1/2 whitespace-nowrap text-[12px] text-muted-foreground first:translate-x-0 last:-translate-x-full" style={{ left: x(m as number) }}>{l}</span>
-      ))}
     </div>
   );
 }
@@ -93,7 +103,7 @@ function parse(text: string): Line[] {
   });
 }
 type Row = { ts: number; title: string; icon: typeof Check; lines?: Line[]; trace?: Trace; tone?: "ok" | "alert" };
-function rowsOf(day: Day, traces: Trace[]): Row[] {
+function rowsOf(day: Day, traces: Trace[], him: string): Row[] {
   const midnight = istNow().midnight;
   const eps = day.memories.filter((m) => m.kind === "episode").sort((a, b) => a.ts - b.ts);
   const rows: Row[] = eps.map((e, i) => {
@@ -101,7 +111,7 @@ function rowsOf(day: Day, traces: Trace[]): Row[] {
     const act = lines.find((l) => l.who === "action" && !/^She (said|didn)/.test(l.text));
     const doses = day.doses.filter((d) => d.ts >= midnight && Math.abs(d.ts - e.ts) < 20 * 60 && d.status === "taken");
     const part = minOf(e.ts) < 12 * 60 ? "morning" : minOf(e.ts) < 17 * 60 ? "afternoon" : "night";
-    const title = doses.length ? (doses.length > 1 ? `Gave her the ${part} medicines: ${doses.map((d) => d.medication).join(", ")}` : `Gave her ${doses[0].medication}`)
+    const title = doses.length ? (doses.length > 1 ? `Gave ${him} the ${part} medicines: ${doses.map((d) => d.medication).join(", ")}` : `Gave ${him} ${doses[0].medication}`)
       : act ? act.text : "Talked with Maga";
     const from = eps[i - 1]?.ts ?? e.ts - 3 * 3600;
     const trace = [...traces].filter((t) => t.ts > from && t.ts <= e.ts + 120).sort((a, b) => b.ts - a.ts)[0];
@@ -115,7 +125,7 @@ function rowsOf(day: Day, traces: Trace[]): Row[] {
   return rows.sort((a, b) => b.ts - a.ts);
 }
 
-function DidRow({ r }: { r: Row }) {
+function DidRow({ r, name }: { r: Row; name: string }) {
   const [open, setOpen] = useState(false);
   const [en, setEn] = useState<Map<string, string> | null>(null);
   useEffect(() => { if (open && r.lines && !en) translate(r.lines.map((l) => l.text)).then((m) => setEn(new Map(m))); }, [open, r.lines, en]);
@@ -134,7 +144,7 @@ function DidRow({ r }: { r: Row }) {
             <p key={i} className="text-[14px] text-muted-foreground">{l.text}</p>
           ) : (
             <div key={i}>
-              <p className="text-[15px]"><span className="mr-2 text-[13px] text-muted-foreground">{l.who === "maga" ? "Maga" : "Her"}</span><span lang={/[ऀ-ॿ]/.test(l.text) ? "hi" : undefined}>{l.text}</span></p>
+              <p className="text-[15px]"><span className="mr-2 text-[13px] text-muted-foreground">{l.who === "maga" ? "Maga" : name}</span><span lang={/[ऀ-ॿ]/.test(l.text) ? "hi" : undefined}>{l.text}</span></p>
               {en?.get(l.text) && <p className="text-[13px] text-muted-foreground">{en.get(l.text)}</p>}
             </div>
           ))}
@@ -171,7 +181,7 @@ export default function Today() {
   const brief = briefs[parent.id];
   const taken = s.filter((x) => x.status === "taken").length;
   const next = s.find((x) => x.status === "due");
-  const rows = rowsOf(day, traces);
+  const rows = rowsOf(day, traces, pronoun(parent, day.settings).him);
   const remind = async () => { const ok = await api(`/users/${parent.id}/remind-now`, "POST", {}); setReminded(ok ? `Maga is reminding ${parent.name} now.` : "Couldn't reach her phone. Try again in a moment."); };
 
   return (
@@ -182,7 +192,7 @@ export default function Today() {
         {brief === undefined ? <Skeleton className="mt-4 h-5 w-4/5" /> : <p className="mt-3 max-w-[640px] text-[18px] leading-relaxed text-muted-foreground">{brief?.brief || sub}</p>}
         {st !== "ok" && missed && (
           <div className="mt-5 flex flex-wrap items-center gap-3">
-            <button className="btn-primary" onClick={remind}>Ask Maga to remind her</button>
+            <button className="btn-primary" onClick={remind}>Ask Maga to remind {pronoun(parent).him}</button>
             {reminded && <span className="text-[15px] text-muted-foreground" aria-live="polite">{reminded}</span>}
           </div>
         )}
@@ -225,7 +235,7 @@ export default function Today() {
       <section className="mt-12" aria-labelledby="did">
         <h2 id="did" className="font-display text-[22px] font-semibold">Maga did today</h2>
         {rows.length === 0 ? <p className="mt-3 text-muted-foreground">A quiet day so far. What {parent.name} does with Maga shows up here.</p> : (
-          <ul className="mt-2 divide-y divide-border">{rows.map((r) => <DidRow key={r.ts + r.title} r={r} />)}</ul>
+          <ul className="mt-2 divide-y divide-border">{rows.map((r) => <DidRow key={r.ts + r.title} r={r} name={parent.name} />)}</ul>
         )}
         <Link href="/conversations" className="mt-3 inline-block px-2 text-[14px] text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground">See earlier conversations</Link>
       </section>

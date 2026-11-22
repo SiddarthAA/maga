@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Car, Check, LoaderCircle, Pill, PlayCircle, ShoppingBasket, Square } from "lucide-react";
 import {
-  answerTask, cancelTask, clock, getTask, TENANT, listTasks, LIVE, normOnboarding, api, useParents,
+  answerTask, cancelTask, clock, getTask, pronoun, TENANT, listTasks, LIVE, normOnboarding, api, useParents,
   type OnboardStep, type Parent, type Task,
 } from "@/lib/maga";
 import { cn } from "@/lib/utils";
@@ -18,7 +18,7 @@ type Expert = keyof typeof EXPERT;
 const PREFILL: Record<Expert, (n: string) => string> = {
   ride: (n) => `Book ${n} an auto to the temple`,
   youtube: (n) => `Play Hanuman Chalisa on ${n}'s phone`,
-  medicine: (n) => `Remind ${n} about her next medicine now`,
+  medicine: (n) => `Remind ${n} about the next medicine now`,
   groceries: (n) => `Order ${n}'s usual milk and atta`,
 };
 /** Which expert a free-text request is for. */
@@ -72,10 +72,13 @@ export function Approval({ t, name, onAnswered, compact }: { t: Task; name: stri
   const words = EXPERT[t.expert as Expert] ?? { yes: "Yes, go ahead", no: "No" };
   const answer = async (yes: boolean) => { setBusy(true); await answerTask(t.id, yes); setBusy(false); onAnswered(); };
   return (
-    <div role="alert" className={cn("flex flex-wrap items-center gap-4 rounded-[18px] border border-highlight/60 bg-highlight-bg", compact ? "px-4 py-3" : "px-6 py-5")}>
+    <div role="alert" className={cn("flex flex-col gap-4 rounded-[18px] border border-highlight/60 bg-highlight-bg sm:flex-row sm:items-center", compact ? "px-4 py-3" : "px-6 py-5")}>
       <div className="min-w-0 flex-1">
         <p className={cn("font-display font-semibold", compact ? "text-[17px]" : "text-[22px] leading-snug")}>{(t.approval?.question && tidy(t.approval.question).text) || `Shall Maga go ahead for ${name}?`}</p>
-        {approvalLine(t.approval) && <p className="mt-1 text-[15px] text-muted-foreground">{approvalLine(t.approval)}</p>}
+        {(() => { // the detail line only when it adds something the question doesn't already say
+          const q = t.approval?.question ?? "", line = approvalLine(t.approval);
+          return line && !line.split(". ").every((part) => q.includes(part.replace(/^Fare /, "").replace(/^\S+ \S+ to /, ""))) ? <p className="mt-1 text-[15px] text-muted-foreground">{line}</p> : null;
+        })()}
       </div>
       <div className="flex gap-2">
         <button className="btn-quiet" disabled={busy} onClick={() => answer(false)}>{words.no}</button>
@@ -218,14 +221,14 @@ export function FamilyTasks({ p }: { p: Parent }) {
   return (
     <section aria-labelledby="ask">
       <h2 id="ask" className="font-display text-[22px] font-semibold">Ask Maga to do something for {p.name}</h2>
-      <p className="mt-1 text-[15px] text-muted-foreground">Maga tells {p.name} first, does it on her phone, and asks you before it books or pays.</p>
+      <p className="mt-1 text-[15px] text-muted-foreground">Maga tells {p.name} first, does it on {pronoun(p).her} phone, and asks you before it books or pays.</p>
       <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send(); }}>
         <input className="input flex-1" value={text} onChange={(e) => { setText(e.target.value); setPicked(null); }} placeholder={`For example: book ${p.name} an auto to the temple`} aria-label={`What should Maga do for ${p.name}?`} />
         <button className="btn-primary" disabled={!text.trim() || sending}>{sending ? "Sending…" : "Ask Maga"}</button>
       </form>
       <div className="mt-3 flex flex-wrap gap-2">
         {(["ride", "medicine"] as Expert[]).map((k) => {
-          const { icon: Icon, label } = EXPERT[k];
+          const { icon: Icon } = EXPERT[k], label = k === "medicine" ? `Remind ${pronoun(p).him} of medicine` : EXPERT[k].label;
           return (
             <button key={k} onClick={() => { setPicked(k); setText(PREFILL[k](p.name)); setErr(""); }} aria-pressed={expert === k}
               className={cn("inline-flex min-h-10 items-center gap-2 rounded-full px-4 text-[15px] ring-1 transition-colors", expert === k ? "bg-foreground text-background ring-foreground" : "bg-card ring-border hover:bg-secondary")}>
