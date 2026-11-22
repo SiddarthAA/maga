@@ -412,7 +412,7 @@ def test_situation_media_control_and_recap(monkeypatch):
         return out
     # paused video + a bare "play it": media_control play straight away (speak first), no LLM, no new search
     out = asyncio.run(go("Play it again", "फिर से चलाओ"))
-    assert [x.name if isinstance(x, ToolCall) else x for x in out] == ["फिर से चला रहा हूँ, माँ।", "media_control"] and out[1].args == {"action": "play"}
+    assert [x.name if isinstance(x, ToolCall) else x for x in out] == ["media_control", "फिर से चला रहा हूँ, माँ।"] and out[0].args == {"action": "play"}
     out = asyncio.run(go("Stop it", "रोक दो"))  # pause first, then the short line
     assert [x.name if isinstance(x, ToolCall) else x for x in out] == ["media_control", "रोक दिया है, माँ।"] and out[0].args == {"action": "pause"}
     assert b.expects_reply("s1") is False
@@ -420,9 +420,9 @@ def test_situation_media_control_and_recap(monkeypatch):
     out = asyncio.run(go("What were we doing?", "हम क्या कर रहे थे?"))
     assert out == ["हम हनुमान चालीसा सुन रहे थे, माँ।"]
     assert "Right now" in seen["text"] and "Hanuman Chalisa' paused" in seen["text"] and "[person] Ravi is her son" in seen["text"]
-    # no media in the situation: "चलाओ" isn't hijacked
-    asyncio.run(go("Play it", "चलाओ", ContextPack()))
-    assert "Right now" not in seen["text"]
+    # no media in the situation and nothing resumed: say so honestly, never 'playing again'
+    out = asyncio.run(go("Play it", "चलाओ", ContextPack()))
+    assert out[-1] == "अभी कुछ नहीं चल रहा, माँ। भजन लगा दूँ?", out
 
 
 def test_devanagari_contact_name_goes_out_latin(monkeypatch):
@@ -618,7 +618,7 @@ def test_generic_play_resumes(monkeypatch):
                 b.tool_result("s1", ToolResult(x.id, True, {"state": state} if x.name == "media_control" else {}))
         return [x.name if isinstance(x, ToolCall) else x for x in out]
     # last action was play_youtube: resume it, no search, no LLM
-    assert asyncio.run(go(opened, "playing")) == ["फिर से चला रहा हूँ, माँ।", "media_control"] and not calls
+    assert asyncio.run(go(opened, "playing")) == ["media_control", "फिर से चला रहा हूँ, माँ।"] and not calls
     # state unknown: try media_control play first; it resumed -> done
     assert asyncio.run(go(ContextPack(), "playing")) == ["media_control", "फिर से चला रहा हूँ, माँ।"] and not calls
     # state unknown and nothing resumed -> only then the normal turn searches
@@ -1769,3 +1769,28 @@ def test_a_fare_jump_asks_again(monkeypatch):
     assert [c.name for c in calls].count("confirm") == 2  # ₹95 -> ₹160 is more than 20%: she's asked again
     assert "Request Auto" not in [c.args.get("target", {}).get("label") for c in calls if c.name == "ui_action"]
     assert out[-1] == "ठीक है माँ, बुक नहीं किया।"
+
+
+def test_ruk_do_pauses_and_nothing_playing_is_honest(monkeypatch):
+    scripted(monkeypatch, lambda *a: iter(()))
+    playing = ContextPack([ContextItem("media: YouTube 'Hanuman Chalisa' playing", "situation", "situation", 1.0)])
+    for en, hi in (("Stop.", "रुक दो।"), ("Stop", "रुको"), ("stop", "")):
+        out = _go(brain(), en, hi, "auto", playing, lambda c: ToolResult(c.id, True))
+        assert out[0].args == {"action": "pause"}, (en, hi, out)  # never close a playing bhajan on 'stop' / 'रुक दो'
+    out = _go(brain(), "Close it", "बंद करो", "auto", playing, lambda c: ToolResult(c.id, True))
+    assert out[0].args == {"action": "close"}
+    b = brain()
+    for en, hi in (("Next", "अगला"), ("Play it", "चलाओ")):
+        out = _go(b, en, hi, "auto", ContextPack(), lambda c: ToolResult(c.id, False, {"error": "no media session"}))
+        assert out[-1] == "अभी कुछ नहीं चल रहा, माँ। भजन लगा दूँ?" and b.expects_reply("s1") is True, (hi, out)
+
+
+def test_keyboard_nodes_are_never_rendered():
+    from brain import screen as S
+    sc = {"app": "com.ubercab", "windows": [
+        {"type": "application", "app": "com.ubercab", "nodes": [{"id": 1, "text": "Sri Venkateswara", "editable": True},
+                                                                {"id": 2, "text": "Sri Venkateswara Temple, Malleswaram", "clickable": True}]},
+        {"type": "input_method", "app": "com.google.android.inputmethod.latin", "title": "",
+         "nodes": [{"id": 100 + i, "text": k, "clickable": True} for i, k in enumerate(["q q", "w w", "Swamy", "Swami", "Done", "Pop-Up Window"])]}]}
+    f = S.flat(sc)
+    assert [n["id"] for n in f["nodes"]] == [1, 2] and f["keyboard"] and "keyboard open" in S.render(f) and "Swamy" not in S.render(f)

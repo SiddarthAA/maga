@@ -28,7 +28,7 @@ def label(n: dict) -> str:
 
 def render(screen: dict) -> str:
     """One line per node: [id] Class "text" desc="..." click (l,t,r,b). Labels capped at 80 chars."""
-    lines = [f"app={screen.get('app', '?')}"]
+    lines = [f"app={screen.get('app', '?')}" + (" (keyboard open: type with action type; never tap keyboard keys)" if screen.get("keyboard") else "")]
     for n in screen.get("nodes", []):
         s = f"[{n.get('id')}] {str(n.get('cls') or '').rsplit('.', 1)[-1]}"
         if n.get("text"):
@@ -82,6 +82,7 @@ def gate(act: dict, screen: dict) -> tuple[str, str] | None:
     return None
 
 
+IME = re.compile(r"input_?method|inputmethod|keyboard|gboard|swiftkey|com\.google\.android\.inputmethod", re.I)
 CHROME = re.compile(r"(microphone|camera|location)( and \w+)? in use|^battery|wi-?fi|signal|^\d{1,2}:\d{2}$|notification", re.I)
 
 
@@ -106,15 +107,19 @@ def flat(screen: dict | None) -> dict | None:
         return {**screen, "nodes": [n for n in screen.get("nodes") or [] if not chrome_node(n, screen)]} if screen.get("nodes") else screen
     nodes = [n for n in screen.get("nodes") or [] if not chrome_node(n, screen)]
     seen = {str(n.get("id")) for n in nodes}
+    keyboard = False
     for w in screen["windows"]:
         if "systemui" in str(w.get("app") or "") and not str(w.get("type", "")).lower() in ("app", "application"):
             continue  # status bar, privacy chip, nav bar, heads-ups: never a node to render or tap (headsup() reads windows)
+        if IME.search(f"{w.get('type', '')} {w.get('app', '')} {w.get('title', '')}"):
+            keyboard = True  # ~40 key nodes ('q q', 'Swamy', 'Done') the model must never tap; brain types with ui_action type
+            continue
         for n in w.get("nodes") or []:
             if str(n.get("id")) not in seen:
                 nodes.append(n)
                 seen.add(str(n.get("id")))
     pip = any(w.get("pip") or str(w.get("type", "")).lower() == "pip" for w in screen["windows"])
-    return {**screen, "nodes": nodes, "pip": screen.get("pip") or pip}
+    return {**screen, "nodes": nodes, "pip": screen.get("pip") or pip, "keyboard": screen.get("keyboard") or keyboard}
 
 
 BLOCKERS = [  # (kind, what she'd call it, words on screen); rules first, the LLM only for what these miss

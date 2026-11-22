@@ -369,9 +369,10 @@ MEDIA_CMD = [
                                r"\bturn (it )?down\b|\b(awaaz|awaz|aawaz) (kam karo|kam kar do|dheere karo)\b", re.I)),
     ("next", re.compile(r"\bnext( one| video| song)?\b|अगला|अगली वाली|\bagla\b|\bskip( it| this)?\b", re.I)),
     ("previous", re.compile(r"\bprevious( one| video)?\b|\bgo back to the last\b|पिछला|पिछली वाली|\bpichla\b", re.I)),
-    ("close", re.compile(r"\b(close|exit|quit)\b|\bstop (the |this |that )?(video|song|bhajan|it|youtube)\b|\bturn off (the )?(video|youtube)\b|"
+    ("pause", re.compile(r"\bpause\b|रोको|रोक दो|रोक दीजिए|रुक दो|रुको|रुकिए|रुक जाओ|\b(roko|rok do|ruko|ruk do|ruk jao)\b", re.I)),
+    ("close", re.compile(r"\b(close|exit|quit)\b|\bturn off (the )?(video|youtube)\b|"
                          r"बंद (करो|कर दो|कीजिए|करिए)|हटाओ|हटा दो|\b(band karo|band kar do|hatao|hata do)\b", re.I)),
-    ("pause", re.compile(r"\bpause\b|रोको|रोक दो|रोक दीजिए|\b(roko|rok do)\b", re.I)),
+    ("pause", re.compile(r"\bstop\b", re.I)),  # the pivot's bare 'stop' over playing media means pause, never close
 ]
 
 
@@ -391,6 +392,11 @@ def media_command(turn: Turn, context: ContextPack | None) -> str | None:
             if t and rx.search(t) and (has_media or name in ("another", "volume_up", "volume_down", "next", "previous")):
                 return name
     return None
+
+
+def generic_play_only(turn: Turn) -> bool:
+    """'चलाओ' / 'play it' with nothing named: resuming is all it can mean."""
+    return any(PLAY_BARE.search(t) or generic_play(t) for t in (turn.text, turn.native) if t) and not YT_CONTENT.search(f"{turn.text} {turn.native}")
 
 
 def media_intent(turn: Turn, context: ContextPack) -> str | None:
@@ -1284,14 +1290,12 @@ class LLMBrain:
         call = ToolCall(_id(), "media_control", {"action": cmd})
         line = {"close": "media_closed", "pause": "paused", "next": "media_next", "previous": "media_previous",
                 "volume_up": "volume_up", "volume_down": "volume_down"}[cmd]
-        if cmd in ("next", "previous"):  # say it, then switch (the new one starts after Maga stops talking)
+        yield call
+        r = await self._wait(call)  # speak only after the phone says it worked: never claim it played or moved on
+        if r.ok or cmd.startswith("volume"):
             yield lines[line]
-            yield call
-            await self._wait(call)
-        else:  # stop/turn down first, then speak, so Maga is heard
-            yield call
-            await self._wait(call)
-            yield lines[line]
+        else:
+            yield lines["nothing_playing"]  # a question: the listening window opens for her 'हाँ'
 
     async def _saved_address(self, turn: Turn) -> str | None:
         """Her saved place named in the request ('मंदिर' -> 'Sri Venkateswara Temple, Malleswaram') from her profile places,
@@ -1542,17 +1546,17 @@ class LLMBrain:
                     said += line
                     did.append(call.name)
                     return
+                if not wants_youtube(turn) and generic_play_only(turn):  # nothing to resume: ask, never pretend it played
+                    yield (line := lines["nothing_playing"])
+                    said += line
+                    return
             elif act:  # resume/pause what's open, no new search
                 call = ToolCall(_id(), "media_control", {"action": act})
-                if act == "play":  # speak, then play; pause first, then speak, so Maga never talks over her video
-                    yield (line := lines["resume"])
-                    yield call
-                else:
-                    yield call
-                    yield (line := lines["paused"])
+                yield call
+                r_ = await self._wait(call)  # speak after the phone's answer, never before
+                yield (line := (lines["resume"] if act == "play" else lines["paused"]) if r_.ok else lines["nothing_playing"])
                 said += line
                 did.append(call.name)
-                await self._wait(call)
                 return
             slot = self.pending.pop(turn.session, None)
             if slot and time.time() - slot["ts"] > 180:
@@ -1999,7 +2003,8 @@ class LLMBrain:
                     f"then tap Choose/Book, then Confirm pickup, then Request (Maga asks her once before the first of these). "
                     f"Don't retype the destination unless the screen asks for it.")
         else:  # the typing path (Sid's demo): 'Where to?' -> type -> best suggestion -> vehicle -> fare -> stop
-            goal = (f"Book {vehicle} on {app_name} to {drop}. 1) Tap 'Where to?' (or the destination box). 2) Type exactly "
+            goal = (f"Book {vehicle} on {app_name} to {drop}. 1) Tap 'Where to?' (or the destination box); if it already holds a "
+                    f"different place, tap its Clear/× first. 2) Type exactly "
                     f"'{drop}'. 3) Tap the suggestion whose title best matches '{place_name or drop}' or its address '{drop}' "
                     f"(not a random nearby place). 4) If asked, confirm the pickup as her current location. 5) Pick {vehicle}. "
                     f"6) Stop before the final Book/Choose/Confirm tap. Plan steps: {steps_}.")
