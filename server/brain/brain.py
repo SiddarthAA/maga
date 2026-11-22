@@ -646,6 +646,9 @@ def confirm_answer(text: str) -> bool | None:
     return None
 
 
+LAUNCHER = re.compile(r"launcher|\.home$|trebuchet|lawnchair", re.I)
+
+
 def mode_from_settings(context: ContextPack | None) -> str | None:
     """'auto' | 'instruct' from the family settings item, when backend puts the current mode there ('mode: auto')."""
     for i in (context.items if context else []):
@@ -1969,9 +1972,10 @@ class LLMBrain:
             if s.get("app") and len(s.get("nodes") or []) >= 3 and (not want or s.get("app") == want):
                 return
 
-    async def _start(self, turn: Turn, goal: str, app: str | None, p: dict, steps: dict):
+    async def _start(self, turn: Turn, goal: str, app: str | None, p: dict, steps: dict, guide: bool = False):
         """First look at the screen. If the task's app isn't in front (she is on Maga's own screen, say), tell her,
-        open it, and look again once it has loaded."""
+        open it, and look again once it has loaded. guide=True (instruct mode): never open it for her; she goes to the
+        home screen herself and the loop points at the app's icon there."""
         lines = lines_for(p, turn)
         async for x in self._screen(steps):
             yield x
@@ -1979,6 +1983,20 @@ class LLMBrain:
         here = (s or {}).get("app") or ""
         if t and here != t[0] or (not t and here in ("", *p.get("own_packages", []))):
             if not t:  # nothing named and nothing useful in front: let the model say what to open
+                return
+            if guide:
+                if LAUNCHER.search(here):
+                    return  # on the home screen already: the loop points at the icon
+                yield lines["go_home"].format(app=t[1])
+                for _ in range(8):  # ~20 s for her to press home
+                    await asyncio.sleep(2.5)
+                    async for x in self._screen(steps, settle=True):
+                        yield x
+                    now = (steps["screen"] or {}).get("app") or ""
+                    if now and now != here and now not in p.get("own_packages", []):
+                        return
+                yield lines["stuck"]
+                steps.update(screen=None, stop="she didn't go to the home screen")
                 return
             yield lines["opening"].format(app=t[1])
             call = ToolCall(_id(), "open_app", {"package": t[0]})
@@ -2627,7 +2645,7 @@ class LLMBrain:
         self.last_task[(turn.tenant, turn.user)] = (goal, app)
         done, steps = [], {}
         out.update(ok=False, why="step budget used up")
-        async for x in self._start(turn, goal, app, p, steps):
+        async for x in self._start(turn, goal, app, p, steps, guide=True):  # instruct: she opens it herself
             yield x
         if steps.get("stop"):
             out["why"] = steps["stop"]

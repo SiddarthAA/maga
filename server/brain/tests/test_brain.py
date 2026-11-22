@@ -174,9 +174,8 @@ def test_instruct_opens_settings_and_points(monkeypatch):
     out = run(brain(), "instruct", lambda c: ToolResult(c.id, True, next(screens) if c.name == "read_screen" else {"tapped": True}),
               text="How do I make the letters bigger in settings?")
     seq = [x.name if isinstance(x, ToolCall) else x.strip() for x in out]
-    assert seq[:7] == ["read_screen", "चलिए सेटिंग्स खोलते हैं, माँ।", "open_app", "read_screen", "read_screen", "read_screen",
-                       "नीचे डिस्प्ले दबाइए।"], seq
-    assert out[2].args == {"package": SETTINGS}
+    # instruct never opens it for her: she goes home, the loop points from there (Settings comes up in the fake)
+    assert seq[:2] == ["read_screen", "माँ, पहले नीचे बीच वाला होम बटन दबाइए। फिर मैं सेटिंग्स दिखाता हूँ।"] and "open_app" not in seq and "ui_action" not in seq, seq
     hl = [x.args for x in out if isinstance(x, ToolCall) and x.name == "highlight"]
     assert hl == [{"node_id": 2, "hint": "डिस्प्ले"}, {"node_id": 2, "hint": "यहाँ"}, {"node_id": 1, "hint": "खींचिए"}], hl
     assert seq[-1] == "शाबाश माँ!" and not any("[" in x for x in seq if isinstance(x, str))
@@ -256,7 +255,7 @@ def test_howto_goes_straight_to_guide(monkeypatch):
         return [x async for x in b.respond(t, ContextPack(), mode, Verdict("safe")) if not isinstance(x, ToolCall) or
                 b.tool_result("s1", dev(x)) or True]
     out = asyncio.run(go("instruct"))
-    assert [x.name for x in out if isinstance(x, ToolCall)][:3] == ["read_screen", "open_app", "read_screen"], out
+    assert "open_app" not in names(out) and "ui_action" not in names(out), out  # instruct: guide only
     assert any(isinstance(x, ToolCall) and x.name == "highlight" for x in out)
     out = asyncio.run(go("auto"))  # auto: the same rule goes to ui_task, which acts instead of pointing
     assert "वाई-फ़ाई बंद हो गया।" in out
@@ -282,7 +281,7 @@ def test_blocked_app_stops_the_guide(monkeypatch):
         yield
     scripted(monkeypatch, fn)
     t = Turn("maga", "amma", "s1", "How do I turn off WiFi in Settings?", "hi-IN", 0, "सेटिंग्स में वाईफाई कैसे बंद करूँ?")
-    for mode, err, line in (("instruct", "blocked by family settings", "इजाज़त"), ("auto", "launch failed", "नहीं खुल पाया")):
+    for mode, err, line in (("auto", "blocked by family settings", "इजाज़त"), ("auto", "launch failed", "नहीं खुल पाया")):
         b = brain()
 
         def dev(c):
@@ -324,7 +323,7 @@ def test_guide_never_ends_silently(monkeypatch):
         return ToolResult(c.id, True, {"tapped": True})
     out = run(brain(), "instruct", dev, text="How do I make the letters bigger in Settings?")
     seq = [x.name if isinstance(x, ToolCall) else x.strip() for x in out]
-    assert seq[:6] == ["read_screen", "चलिए सेटिंग्स खोलते हैं, माँ।", "open_app", "read_screen", "read_screen", "read_screen"], seq
+    assert seq[:2] == ["read_screen", "माँ, पहले नीचे बीच वाला होम बटन दबाइए। फिर मैं सेटिंग्स दिखाता हूँ।"] and "open_app" not in seq, seq
     # [POINT:none] with no words -> one 'can't see' line and one more look, then it points; [DONE] alone -> a closing line
     assert "माँ, मुझे ये ठीक से दिख नहीं रहा, एक बार फिर कोशिश करते हैं।" in seq and "highlight" in seq, seq
     assert seq[-1] == "हो गया माँ, शाबाश!", seq
@@ -1998,3 +1997,37 @@ def test_ride_first_item_is_instant_and_son_sees_no_house_numbers(monkeypatch):
     out = _go(brain(), "Call the car", "गाड़ी बुला दो", "auto", RIDE_ON, lambda c: ToolResult(c.id, True))
     assert out == ["ठीक है माँ।", "माँ, कहाँ जाना है?"], out
     assert B.landmark("204, Road Number 55, CBI Colony, Jubilee Hills, Hyderabad, Telangana 500033", False) == "CBI Colony, Jubilee Hills"
+
+
+def test_settings_mode_decides_guide_or_act(monkeypatch):
+    """The son's toggle (backend's settings note 'mode: instruct') wins over the session's mode: instruct only points."""
+    launcher = {"app": "com.google.android.apps.nexuslauncher", "w": 1080, "h": 2400,
+                "nodes": [{"id": 0, "text": "Phone", "clickable": True}, {"id": 1, "text": "YouTube", "clickable": True},
+                          {"id": 2, "text": "Chrome", "clickable": True}]}
+    yt = {"app": "com.google.android.youtube", "w": 1080, "h": 2400, "nodes": [{"id": 0, "text": "Home"}, {"id": 1, "text": "Shorts"},
+          {"id": 2, "text": "Search"}]}
+
+    def fn(model, tools, force, msgs):
+        screen = msgs[-1]["content"][0]["text"]
+        if force == "act":  # auto: act on the icon, then done
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "1", "risk": "none", "say": ""} if "Chrome" in screen
+                           else {"action": "done", "risk": "none", "say": "YouTube खुल गया।"})
+        elif not tools:  # instruct: point at it
+            yield "[POINT:1:YouTube] यहाँ YouTube दबाइए।" if "Chrome" in screen else "[DONE] शाबाश माँ!"
+    scripted(monkeypatch, fn)
+    for note, want, never in (("instruct", "highlight", "ui_action"), ("auto", "ui_action", "highlight")):
+        ctx = ContextPack([ContextItem(f"Family settings: enabled experts: health; mode: {note}.", "settings", "settings", 1.0)])
+        state = {"tapped": False}
+
+        def dev(c):
+            if c.name in ("highlight", "ui_action"):
+                state["tapped"] = True
+                return ToolResult(c.id, True, {"tapped": True})
+            return ToolResult(c.id, True, (yt if state["tapped"] else launcher) if c.name == "read_screen" else {})
+        out = _go(brain(), "How do I open YouTube?", "YouTube कैसे खोलूँ?", "auto" if note == "instruct" else "instruct", ctx, dev)
+        seq = names(out)
+        assert never not in seq, (note, out)
+        if note == "instruct":  # she taps; Maga never opens or taps anything for her
+            assert want in seq and "open_app" not in seq, out
+        else:  # auto acts (opens YouTube itself)
+            assert "open_app" in seq or want in seq, out
