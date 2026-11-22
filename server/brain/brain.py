@@ -1169,7 +1169,9 @@ class LLMBrain:
         # backend sets this to show her voice rides on the dashboard like family tasks (contracts 'Ride lifecycle'):
         # {"start": async (turn, task) -> on_step | None (fills task['id']), "end": async (turn, task) -> None (task['result'] set)}
         self.task_hooks: dict | None = None
-        self._voice_task: dict[str, tuple] = {}  # session -> (task, on_step) of her current voice ride  # (tenant, user) -> her last booked ride {vehicle, place, plate, otp, app, ts}  # her last context per session (saved places' Hindi names for rides/tasks)
+        self._voice_task: dict[str, tuple] = {}
+        self._was_q: dict[str, bool] = {}
+        self._ride_req: dict[str, tuple] = {}  # session -> (her ride turn, ts): a bare 'हाँ' to a ride question resumes it  # session -> (task, on_step) of her current voice ride  # (tenant, user) -> her last booked ride {vehicle, place, plate, otp, app, ts}  # her last context per session (saved places' Hindi names for rides/tasks)
         self._learning = False
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
@@ -1536,6 +1538,24 @@ class LLMBrain:
         else:
             yield lines["nothing_playing"]  # a question: the listening window opens for her 'हाँ'
 
+    async def _ride_fallback(self, turn: Turn) -> dict:
+        """The ride expert is down or timed out: her saved place from the request (the experts' own matcher), else no drop
+        (the route asks 'कहाँ जाना है?'). A ride never falls through to the LLM, which can't book."""
+        text = f"{turn.text} {turn.native}"
+        veh = "auto" if re.search(r"ऑटो|\bauto\b|rickshaw|रिक्शा", text, re.I) else "mini"
+        plan = {"app": "uber", "package": "com.ubercab", "drop": None, "place": None, "vehicle": veh,
+                "vehicle_label": "Uber Auto" if veh == "auto" else "Uber Go"}
+        try:
+            from experts.actions import match_place, places
+            from experts.runtime import load_card
+            if (pl := match_place(text, await asyncio.wait_for(places(load_card("ride"), text, turn.tenant, turn.user), 2.0))):
+                plan.update(drop=str(pl.get("address") or pl.get("name")), place=str(pl.get("name") or ""))
+        except Exception as e:
+            log.warning("ride fallback: no saved place (%r)", e)
+        plan["steps"] = ["open Uber", f"set the drop to {plan['drop']}", f"pick {plan['vehicle_label']}", "Stop before Book: ask her"]
+        log.warning("ride expert gave nothing: fallback plan drop=%r", plan["drop"])
+        return {"answer": "", "spoken": "", "citations": [], "risk": "safe" if plan["drop"] else "caution", "plan": plan}
+
     async def _saved_address(self, turn: Turn) -> str | None:
         """Her saved place named in the request ('मंदिर' -> 'Sri Venkateswara Temple, Malleswaram') from her profile places,
         through the experts' own matcher (the one rides use), so Maps never gets the bare word 'temple'."""
@@ -1622,6 +1642,7 @@ class LLMBrain:
         buf, last, em, prev = "", None, verdict.risk == "emergency", ""
         _HOUSEHOLD.set(household_guardian(context))
         self._ctx[turn.session] = context
+        self._was_q[turn.session] = bool(self._expect.get(turn.session))  # her words may answer Maga's last question
         self._expect[turn.session] = False
         p = persona(turn.tenant)
         hi = turn.lang.startswith("hi")
@@ -1843,6 +1864,19 @@ class LLMBrain:
             slot = self.pending.pop(turn.session, None)
             if slot and time.time() - slot["ts"] > 180:
                 slot = None  # an old question: her new words are a new request
+            prev_ride = self._ride_req.get(turn.session)
+            resume = bool(safe and not slot and prev_ride and time.time() - prev_ride[1] < 180 and self._was_q.get(turn.session)
+                          and len(f"{turn.native or turn.text}".split()) <= 4 and (ans := confirm_answer(f"{turn.text}\n{turn.native}")) is not None)
+            if resume and not ans:  # 'नहीं' to 'बुक करूँ?': nothing booked, nothing run
+                self._ride_req.pop(turn.session, None)
+                yield (line := lines["ride_declined"])
+                said += line
+                return
+            if resume:  # 'हाँ' to the ride question: her earlier ride request, not 'Yes' as a goal
+                turn = Turn(turn.tenant, turn.user, turn.session, prev_ride[0].text, prev_ride[0].lang, turn.ts, prev_ride[0].native,
+                            speaker=speaker(turn))
+            if wants_ride(turn):  # even if this turn ends up elsewhere: a 'हाँ' to whatever ride question follows resumes it
+                self._ride_req[turn.session] = (turn, time.time())
             if safe and "ride" in enabled and (slot or wants_ride(turn)) and (ex := await self._expert_ready()):
                 rq, dest = turn, None
                 if THERE.search(f"{turn.text}\n{turn.native}") and (dest := last_place(context, self.actions[key])):
@@ -1860,7 +1894,7 @@ class LLMBrain:
                 if not done_:  # the first item stays instant; the plan's line follows
                     yield (line := lines["ride_ack"])
                     said += line
-                r = await job
+                r = await job or await self._ride_fallback(rq)
                 if r and not (r.get("plan") or {}).get("drop"):
                     if slot or dest:  # never ask 'where' twice: say back the best guess and confirm it
                         guess = dest or (turn.native or turn.text)
@@ -2016,6 +2050,10 @@ class LLMBrain:
                 parts = []
                 for c in calls:
                     did.append(c.name)
+                    if c.name in ("ui_task", "guide") and confirm_answer(str(c.args.get("goal") or "")) is not None \
+                            and len(str(c.args.get("goal") or "").split()) <= 3:  # 'Yes' is an answer, never a task
+                        parts.append({"tool_result": (c.id, json.dumps({"ok": False, "error": "that's her answer, not a task"}))})
+                        continue
                     if c.name in ("ui_task", "guide"):
                         out = {}
                         loop = self._auto if c.name == "ui_task" else self._instruct

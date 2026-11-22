@@ -2139,3 +2139,51 @@ def test_voice_ride_is_a_task(monkeypatch):
     assert started == [{"expert": "ride", "request": "मंदिर के लिए ऑटो बुला दो", "asker": "amma", "origin": "her", "id": "t-voice"}]
     assert any(st.startswith("Booked") and "OTP 4271" in st for st in steps), steps
     assert ended and ended[0]["result"]["state"] == "booked" and ended[0]["result"]["trip"]["otp"] == "4271", ended
+
+
+def test_a_yes_resumes_the_pending_ride_never_a_goal(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide(TEMPLE, spoken=""))
+    b = brain()
+
+    def fn(model, tools, force, msgs):
+        if "ui_task" in tools:  # the conversational model would make 'Yes' a screen task
+            yield ToolCall("u", "ui_task", {"goal": "Yes"})
+        elif force == "act":
+            yield ToolCall("a", "act", {"action": "done", "risk": "none", "say": ""})
+    scripted(monkeypatch, fn)
+    # Maga's last turn asked about a ride ('पेद्दम्मा मंदिर के लिए ऑटो बुक करूँ?'); her bare 'हाँ' resumes THAT ride
+    b._ride_req["s1"] = (Turn("maga", "amma", "s1", "Call an auto to the temple", "hi-IN", 0, "मंदिर के लिए ऑटो बुला दो"), time.time())
+    b._expect["s1"] = True
+    out = _go(b, "Yes", "हाँ", "auto", RIDE_ON, lambda c: ToolResult(c.id, True, TRIP if c.name == "read_screen" else {}))
+    assert names(out)[:2] == ["say", "open_ride"] and out[1].args["drop_query"].startswith("ISKCON Temple"), out
+    # 'नहीं' to it: nothing runs
+    b._ride_req["s1"] = (Turn("maga", "amma", "s1", "Call an auto to the temple", "hi-IN", 0, "मंदिर के लिए ऑटो बुला दो"), time.time())
+    b._expect["s1"] = True
+    out = _go(b, "No", "नहीं", "auto", RIDE_ON, lambda c: ToolResult(c.id, True, {}))
+    assert out == ["ठीक है माँ, बुक नहीं किया।"], out
+    # with no ride pending, a model that makes 'Yes' a ui_task gets refused: no screen loop for an answer
+    out = _go(brain(), "Yes", "हाँ", "auto", ContextPack(), lambda c: ToolResult(c.id, True, {}))
+    assert "read_screen" not in names(out) and "open_app" not in names(out), out
+
+
+def test_ride_expert_down_never_goes_to_the_llm(monkeypatch):
+    import sys
+
+    class Down:
+        async def ask(self, *a, **k):
+            raise RuntimeError("expert down")
+    import types
+
+    async def no_places(*a, **k):
+        return []
+    monkeypatch.setitem(sys.modules, "experts", Down())
+    monkeypatch.setitem(sys.modules, "experts.actions", types.SimpleNamespace(places=no_places, match_place=lambda *a: None))
+    monkeypatch.setitem(sys.modules, "experts.runtime", types.SimpleNamespace(load_card=lambda n: {}))
+
+    def fn(model, tools, force, msgs):
+        raise AssertionError("a ride never falls through to the LLM")
+        yield
+    scripted(monkeypatch, fn)
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON, lambda c: ToolResult(c.id, True, {}))
+    assert out and isinstance(out[-1], str) and "कहाँ" in out[-1], out  # no saved place known here: she's asked where
