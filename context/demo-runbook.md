@@ -1,6 +1,6 @@
 # Demo runbook (recording), cab + medicine
 
-Draft written 2026-11-22 ~11:30 IST; ✓ marks a step verified on the Pixel. Pitch order: context/demo.md. Phone: Sid's Pixel = Amma's phone (tenant maga, user amma). Web: https://shawarma.chipmunk-balance.ts.net:10000/
+Updated 2026-11-22 ~11:45 IST; ✓ marks a step verified end to end on the Pixel (bench/demo/pixel-r3.md). Pitch order: context/demo.md. Phone: Sid's Pixel = Amma's phone (tenant maga, user amma). Web: https://shawarma.chipmunk-balance.ts.net:10000/
 
 ## 0. Reset before recording (lead does this, ~3 min)
 1. `kill -- -"$(cat server/data/backend.pid)"; cd server && uv run --env-file ../.env python ../bench/demo/seed_day.py; cd .. && tools/backend`. This gives a clean, believable day: bhajans 6:30, a scam stopped 7:15, morning medicines 8:00, Appa's Aspirin nudge. The X-ray then holds only her questions.
@@ -19,12 +19,13 @@ Draft written 2026-11-22 ~11:30 IST; ✓ marks a step verified on the Pixel. Pit
 | Appa's card: **Maga noticed** | "Maga noticed Appa missed or took his Aspirin late twice this week. That's counted from his log, not guessed." |
 | **Amma** (rail) | The day path, the medicine rings with the 7-day strip, "Maga did today". Expand the 8:00 AM row: her Hindi, with English under each line. |
 
-## 2. Case 1: the cab, from HER voice (~60 s) ✓ (voice path verified 11:27: Book question in 18 s, fare = the selected row)
+## 2. Case 1: the cab, from HER voice (~60 s) ✓ (verified 11:27 and 11:36: the Book question 10–18 s after she names the place; the fare = the selected Uber row)
 1. On the phone, tap the orb: **"मुझे मंदिर जाना है, ऑटो बुला दो"**.
 2. Maga:
    - opens Uber with Peddamma Temple already set as the drop;
    - picks Auto;
-   - asks **"माँ, पेद्दम्मा मंदिर के लिए उबर ऑटो लगभग ₹89, बुक कर दूँ?"**
+   - asks **"माँ, पेद्दम्मा मंदिर के लिए उबर ऑटो सेवर लगभग ₹89, बुक कर दूँ?"**
+   - Also verified: the home button **🚕 गाड़ी बुलाओ** → "कहाँ जाना है?" → say a full phrase, **"मॉल जाना है"** (a bare "मॉल" can be misheard) → "उबर गो एसी लगभग ₹59, बुक कर दूँ?".
 3. Say **"हाँ"** for a real booking, or **"नहीं"** for a dry run. On हाँ:
    - Maga taps Choose → Confirm pickup → Request;
    - reads back the number plate and ETA;
@@ -34,13 +35,13 @@ Draft written 2026-11-22 ~11:30 IST; ✓ marks a step verified on the Pixel. Pit
    - "ऑटो नहीं, कैब" → it switches vehicle;
    - "रुको" mid-way → it stops: "कुछ बुक नहीं हुआ".
 
-## 3. Case 1b: the cab, from the SON's web app (~60 s), web → phone
+## 3. Case 1b: the cab, from the SON's web app (~60 s), web → phone ✓ (verified 11:40: approval in 7.6 s)
 1. In the chat bar, click **Book a ride** → **Temple** → **Auto** → send.
 2. Her phone says Siddarth asked for it and drives Uber. The chat shows **her screen live** in a phone frame, with the steps ticking.
 3. At Book: **"Book Uber Auto to Peddamma Temple, about ₹89?"** → **Book it** (real) or **Not now**.
 4. Say: "Maga never books or pays without a yes: hers, or mine."
 
-## 4. Case 2: medicine (~60 s)
+## 4. Case 2: medicine (~60 s) ✓ (verified: chat reminder → card → "हाँ ले ली" → taken on Today; the brief mentions it)
 1. Chat bar: **Remind her medicine** → **Metformin**. Her phone: **"माँ, रात की दवाई का समय हो गया। मेटफॉर्मिन पाँच सौ लीजिए।"** plus a big card.
 2. Say **"हाँ, ले ली"**. The card closes with "मैंने लिख लिया". The son's Today ring fills, and the brief updates.
 3. Ask her questions:
