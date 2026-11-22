@@ -20,18 +20,22 @@ def test_son_asks_about_her(client, monkeypatch):
     got = {}
 
     async def llm(name, pronouns, question, notes, today):
-        got.update(name=name, question=question, today=today)
-        return "Amma took her Amlodipine at today at 8:05 AM."
+        got.update(name=name, question=question, today=today, notes=notes)
+        return "Amma took her Amlodipine at today at 8:05 AM; Metformin is due at 21:00."
     monkeypatch.setattr(family, "llm_ask", llm)
     monkeypatch.setitem(client.app.state.v.real, "brain", True)
     monkeypatch.setattr(stubs.StubEngine, "traces", lambda self, t, u, limit=20:
                         [{"id": 42, "items": [{"id": "personal:3"}, {"id": "household:7"}]}], raising=False)
     store.insert("doses", tenant="maga", user="amma", medication="Amlodipine", status="taken", slot="morning", ts=time.time())
     r = client.post(f"{B}/users/amma/ask", json={"question": "Did Amma take her BP tablet?", "asker": "ravi"}).json()
-    assert r == {"answer": "Amma took her Amlodipine at 8:05 AM.", "trace_id": 42, "sources": ["personal:3", "household:7"]}
+    assert r == {"answer": "Amma took her Amlodipine at 8:05 AM; Metformin is due at 9:00 PM.", "trace_id": 42,
+                 "sources": ["personal:3", "household:7"]}
     assert got["name"] == "Amma" and got["today"]["doses"][0].startswith("Amlodipine (morning): taken")
     assert store.rows("select text from activity where kind='family_ask'")[0]["text"] == "ravi: Did Amma take her BP tablet?"
     assert client.post(f"{B}/users/amma/ask", json={"question": ""}).status_code == 422
+    client.post(f"{B}/users/amma/ask", json={"question": "How is she?"})  # no asker: the household's guardian
+    assert store.rows("select text from activity where kind='family_ask' order by id")[-1]["text"] == "ravi: How is she?"
+    assert family.twelve("due at 21:00, then 08:00 and 8:05 AM") == "due at 9:00 PM, then 8:00 AM and 8:05 AM"
 
 
 def test_expert_uses(client, monkeypatch):

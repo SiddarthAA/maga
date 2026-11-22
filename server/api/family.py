@@ -20,6 +20,19 @@ log = logging.getLogger("api.family")
 TZ = ZoneInfo(os.environ.get("CONTEXT_TZ", "Asia/Kolkata"))
 BRIEF_TTL_S, LLM_TIMEOUT_S = 300, 6.0
 ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")  # backstop: a nudge with an ISO date slipped past the prompt
+HHMM = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*(?:AM|PM|am|pm|a\.m\.|p\.m\.))")
+
+
+def twelve(text: str) -> str:
+    """Family-facing times are 12-hour IST: '21:00' -> '9:00 PM', '08:00' -> '8:00 AM' (already-12-hour times kept)."""
+    return HHMM.sub(lambda m: store.clock_hhmm(f"{int(m[1]):02d}:{m[2]}"), text)
+
+
+def guardian(tenant: str, user: str) -> str:
+    """The household's guardian (the son), for a question that arrives without an asker."""
+    h = (store.one("select household from users where tenant=? and id=?", tenant, user) or {}).get("household")
+    g = store.one("select id from users where tenant=? and household=? and role='guardian' order by id", tenant, h)
+    return (g or {}).get("id") or "family"
 BRIEF_CACHE: dict[tuple[str, str], tuple[float, tuple, dict]] = {}  # (tenant, user) -> (ts, data version, payload)
 DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 ISO_HEAD = re.compile(r"^Conversation at \d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:?\s*")
@@ -171,7 +184,7 @@ async def brief(v, tenant: str, user: str) -> dict:
         try:
             w = store.who(tenant, user)
             r = await asyncio.wait_for(llm_brief(w["name"], today, f"{w['she'].lower()}/{w['him']}/{w['her']}"), LLM_TIMEOUT_S)
-            text = re.sub(r"\bat today at\b", "at", (r.get("brief") or "").strip())
+            text = twelve(re.sub(r"\bat today at\b", "at", (r.get("brief") or "").strip()))
             if text and not ISO_DATE.search(text):
                 out |= {"brief": text, "source": "llm"}
         except Exception as e:  # TimeoutError included: the rules sentence stands
@@ -254,7 +267,7 @@ async def llm_ask(name: str, pronouns: str, question: str, notes: str, today: di
 async def ask(v, tenant: str, user: str, question: str, asker: str = "") -> dict:
     """The son's question: the engine's pack (traced, for 'What Maga looked at') + today's rows -> a short answer."""
     import inspect
-    store.log_activity(tenant, user, "family_ask", f"{asker or 'family'}: {question}")
+    store.log_activity(tenant, user, "family_ask", f"{asker or guardian(tenant, user)}: {question}")
     e = v.engine
     kw = {"trace": True} if "trace" in inspect.signature(e.retrieve).parameters else {}
     try:
@@ -277,8 +290,8 @@ async def ask(v, tenant: str, user: str, question: str, asker: str = "") -> dict
     if v.real.get("brain"):
         try:
             text = await asyncio.wait_for(llm_ask(w["name"], f"{w['she'].lower()}/{w['him']}/{w['her']}", question,
-                                                  pack.render(), facts(v, tenant, user, midnight())), 8)
-            answer = re.sub(r"\bat today at\b", "at", text) or answer
+                                                  twelve(pack.render()), facts(v, tenant, user, midnight())), 8)
+            answer = twelve(re.sub(r"\bat today at\b", "at", text)) or answer
         except Exception as e_:
             log.warning("ask LLM failed (%s)", type(e_).__name__)
     return {"answer": answer, "trace_id": trace_id, "sources": sources}
