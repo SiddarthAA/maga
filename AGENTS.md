@@ -29,6 +29,24 @@ No database server: SQLite (`server/data/maga.db`) and the context engine's file
 
 Copy the template: `cp .env.example .env`. **Every variable is listed and commented in [`.env.example`](.env.example).** The backend reads `.env` via `--env-file ../.env`.
 
+### Keys to fetch (we ship no keys; bring your own)
+
+| # | Put in `.env` | Get it from | Plan / cost | Unlocks | Required? |
+|---|---|---|---|---|---|
+| 1 | `OPENAI_API_KEY=sk-...` | https://platform.openai.com/api-keys (create a project key; set a small usage limit, about $5 is plenty for a review) | pay-as-you-go | The real brain. Fast model `gpt-5.4-mini` (`LLM_FAST_MODEL`) and strong model `gpt-5.5` (`LLM_STRONG_MODEL`), used for replies, tool choice, the guard's LLM check, memory fact extraction, the experts (`ask`, `draft`, build eval), Hindi→English translation, the son's daily brief and chat answers. Swap model names in `.env` if your account lacks them (any chat model with tool calling works, e.g. `gpt-4.1-mini` / `gpt-4.1`). | **Yes** for real answers. Without it everything runs in mock mode. |
+| 2 | `SARVAM_API_KEY=...` | https://dashboard.sarvam.ai (API keys) | free starter credits | Hindi/Kannada/English **speech-to-text** (Saaras streaming), and Maga's voice when `TTS_PROVIDER=sarvam` (the default; Bulbul v2 voices) | Only for the phone's voice. Text turns via `tools/talk.py` and the web app don't need it. |
+| 3 | `ELEVENLABS_API_KEY=...` (optional comma list `ELEVENLABS_API_KEYS=k1,k2` for failover) plus `TTS_PROVIDER=elevenlabs` | https://elevenlabs.io/app/settings/api-keys | Starter plan (~$5) or free tier | Our demo voice: premade voices **George** (son) and **Alice** (daughter) on `eleven_v3`, with situational tone tags (calm in an emergency, gentle for reminders, cheerful for rides). Falls back to `eleven_flash_v2_5`, then Sarvam. | Optional (use Sarvam instead). |
+| 4 | `TELEGRAM_BOT_TOKEN=...`, `TELEGRAM_CHAT_ID=...` | Telegram @BotFather → `/newbot`; message your bot, then read `chat.id` from `https://api.telegram.org/bot<token>/getUpdates` | free | Pushes the son's alerts (missed dose, scam, emergency) and the 8 PM daily summary to his phone | Optional. Alerts are always stored and shown in the web app. |
+| 5 | AWS credentials in `~/.aws` (`default` profile), `AWS_REGION=us-west-2` | AWS IAM | pay-as-you-go | Only if you choose `LLM_PROVIDER=bedrock` (Claude on Bedrock) or `TTS_PROVIDER=aws` (Polly), or as a TTS fallback | Optional. Not used by default. |
+| 6 | `AGENTEYE_URL`, `AGENTEYE_KEY` | a local AgentEye stack (observability) | n/a | Traces of every turn, model call, tool and expert | Optional. No-op when unset. |
+
+**Minimum sets:**
+- **Look around (no keys):** leave everything empty. You get mock mode: the web app, seed data, memory graph, reminders and the CLI work; replies are canned.
+- **Real product by text:** `OPENAI_API_KEY` only. Use `tools/talk.py` as Amma, plus the web app as the son.
+- **Real product by voice on a phone:** add `SARVAM_API_KEY` (STT + TTS), or `ELEVENLABS_API_KEY` + `TTS_PROVIDER=elevenlabs` for the warmer voice.
+
+After editing `.env`, restart the backend. `curl -s 127.0.0.1:8700/healthz` shows which parts are real: `"real": {"stt": true, "tts": true, "brain": true, ...}`.
+
 **Mock mode (no keys):** any vertical whose provider key is empty is replaced by a stub at startup (the log says `mock mode: no key for [...]`, and `GET /healthz` shows `"real": {..., "brain": false}`). In mock mode the brain answers a fixed "namaste amma" (and "call ..." exercises the tool path), TTS is a short beep, STT returns a fixed line. The seed family, REST API, web app, context engine (local ONNX retrieval, no key), memory graph and medicine reminders all work. `MAGA_STUBS=all` forces every stub; `MAGA_STUBS=none` disables auto-stubbing.
 
 | Key | What needs it | Without it |
