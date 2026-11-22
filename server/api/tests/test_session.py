@@ -495,3 +495,33 @@ def test_other_words_at_the_book_card_reach_the_brain(client, monkeypatch):
     assert seen["r"].data == {"confirmed": None, "heard": "कितना लगेगा?", "english": "How much will it cost?", "via": "voice"}
     assert {"type": "confirm_done", "id": "book1", "confirmed": None} in [m for k, m in out]
     assert [k for k, m in out].count("state") and "thinking" not in [m.get("status") for k, m in out if k == "state"]  # no new turn
+
+
+def test_vehicle_switch_at_the_book_card_is_not_a_no(client, monkeypatch):
+    """Pixel: 'ऑटो नहीं, कैब' (STT 'Auto नहीं, cab.') was a plain NO. A named vehicle goes to brain as heard; 'नहीं' stays NO."""
+    results = []
+
+    async def respond(self, turn, context, mode, verdict):
+        yield stubs.ToolCall(id=f"b{len(results)}", name="confirm", args={"question": "Uber Auto बुक कर दूँ?"})
+        results.append(self.results.pop(f"b{len(results)}"))
+        yield "ठीक है।"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    for native, english in (("ऑटो नहीं, कैब", "Auto नहीं, cab."), ("नहीं, रहने दो", "No, leave it")):
+        with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+            ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+            frames(ws, idle)
+            ws.send_json({"type": "text", "text": "गाड़ी बुला दो", "lang": "hi-IN"})
+            frames(ws, lambda k, m: k == "confirm")
+            monkeypatch.setattr(stubs.StubSTT, "native", native)
+            monkeypatch.setattr(stubs.StubSTT, "english", english)
+            speak(ws)
+            frames(ws, idle)
+    assert results[0].data == {"confirmed": None, "heard": "ऑटो नहीं, कैब", "english": "Auto नहीं, cab.", "via": "voice"}
+    assert results[1].data == {"confirmed": False, "via": "voice"}
+
+
+def test_vehicle_words_dont_swallow_yes():
+    from api.session import NO, VEHICLE, YES
+    said = "yes, go ahead हाँ"
+    assert not VEHICLE.search(said) and YES.search(said) and not NO.search(said)
+    assert VEHICLE.search("auto नहीं, cab.") and VEHICLE.search("uber go कर दो")

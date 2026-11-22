@@ -41,6 +41,8 @@ MEDIA_TOOLS = {"play_youtube", "open_app", "media_control", "open_maps"}  # neve
 TOOK = re.compile(r"ले ली|ले लिया|ले ली है|खा ली|खा लिया|\b(le li|le liya|kha li|kha liya|took (it|my|the)|taken|have taken)\b")
 YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक|" + TOOK.pattern)
 NO = re.compile(r"\b(no|nope|don'?t|do not|cancel|stop|nahi|nahin|mat)\b|नहीं|नही|मत|रुको")
+VEHICLE = re.compile(r"\b(auto|autos|rickshaw|cab|cabs|car|taxi|sedan|suv|uber go|moto|bike|uber xl|premier|ola mini)\b|"
+                     r"ऑटो|कैब|कार|गाड़ी|गाडी|टैक्सी|बाइक|मोटो|सेडान|रिक्शा")
 LOUD = 800  # peak amplitude that counts as her voice (for ttfa's start point)
 WARM_EVERY_S = 60  # while a session is open, keep OpenAI's connection + prompt cache and Sarvam's TLS warm
 EPISODE_IDLE_S = 90  # a conversation ends after this much quiet (or on disconnect); then it becomes an episode
@@ -676,6 +678,8 @@ class Session:
         yes = False if NO.search(said) else True if YES.search(said) else None
         if not pending:
             return False
+        if VEHICLE.search(said) and not self.proactive:
+            yes = None  # 'ऑटो नहीं, कैब' names a vehicle: a switch for brain, not a plain no
         if yes is None:
             if self.proactive:
                 return False  # a reminder/nudge card: her other words are a new turn, as before
