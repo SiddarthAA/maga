@@ -36,6 +36,7 @@ _ABBR = {"dr", "mr", "mrs", "ms", "st", "no", "डॉ"}
 FIRST_MIN = 6            # first clause: speak as soon as a boundary shows up (low time-to-first-audio)
 LATER_MIN = 40           # later clauses: only cut at a comma once this long (fewer, more natural chunks)
 HARD_MAX = 220           # no boundary at all: cut at a space
+WARM_CAP = 150           # lines pre-synthesized by warm() (acks + fixed lines, both voices)
 LOUD = 800               # peak amplitude that counts as voice; latency marks only (the server VAD endpoints)
 
 
@@ -90,11 +91,35 @@ def ends_with_filler(text: str) -> bool:
     return bool(words) and words[-1] in FILLERS
 
 
+class NoCache(bytes):
+    """Audio from a stand-in (e.g. flash after a slow v3 first byte): play it, but don't cache it as the real voice."""
+
+
+# --- situational tone (DECISIONS: Maga on ElevenLabs v3): one small table, first match wins, Hindi and English ---
+TONES = [
+    ("[calm, reassuring, slow]", r"घबराइए|सीने|चक्कर|दर्द|गिर|साँस|सांस|saans|emergency|chest pain|breath"),
+    ("[gently]", r"दवाई का समय|दवा का समय|दवा लीजिए|दवाई लीजिए|time for your medicine|take your medicine"),
+    ("[serious, firm but kind]", r"धोखा|मत खोलिए|स्कैम|fraud|scam|don'?t open"),
+    ("[softly, apologetic]", r"माफ़ कीजिए|माफ कीजिए|नहीं हो पाया|sorry"),
+    ("[cheerfully]", r"गाड़ी आ रही|बुक हो गई|पहुँचेगी|पहुंचेगी|is on the way|has been booked"),
+    ("[warmly, happy]", r"बहुत अच्छा|बहुत बढ़िया|शाबाश|लिख लिया|well done|great job"),
+    ("[warmly, curious]", r"\?\s*$|दूँ\s*[?।]?\s*$"),
+]
+DEFAULT_TONE = "[warmly]"
+
+
+def tone_for(text: str) -> str:
+    """The v3 audio tag for a line, from its first clause. Rule-based and instant; never spoken."""
+    t = text.lower()
+    return next((tag for tag, rx in TONES if re.search(rx, t)), DEFAULT_TONE)
+
+
 class ClauseTTS:
     """Shared TTS behaviour: clause-by-clause streaming, disk cache, acks, per-clause failover.
     Providers set name/model/voice/pace and implement `_api(text, lang, voice)` -> raw 16 kHz s16le chunks.
     `voice` may be 'son' / 'daughter' (Maga's voice per parent, DECISIONS 54) or a provider voice; `resolve` maps it."""
     name, model, voice, pace, temperature, fallback = "?", "", "", 1.0, None, None
+    uses_tone = False  # providers that take a v3-style audio tag set this; their _api gets tone=
 
     def resolve(self, voice: str | None) -> str:
         """'son' / 'daughter' / None / a provider voice -> the provider voice to speak with."""
@@ -119,33 +144,37 @@ class ClauseTTS:
                 await q.put(None)
 
         task = asyncio.create_task(drain())
-        first = True
+        first, tone = True, None
         try:
             while (item := await q.get()) is not None:
                 clause, t0 = item
-                async with aclosing(self._synth(clause, lang, voice)) as audio:  # barge-in closes the HTTP stream
+                tone = tone or (tone_for(clause) if self.uses_tone else None)  # the first clause sets the line's tone
+                async with aclosing(self._synth(clause, lang, voice, tone)) as audio:  # barge-in closes the HTTP stream
                     async for pcm in audio:
                         if first:
                             mark(session, "tts_first_byte", (time.perf_counter() - t0) * 1000, provider=self.name,
-                                 model=self.model, chars=len(clause))
+                                 model=self.model, chars=len(clause), tone=tone)
                             first = False
                         yield pcm
             await task  # re-raise if the text iterator failed
         finally:
             task.cancel()
 
-    async def _synth(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
+    async def _synth(self, text: str, lang: str, voice: str, tone: str | None = None) -> AsyncIterator[bytes]:
         text = normalize_for_tts(text, lang)
-        path = cache_path(self.name, voice, lang, self.cache_key(voice), text)
+        tone = tone if self.uses_tone else None
+        path = cache_path(self.name, voice, lang, self.cache_key(voice), *([tone] if self.uses_tone else []), text)
         if path.exists():
             yield path.read_bytes()
             return
-        out = bytearray()
+        out, keep = bytearray(), True
         try:
-            async with aclosing(self._api(text, lang, voice)) as chunks:
+            api = self._api(text, lang, voice, tone) if self.uses_tone else self._api(text, lang, voice)
+            async with aclosing(api) as chunks:
                 async for b in chunks:
+                    keep = keep and not isinstance(b, NoCache)
                     out += b
-                    yield b
+                    yield bytes(b)
         except Exception as e:
             if out or not self.fallback:
                 raise
@@ -156,7 +185,8 @@ class ClauseTTS:
                 async for b in chunks:
                     yield b
             return
-        path.write_bytes(bytes(out))  # only reached when the clause synthesized completely
+        if keep:
+            path.write_bytes(bytes(out))  # only reached when the clause synthesized completely
 
     def cache_key(self, voice: str) -> str:
         """Model and settings that change the sound of `voice`; part of the cache key (with the voice itself)."""
@@ -174,7 +204,8 @@ class ClauseTTS:
     async def ack(self, lang: str = "hi-IN", text: str | None = None, voice: str | None = None) -> bytes:
         """A short acknowledgement ('haan maa') as PCM, in `voice` ('son' / 'daughter'). Instant once `warm()` ran."""
         text = text or random.choice(self.acks(lang, voice))
-        return b"".join([b async for b in self._synth(text, lang, self.resolve(voice))])
+        tone = tone_for(text) if self.uses_tone else None
+        return b"".join([b async for b in self._synth(text, lang, self.resolve(voice), tone)])
 
     async def precache(self, lines: list[str], lang: str = "hi-IN", voice: str | None = None) -> None:
         """Synthesize fixed lines now (split into clauses exactly as tts.stream will) so they play from disk later."""
@@ -192,14 +223,17 @@ class ClauseTTS:
             from brain import fixed_lines   # soft hook: brain renders its fixed lines per parent and speaker
         except Exception:
             fixed_lines = None
+        budget = WARM_CAP  # ~150 lines in all: common lines instant, the first warm still bounded
         for v in voices:
-            for p in phrases or self.acks(lang, v):
+            for p in (phrases or self.acks(lang, v))[:budget]:
                 await self.ack(lang, p, v)
-            if fixed_lines and not phrases:
+                budget -= 1
+            if fixed_lines and not phrases and budget > 0:
                 try:
                     lines = fixed_lines(lang=lang, speaker=self.persona(self.resolve(v)))
-                    lines = lines.values() if isinstance(lines, dict) else lines
-                    await self.precache([x for x in lines if x and "{" not in x], lang, v)  # {name} etc. vary per turn
+                    lines = [x for x in (lines.values() if isinstance(lines, dict) else lines) if x and "{" not in x]
+                    await self.precache(lines[:budget], lang, v)  # {name} etc. vary per turn
+                    budget -= len(lines[:budget])
                 except Exception as e:
                     logging.getLogger("voice").warning("fixed-line precache skipped: %s", str(e)[-160:])
 

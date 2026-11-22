@@ -12,6 +12,7 @@ gone Sarvam speaks (ClauseTTS fallback), so she never hears silence. Keys are ne
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -22,14 +23,17 @@ from typing import AsyncIterator
 
 import httpx
 
-from .common import ClauseTTS
+from core.latency import mark
+
+from .common import DEFAULT_TONE, ClauseTTS, NoCache
 
 GEORGE, ALICE = "JBFqnCBsd6RMkjVDRZzb", "Xb7hH8MSUJpSbSDYk0k2"
 # Round 6 shortlist (context/research/voice-lab.md): tuned by side-by-side judging; ELEVENLABS_VOICE_ID=<name> picks one
 PRESETS = {
-    "george": {"voice": GEORGE, "model": "eleven_flash_v2_5", "stability": 0.85, "similarity_boost": 0.9, "speed": 0.9},
+    # Sid's pick (son/daughter) now speaks on eleven_v3 with situational audio tags; FLASH below is the fallback
+    "george": {"voice": GEORGE, "model": "eleven_v3", "stability": 0.5, "similarity_boost": 0.9},
     "eric": {"voice": "cjVigY5qzO86Huf0OWal", "model": "eleven_flash_v2_5", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
-    "alice": {"voice": ALICE, "model": "eleven_flash_v2_5", "stability": 0.85, "similarity_boost": 0.9, "speed": 0.9},
+    "alice": {"voice": ALICE, "model": "eleven_v3", "stability": 0.5, "similarity_boost": 0.9},
     "sarah": {"voice": "EXAVITQu4vr4xnSDxMaL", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
 }
 # Indian library voices (need a paid plan); `python -m voice.lab el-indian` tunes them and prints the winning env
@@ -39,6 +43,10 @@ PRESETS.update({
     "raju": {"voice": "zT03pEAEi0VHKciJODfn", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
 })
 LANG_CODE_MODELS = {"eleven_flash_v2_5", "eleven_turbo_v2_5"}  # models that take language_code (forces Hindi)
+V3, FLASH = "eleven_v3", "eleven_flash_v2_5"
+# flash settings per voice (round 6 tuning), used when v3 errors or is slow, or when ELEVENLABS_MODEL forces flash
+FLASH_SETTINGS = {"george": (0.85, 0.9, 0.9), "alice": (0.85, 0.9, 0.9)}  # stability, similarity, speed
+V3_FIRST_BYTE_S = float(os.environ.get("ELEVENLABS_V3_FIRST_BYTE_S", "2.0"))  # slower than this -> flash speaks it
 REST_S = 60  # a rate-limited (429) key rests this long
 log = logging.getLogger("voice.eleven")
 
@@ -64,6 +72,7 @@ def _dead_reason(status: int, body: bytes) -> str | None:
 
 
 class ElevenTTS(ClauseTTS):
+    uses_tone = True
     """voice: 'son' -> ELEVENLABS_VOICE_SON (default george), 'daughter' -> ELEVENLABS_VOICE_DAUGHTER (default
     alice), a preset name, or a raw voice id. Each voice keeps its own model and settings (presets above)."""
     name = "elevenlabs"
@@ -94,16 +103,23 @@ class ElevenTTS(ClauseTTS):
     def persona(self, voice: str) -> str:
         return "daughter" if voice == self.daughter or voice in self.FEMALE else "son"
 
-    def _cfg(self, voice: str) -> tuple[str, str, dict]:
-        """(model, voice id, voice_settings) for a resolved voice; ELEVENLABS_MODEL/_STABILITY/_SIMILARITY/_SPEED
-        override every voice when set."""
-        p = PRESETS.get(voice.lower(), {"voice": voice, "model": "eleven_flash_v2_5", "stability": 0.7,
-                                        "similarity_boost": 0.75, "speed": 0.9})
-        settings = {"stability": float(os.environ.get("ELEVENLABS_STABILITY", p["stability"])),
-                    "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", p["similarity_boost"])),
+    def _cfg(self, voice: str, model: str | None = None) -> tuple[str, str, dict]:
+        """(model, voice id, voice_settings) for a resolved voice. ELEVENLABS_MODEL forces the model (eleven_v3 or
+        eleven_flash_v2_5); ELEVENLABS_STABILITY/_SIMILARITY/_SPEED override the flash knobs."""
+        p = PRESETS.get(voice.lower(), {"voice": voice, "model": FLASH, "stability": 0.7, "similarity_boost": 0.75,
+                                        "speed": 0.9})
+        model = model or os.environ.get("ELEVENLABS_MODEL") or p["model"]
+        if model.startswith("eleven_v3"):  # v3: stability 0.5 ('Natural') + similarity, and never `speed`
+            return model, p["voice"], {"stability": 0.5, "similarity_boost": 0.9}
+        st, sim, sp = FLASH_SETTINGS.get(voice.lower(), (p.get("stability", 0.7), p.get("similarity_boost", 0.75),
+                                                         p.get("speed", 0.9)))
+        if p["model"] != V3 and voice.lower() not in FLASH_SETTINGS:
+            st, sim, sp = p["stability"], p["similarity_boost"], p.get("speed", 0.9)
+        settings = {"stability": float(os.environ.get("ELEVENLABS_STABILITY", st)),
+                    "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", sim)),
                     "style": 0.0, "use_speaker_boost": True,
-                    "speed": float(os.environ.get("ELEVENLABS_SPEED", p["speed"]))}  # ~0.9 for elders
-        return os.environ.get("ELEVENLABS_MODEL", p["model"]), p["voice"], settings
+                    "speed": float(os.environ.get("ELEVENLABS_SPEED", sp))}  # ~0.9 for elders
+        return model, p["voice"], settings
 
     def cache_key(self, voice: str) -> str:
         return json.dumps(self._cfg(voice), sort_keys=True)
@@ -113,13 +129,37 @@ class ElevenTTS(ClauseTTS):
             async for b in g:
                 yield b
 
-    async def _api(self, text: str, lang: str, voice: str) -> AsyncIterator[bytes]:
-        model, voice_id, settings = self._cfg(voice)
+    async def _api(self, text: str, lang: str, voice: str, tone: str | None = None) -> AsyncIterator[bytes]:
+        """v3 with the line's tone tag; if v3 errors or its first byte is slower than V3_FIRST_BYTE_S, the clause is
+        spoken by flash instead (not cached as v3). Every key gone raises KeyDead -> ClauseTTS hands it to Sarvam."""
+        model = self._cfg(voice)[0]
+        if not model.startswith("eleven_v3"):
+            async for b in self._post(text, lang, voice, model):
+                yield b
+            return
+        t0 = time.perf_counter()
+        gen = self._post(f"{tone or DEFAULT_TONE} {text}", lang, voice, model)
+        try:
+            first = await asyncio.wait_for(anext(gen), V3_FIRST_BYTE_S)
+        except (KeyDead, StopAsyncIteration):
+            raise
+        except Exception as e:      # an error or a slow first byte (TimeoutError): flash speaks this clause
+            await gen.aclose()
+            why = "slow" if isinstance(e, TimeoutError) else f"{type(e).__name__}: {e}"[-120:]
+            log.warning("eleven_v3 %s after %.0f ms; flash speaks this clause", why, (time.perf_counter() - t0) * 1000)
+            mark("voice", "tts_v3_fallback", (time.perf_counter() - t0) * 1000, provider="elevenlabs", why=why[:60])
+            async for b in self._post(text, lang, voice, FLASH):
+                yield NoCache(b)
+            return
+        yield first
+        async for b in gen:
+            yield b
+
+    async def _post(self, text: str, lang: str, voice: str, model: str) -> AsyncIterator[bytes]:
+        model, voice_id, settings = self._cfg(voice, model)
         body = {"text": text, "model_id": model, "voice_settings": settings}
         if model in LANG_CODE_MODELS:
             body["language_code"] = lang.split("-")[0]
-        if model.startswith("eleven_v3"):
-            body["voice_settings"] = {"stability": 0.5}
         for i, key in enumerate(self.keys):
             if self.resting.get(i, 0) > time.monotonic():
                 continue

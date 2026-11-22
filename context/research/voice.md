@@ -152,3 +152,32 @@ Two bugs from round 3:
 - Both keyterm sets get a warm spare at stream start. Live: socket wait 0 ms on a tap window and then on a reply window.
 - Saved places (names and aliases) belong in the keyterms; backend builds that list.
 - Offline test: `test_listen_windows`.
+
+## 10. ElevenLabs v3 with situational tone (Sid's pick)
+
+- **Model:** `george` and `alice` now speak on `eleven_v3` with stability 0.5 ('Natural') and similarity 0.9, and no `speed` is sent. Each clause is prefixed with an audio tag for the line's tone; v3 interprets it and never speaks it (checked by an STT round trip). `ELEVENLABS_MODEL=eleven_flash_v2_5` forces flash.
+- **Fallback, per clause:** if v3 errors or its first byte takes longer than `ELEVENLABS_V3_FIRST_BYTE_S` (2.0 s), flash v2.5 speaks that clause with the round-6 settings. That audio isn't cached as v3, and each one logs a `tts_v3_fallback` mark. If every key is gone, Sarvam speaks, as before.
+- **Tone:** a rule table, `voice/common.py TONES`, first match wins, Hindi and English:
+
+  | Moment | Tag |
+  |---|---|
+  | emergency or distress | `[calm, reassuring, slow]` |
+  | medicine reminder | `[gently]` |
+  | scam warning | `[serious, firm but kind]` |
+  | apology or failure | `[softly, apologetic]` |
+  | ride or booking update | `[cheerfully]` |
+  | praise or confirmation | `[warmly, happy]` |
+  | a question to her | `[warmly, curious]` |
+  | anything else | `[warmly]` |
+
+  The first clause decides, and the tone carries through the line.
+- **Cache:** the key includes the model, the settings and the tone. `warm()` pre-warms acks and fixed lines for both voices in the background, capped at `WARM_CAP`=150 lines. `tts_first_byte` marks now carry the model and tone.
+- **Measured live** (George, one line per tone, from our server):
+
+  | | first audio |
+  |---|---|
+  | uncached | **879-1,227 ms**, median ~1.0 s |
+  | cached | **0.2-1.2 ms** |
+
+  WAVs are in the scratchpad (`v3-tones/`).
+- Offline test: `test_v3_tone` covers the classifier (one Hindi and one English line per tone), the tag prefix and its carry-over, no `speed` on v3, the v3 → flash fallback on an error and on a slow first byte (not cached), and cache separation by tone.

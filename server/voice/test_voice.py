@@ -260,7 +260,7 @@ def test_voice_per_parent():
     for v in ("son", "daughter", "son", "daughter", None, "rahul_hi_conversational"):
         asyncio.run(speak(tts, v))
     george, alice = eleven.GEORGE, eleven.ALICE
-    assert hits == [(george, "eleven_flash_v2_5"), (alice, "eleven_flash_v2_5")], hits   # repeats are cache hits
+    assert hits == [(george, "eleven_v3"), (alice, "eleven_v3")], hits   # repeats are cache hits
     asyncio.run(speak(tts, "AAAAAAAAAAAAAAAAAAA1"))                                 # a raw voice id still works
     assert hits[-1] == ("AAAAAAAAAAAAAAAAAAA1", "eleven_flash_v2_5")
     assert tts.acks("hi-IN", "daughter")[-1] == "देखती हूँ" and tts.acks("hi-IN", "son")[-1] == "देखता हूँ"
@@ -343,6 +343,71 @@ def test_listen_windows():
     assert asyncio.run(run(False, gap_switch=True)) == ["कल रात की ली थी।"], "the stale 'नहीं' must not merge in"
 
 
+def test_v3_tone():
+    """eleven_v3 with situational tone: the classifier table, the tag prefix (never in the flash text), the v3 ->
+    flash fallback on an error and on a slow first byte (not cached as v3), and cache keys per model and tone."""
+    import os
+    import tempfile
+    from pathlib import Path
+    import httpx
+    import voice.common as vc
+    from voice import eleven
+    from voice.common import tone_for
+    cases = {"[calm, reassuring, slow]": ["माँ, घबराइए मत, मैं यहीं हूँ।", "Stay calm, is it chest pain?"],
+             "[gently]": ["माँ, रात की दवाई का समय हो गया।", "Maa, it's time for your medicine."],
+             "[serious, firm but kind]": ["ये मैसेज धोखा लग रहा है।", "This looks like a scam message."],
+             "[softly, apologetic]": ["माफ़ कीजिए माँ, यह मुझसे नहीं हो पाया।", "Sorry Maa, that didn't work."],
+             "[cheerfully]": ["गाड़ी आ रही है, दस मिनट में पहुँचेगी।", "Your cab is on the way."],
+             "[warmly, happy]": ["बहुत अच्छा माँ, मैंने लिख लिया।", "Well done, Maa."],
+             "[warmly, curious]": ["क्या मैं रवि को फ़ोन लगा दूँ?", "Shall I call Ravi?"],
+             "[warmly]": ["नमस्ते माँ, मैं मगा हूँ।", "Good morning, Maa."]}
+    for tag, lines in cases.items():
+        for line in lines:
+            assert tone_for(line) == tag, (line, tone_for(line), tag)
+
+    vc.CACHE = Path(tempfile.mkdtemp())
+    saved = {k: os.environ.pop(k) for k in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEYS", "ELEVENLABS_MODEL",
+                                           "ELEVENLABS_VOICE_SON", "ELEVENLABS_VOICE_ID") if k in os.environ}
+    os.environ.update({"ELEVENLABS_API_KEYS": "k", "TTS_FALLBACK": "none"})
+    sent, mode = [], {"v3": "ok"}
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        sent.append((body["model_id"], body["text"], "speed" in body["voice_settings"]))
+        if body["model_id"] == "eleven_v3" and mode["v3"] == "error":
+            return httpx.Response(500, content=b'{"detail":"boom"}')
+        if body["model_id"] == "eleven_v3" and mode["v3"] == "slow":
+            await asyncio.sleep(0.5)
+        return httpx.Response(200, content=b"\x01\x00" * 800)
+
+    async def speak(tts, text):
+        async def chunks():
+            yield text
+        return b"".join([b async for b in tts.stream(chunks(), "hi-IN", "son", session="test")])
+
+    tts = eleven.ElevenTTS()
+    tts.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    asyncio.run(speak(tts, "माँ, घबराइए मत। मैं यहीं हूँ।"))
+    assert sent == [("eleven_v3", "[calm, reassuring, slow] माँ, घबराइए मत।", False),     # tag on v3, no speed,
+                    ("eleven_v3", "[calm, reassuring, slow] मैं यहीं हूँ।", False)], sent  # carried to the 2nd clause
+    sent.clear()
+    asyncio.run(speak(tts, "मैं यहीं हूँ।"))        # same text, another tone ([warmly]): a separate cache entry
+    assert sent == [("eleven_v3", "[warmly] मैं यहीं हूँ।", False)], sent
+    sent.clear()
+    mode["v3"] = "error"
+    assert asyncio.run(speak(tts, "नई बात।"))
+    assert sent == [("eleven_v3", "[warmly] नई बात।", False), ("eleven_flash_v2_5", "नई बात।", True)], sent
+    sent.clear()
+    mode["v3"] = "slow"
+    eleven.V3_FIRST_BYTE_S = 0.2
+    asyncio.run(speak(tts, "नई बात।"))               # the flash audio wasn't cached as v3: v3 is asked again
+    assert [m for m, *_ in sent] == ["eleven_v3", "eleven_flash_v2_5"], sent
+    eleven.V3_FIRST_BYTE_S = 2.0
+    for k in ("ELEVENLABS_API_KEYS", "TTS_FALLBACK"):
+        os.environ.pop(k, None)
+    os.environ.update(saved)
+
+
 def test():
     # first clause goes out at the first comma; later ones wait for sentence ends
     assert asyncio.run(_clauses(["हाँ माँ, ", "रवि का फ़ोन ", "आया था। ", "वो कल आएगा, शाम को, ", "पक्का।"])) == \
@@ -395,3 +460,5 @@ if __name__ == "__main__":
     print("voice per parent check ok")
     test_listen_windows()
     print("listen window checks ok")
+    test_v3_tone()
+    print("v3 tone checks ok")
