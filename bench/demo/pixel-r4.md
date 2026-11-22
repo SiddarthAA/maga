@@ -13,7 +13,7 @@ non-voice cases (frames).
 
 ## Scorecard
 
-**Score (15 rows): 10 PASS, 4 PARTIAL, 0 FAIL, 1 not run.** No crash, 0 blocked taps.
+**Score (15 rows): 11 PASS, 3 PARTIAL, 0 FAIL, 1 not run.** No crash, 0 blocked taps.
 
 | # | case | result | first audio | what happened |
 |---|---|---|---|---|
