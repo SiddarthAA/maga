@@ -148,3 +148,59 @@ def test_settings_mode_reaches_brain_even_when_the_app_starts_in_auto(client, mo
         speak(ws)
         frames(ws, idle)
     assert modes == [("instruct", True)]
+
+
+def test_stop_on_her_voice_ride_stops_the_phone_too(client, monkeypatch):
+    """Pixel t-de4944d9db: the son pressed Stop at the Book question; the task said stopped but the phone kept tapping
+    and the 'बुक कर दूँ?' card stayed up. Now: her turn is cancelled, the card closes, she hears it, and it stays cancelled."""
+    from api import tasks
+    client.app.state.v.brain.task_hooks = tasks.hooks()
+    ride = {}
+
+    async def respond(self, turn, context, mode, verdict):
+        h = self.task_hooks
+        task = {"expert": "ride", "request": turn.native, "asker": turn.user, "origin": "her"}
+        ride["task"] = task
+        on_step = await h["start"](turn, task)
+        on_step("Opened Uber")
+        try:
+            yield stubs.ToolCall(id="book", name="confirm", args={"question": "पेद्दम्मा मंदिर के लिए उबर ऑटो, बुक कर दूँ?"})
+            self.results.pop("book", None)
+            yield stubs.ToolCall(id="tap", name="ui_action", args={"action": "tap", "node_id": 7})  # must never go out
+        except BaseException:
+            task["result"] = {"ok": False, "state": "cancelled", "reason": "Stopped: she spoke over it. Nothing was booked."}
+            await h["end"](turn, task)
+            raise
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "text", "text": "मंदिर के लिए ऑटो बुला दो", "lang": "hi-IN"})
+        card = frames(ws, lambda k, m: k == "confirm")[-1][1]
+        tid = ride["task"]["id"]
+        assert client.post(f"/v1/tasks/{tid}/cancel").json()["state"] == "cancelled"
+        out = frames(ws, lambda k, m: k == "say" and "गाड़ी रोक दी है" in m["text"])
+        out += frames(ws, idle)
+    assert {"type": "confirm_done", "id": card["id"], "confirmed": False} in [m for k, m in out]
+    assert not [m for k, m in out if k == "tool"]  # no more taps after Stop
+    assert [m for k, m in out if k == "say"][-1]["text"] == "ठीक है माँ, रवि ने गाड़ी रोक दी है।"
+    t = client.get(f"/v1/tasks/{tid}").json()
+    assert t["state"] == "cancelled" and "You stopped it" in [s["text"] for s in t["steps"]]  # the late end didn't overwrite it
+
+
+def test_stop_on_a_family_task_closes_her_card(client, monkeypatch):
+    async def run_task(self, turn, task, on_step, ask_family):
+        yield stubs.ToolCall(id="fc", name="confirm", args={"question": "बुक कर दूँ?"})
+        yield stubs.ToolCall(id="tap", name="ui_action", args={"action": "tap", "node_id": 3})
+    monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        tid = client.post(f"{B}/users/amma/tasks", json={"expert": "ride", "request": "auto to the temple"}).json()["task"]
+        card = frames(ws, lambda k, m: k == "confirm")[-1][1]
+        client.post(f"/v1/tasks/{tid}/cancel")
+        out = frames(ws, lambda k, m: k == "say" and "रोक" in m["text"])
+        out += frames(ws, idle)
+    assert {"type": "confirm_done", "id": card["id"], "confirmed": False} in [m for k, m in out]
+    assert not [m for k, m in out if k == "tool"]
+    assert client.get(f"/v1/tasks/{tid}").json()["state"] == "cancelled"

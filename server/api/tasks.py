@@ -59,8 +59,44 @@ def cancel(tid: str) -> dict | None:
     if (fut := APPROVALS.get(tid)) and not fut.done():
         fut.set_result(False)
     if (job := RUNNING.get(tid)) and not job.done():
-        job.cancel()
+        job.cancel()  # a family task: its run() owns her turn slot, so this stops brain and closes her card
+    elif (sid := VOICE.get(tid)):  # her voice ride: stop the turn that owns it, like a barge-in
+        stop_voice_ride(t, sid)
     return t
+
+
+VOICE: dict[str, str] = {}  # voice ride task id -> the session id whose turn runs it (brain.task_hooks start)
+
+
+def stop_voice_ride(t: dict, sid: str):
+    """The son pressed Stop on her voice ride: cancel the turn running it (brain stops; no more taps), close any open
+    card (confirm_done false, sent by the cancelled confirm), and tell her in one line."""
+    for s in list(session.CONNECTED.get((t["tenant"], t["user"]), ())):
+        if s.id != sid:
+            continue
+        for cid, (name, fut) in list(s.pending.items()):
+            if name == "confirm" and not fut.done():
+                fut.cancel()  # resolved as declined: the app gets confirm_done {confirmed:false}
+        if s.turn_task and not s.turn_task.done():
+            s.turn_task.cancel()
+        who = store.who(t["tenant"], t["user"])
+        line = f"ठीक है {session.address(t['tenant'], t['user'], 'hi-IN')}, {guardian_hi(t['tenant'], t['user'])} ने गाड़ी रोक दी है।"
+        s.spawn(s.announce(line if s.home_lang.startswith("hi") else f"Okay {who['name']}, the ride has been stopped by your family."))
+
+
+def guardian_hi(tenant: str, user: str) -> str:
+    """The son's name as she says it: MAGA_GUARDIAN_HI, else a Devanagari alias of the guardian, else his name."""
+    import os
+    if os.environ.get("MAGA_GUARDIAN_HI"):
+        return os.environ["MAGA_GUARDIAN_HI"]
+    h = (store.one("select household from users where tenant=? and id=?", tenant, user) or {}).get("household")
+    g = store.one("select name, aliases from users where tenant=? and household=? and role='guardian' order by id", tenant, h)
+    if not g:
+        return "घरवालों"
+    names = list(g.get("aliases") or [])
+    for p in store.rows("select aliases from people where tenant=? and user=? and name=?", tenant, user, g["name"]):
+        names += p["aliases"]
+    return next((n for n in names if re.search(r"[\u0900-\u097F]", n)), g["name"])
 
 
 def get(tid: str) -> dict | None:
@@ -300,11 +336,12 @@ def hooks() -> dict:
         t = begin_voice(turn.tenant, turn.user, task.get("expert") or "ride", task.get("request") or turn.native or turn.text)
         task["id"] = t["id"]
         tid = t["id"]
-        return lambda text: step(tid, text)
+        VOICE[tid] = turn.session  # Stop on the dashboard cancels this session's turn
+        return lambda text: step(tid, text) if tid not in CANCELLED else None
 
     async def end(turn, task):  # may come again for the same task: a later turn continues the ride
         t = get(str(task.get("id") or ""))
-        if not t:
+        if not t or t["id"] in CANCELLED:  # the son stopped it: 'cancelled' stands, never overwritten
             return
         r = task.get("result") or {}
         state, reason = r.get("state"), r.get("reason")
