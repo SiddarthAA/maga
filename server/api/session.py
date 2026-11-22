@@ -42,6 +42,7 @@ MEDIA_TOOLS = {"play_youtube", "open_app", "media_control", "open_maps"}  # neve
 TOOK = re.compile(r"ले ली|ले लिया|ले ली है|खा ली|खा लिया|\b(le li|le liya|kha li|kha liya|took (it|my|the)|taken|have taken)\b")
 YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक|" + TOOK.pattern)
 NO = re.compile(r"\b(no|nope|don'?t|do not|cancel|stop|nahi|nahin|mat)\b|नहीं|नही|मत|रुको")
+FARE = re.compile(r"\b(how much|fare|price|cost|kitna|kitne|kiraya|rupees?)\b|कितना|कितने|किराया|पैसे|रुपये|₹")
 VEHICLE = re.compile(r"\b(auto|autos|rickshaw|cab|cabs|car|taxi|sedan|suv|uber go|moto|bike|uber xl|premier|ola mini)\b|"
                      r"ऑटो|कैब|कार|गाड़ी|गाडी|टैक्सी|बाइक|मोटो|सेडान|रिक्शा")
 LOUD = 800  # peak amplitude that counts as her voice (for ttfa's start point)
@@ -510,10 +511,25 @@ class Session:
         card_up = any(n == "confirm" and not f.done() for n, f in self.pending.values())
         for rem in REMINDERS.get((self.tenant, self.user), []) if took and not card_up else []:
             rem.take("voice")  # 'मैंने दवाई ले ली' later on; with the card up, the card's answer takes it
-        if self.answer_confirm(tr):
+        answered = self.answer_confirm(tr)
+        if answered == "card":
+            return  # answered at the card (yes/no, a fare question, a vehicle switch)
+        if answered == "turn":  # a greeting or a new request at an open card: brain hears it there, then it's her next turn
+            self.spawn(self.turn_after_card(tr))
             return
         if self.turn_task and not self.turn_task.done():
             self.turn_task.cancel()  # she spoke again: the new utterance wins
+        self.turn_task, self.proactive = asyncio.create_task(self.turn(tr)), False
+
+    async def turn_after_card(self, tr, grace_s: float = 3.0):
+        """Let the turn that asked the question take the {confirmed:null, heard} result and wrap up (brain 877ccaa), then run
+        her words as a new turn. A turn that doesn't finish within grace_s is cancelled."""
+        old = self.turn_task
+        if old and not old.done():
+            await asyncio.wait({old}, timeout=grace_s)
+            if not old.done():
+                old.cancel()
+                await asyncio.wait({old})
         self.turn_task, self.proactive = asyncio.create_task(self.turn(tr)), False
 
     async def text_turn(self, msg: dict):
@@ -674,25 +690,26 @@ class Session:
     def busy(self) -> bool:
         return bool(self.turn_task and not self.turn_task.done()) or bool(self.pending)
 
-    def answer_confirm(self, tr) -> bool:
+    def answer_confirm(self, tr) -> str | None:
         """A pending confirm answered out loud ("haan" / "nahi") instead of on the card. 'No' wins over 'yes'."""
         pending = [(cid, fut) for cid, (name, fut) in self.pending.items() if name == "confirm" and not fut.done()]
         said = f"{tr.english or ''} {tr.text}".lower()
         yes = False if NO.search(said) else True if YES.search(said) else None
         if not pending:
-            return False
-        if VEHICLE.search(said) and not self.proactive:
-            yes = None  # 'ऑटो नहीं, कैब' names a vehicle: a switch for brain, not a plain no
+            return None
+        at_card = bool(VEHICLE.search(said) or FARE.search(said))
+        if at_card and not self.proactive:
+            yes = None  # 'ऑटो नहीं, कैब' / 'कितना लगेगा?': for brain at the card, not a plain no
         if yes is None:
             if self.proactive:
-                return False  # a reminder/nudge card: her other words are a new turn, as before
-            for cid, fut in pending:  # 'कितना लगेगा?' at the Book card: brain answers right there (brain 10fab07)
+                return None  # a reminder/nudge card: her other words are a new turn, as before
+            for cid, fut in pending:  # brain 10fab07/877ccaa: the card gets her words, never a silent NO
                 fut.set_result(ToolResult(cid, True, {"confirmed": None, "heard": tr.text, "english": tr.english or tr.text,
                                                       "via": "voice"}))
-            return True
+            return "card" if at_card else "turn"  # a greeting or a new request also runs as her next turn
         for cid, fut in pending:
             fut.set_result(ToolResult(cid, True, {"confirmed": yes, "via": "voice"}))
-        return True
+        return "card"
 
     def keyterms(self) -> list[str]:
         """The assistant's own name first, then people's names, aliases and medicines to bias STT ("Maga", "Ravi")."""

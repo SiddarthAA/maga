@@ -555,3 +555,27 @@ def test_stt_gets_her_places_and_the_listen(client, monkeypatch):
     assert terms[:4] == ["Maga", "Hey Maga", "Hi Maga", "मगा"] and "मंदिर" in terms and "पेद्दम्मा मंदिर" in terms
     assert terms.index("Ravi") < terms.index("Temple") and len(terms) <= 50
     assert got["now"] == ("L9", False)
+
+
+def test_a_greeting_at_a_pending_offer_is_answered_as_a_new_turn(client, monkeypatch):
+    """brain 877ccaa (b): at the red-flag 'call Siddarth?' offer she said hello; it was a silent NO and never answered."""
+    turns, results = [], []
+
+    async def respond(self, turn, context, mode, verdict):
+        turns.append(turn.text)
+        if len(turns) == 1:
+            yield stubs.ToolCall(id="offer", name="confirm", args={"question": "सिद्धार्थ को फ़ोन लगा दूँ?"})
+            results.append(self.results.pop("offer"))
+            return
+        yield "नमस्ते माँ!"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "text", "text": "मेरे सीने में दर्द है", "lang": "hi-IN"})
+        frames(ws, lambda k, m: k == "confirm")
+        ws.send_json({"type": "text", "text": "नमस्ते मगा", "lang": "hi-IN"})
+        out = frames(ws, lambda k, m: k == "say" and m["text"] == "नमस्ते माँ!")
+    assert results[0].data == {"confirmed": None, "heard": "नमस्ते मगा", "english": "नमस्ते मगा", "via": "voice"}
+    assert turns == ["मेरे सीने में दर्द है", "नमस्ते मगा"]  # her greeting ran as a new turn and was answered
+    assert {"type": "confirm_done", "id": "offer", "confirmed": None} in [m for k, m in out]
