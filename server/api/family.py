@@ -18,6 +18,7 @@ log = logging.getLogger("api.family")
 
 TZ = ZoneInfo(os.environ.get("CONTEXT_TZ", "Asia/Kolkata"))
 BRIEF_TTL_S, LLM_TIMEOUT_S = 300, 6.0
+NON_NUDGE = re.compile(r"^(no|nothing|none)\b", re.I)  # 'No standing out…' is not a nudge
 BRIEF_CACHE: dict[tuple[str, str], tuple[float, tuple, dict]] = {}  # (tenant, user) -> (ts, data version, payload)
 DEVANAGARI = re.compile(r"[ऀ-ॿ]")
 
@@ -82,9 +83,10 @@ def rules_brief(f: dict) -> str:
 BRIEF_SYS = ("You write for a grown-up son abroad, about his elderly parent's day so far. 'brief': 1-2 plain, warm English "
              "sentences from TODAY's facts only (e.g. 'Calm morning: bhajans at 6:30, her BP and sugar tablets at 8, and a "
              "fake KYC SMS that Maga stopped.'). Never invent anything that isn't in the facts; no medical advice; no "
-             "app/package/severity words. 'nudges': 0-2 suggestions for the son from the LAST 7 DAYS' facts, each only if "
-             "the facts clearly support it, with 'why' = the evidence (dates/times), and an optional action "
-             "{label, kind: call|remind|ask, arg}. Return an empty list when nothing stands out.")
+             "app/package/severity words. 'nudges': 0-2 suggestions for the son from the LAST 7 DAYS' facts. Return an "
+             "EMPTY list unless a nudge names a concrete, actionable pattern for the son (a repeated missed medicine, the "
+             "same question asked on several days, repeated scam attempts), with 'why' = the evidence (dates/times) and an "
+             "optional action {label, kind: call|remind|ask, arg}. Never write a nudge saying nothing stands out.")
 BRIEF_TOOL = {"name": "write_brief", "description": "The day brief and nudges for the son.", "parameters": {
     "type": "object", "required": ["brief", "nudges"], "properties": {
         "brief": {"type": "string"},
@@ -115,7 +117,7 @@ async def brief(v, tenant: str, user: str) -> dict:
             r = await asyncio.wait_for(llm_brief(store.who(tenant, user)["name"], today, week), LLM_TIMEOUT_S)
             if (r.get("brief") or "").strip():
                 nudges = [{k: n[k] for k in ("text", "why", "action") if n.get(k)} for n in (r.get("nudges") or [])[:2]
-                          if n.get("text") and n.get("why")]
+                          if n.get("text") and n.get("why") and not NON_NUDGE.match(n["text"].strip())]
                 out = {"brief": r["brief"].strip(), "nudges": nudges, "ts": now, "source": "llm"}
         except Exception as e:  # TimeoutError included: the rules sentence stands
             log.warning("brief LLM failed (%s); rules sentence", type(e).__name__)

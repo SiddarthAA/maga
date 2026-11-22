@@ -13,7 +13,8 @@ def test_brief_rules_llm_cache_and_fallback(client, monkeypatch):
         calls.append((name, today))
         return {"brief": "Calm morning: her BP tablet at 8, and a fake KYC SMS that Maga stopped.",
                 "nudges": [{"text": "Ask her about Metformin", "why": "asked what Metformin is for on 21 and 22 Nov",
-                            "action": {"label": "Call Amma", "kind": "call", "arg": "amma"}}, {"text": "no evidence"}]}
+                            "action": {"label": "Call Amma", "kind": "call", "arg": "amma"}}, {"text": "no evidence"},
+                           {"text": "No standing out from the last 7 days.", "why": "nothing notable"}]}
     monkeypatch.setattr(family, "llm_brief", fake)
     monkeypatch.setitem(client.app.state.v.real, "brain", True)
     store.insert("doses", tenant="maga", user="amma", medication="Amlodipine", status="taken", slot="morning", ts=time.time())
