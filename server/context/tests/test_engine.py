@@ -415,3 +415,12 @@ def test_ride_requests_are_travel_not_call(tmp_path):
     p = eng.retrieve_sync("t", "amma", "मंदिर जाना है, ऑटो बुला दो", 800)
     text = p.render()
     assert p.trace["intent"] == "travel" and "Sri Venkateswara Temple" in text and "Lake View Road" in text
+
+
+def test_howto_found_only_by_the_vector_pass_does_not_crash(tmp_path, monkeypatch):
+    # live 2026-11-22: keywords undecided -> the vector pass said "howto" -> KeyError 'profile' and no context at all
+    from context import engine as E
+    eng = seeded(tmp_path)
+    monkeypatch.setattr(E, "classify", lambda toks, q=None: None if q is None else "howto")
+    p = eng.retrieve_sync("t1", "amma", "phone ki awaaz kaise badhate hain", 800)
+    assert p.items == [] or all(i.kind for i in p.items)

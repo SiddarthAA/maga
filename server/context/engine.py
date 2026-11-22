@@ -143,7 +143,7 @@ RELATION_ALIASES = {
 # budget: per-intent token cap; kinds: what the facts section may hold (None = anything); profile: always-on kinds;
 # doses: add today's dose status per medicine; recent: add the last conversations
 INTENTS = {
-    "howto": dict(budget=0),  # "how do I turn on WiFi": the screen is the context, memory adds nothing
+    "howto": dict(budget=0, profile=()),  # "how do I turn on WiFi": the screen is the context, memory adds nothing
     "call": dict(budget=250, kinds={"person", "doctor", "relation"}, profile=("person", "doctor"), top_k=2),
     "medicine": dict(budget=450, kinds={"medication", "dose_event", "condition", "doctor", "episode", "fact"},
                      profile=("medication",), doses=True),
