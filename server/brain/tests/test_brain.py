@@ -1497,3 +1497,53 @@ def test_failed_taps_retry_instead_of_stalling(monkeypatch):
         return ToolResult(c.id, False, {"error": "node gone"}) if c.name == "ui_action" else ToolResult(c.id, True)
     out = _go(brain(), "Open the ride tab", "राइड वाला खोलो", "auto", ContextPack(), dev)
     assert calls.count("ui_action") == 2 and out[-1] == "हो गया।", (calls, out)  # same screen after failed taps is not a stall
+
+
+def test_dose_check_two_doses_yesterday_and_missed(monkeypatch):
+    def fn(model, tools, force, msgs):
+        raise AssertionError("no free-form model for dose statements")
+        yield
+    scripted(monkeypatch, fn)
+    log_ = ContextPack([ContextItem("Today (amma): Amlodipine 5 mg - taken at 08:12 AM (due 08:00).", "dose_status", "d1", 1.0),
+                        ContextItem("Today (amma): Metformin 500 mg - missed at 09:40 PM (due 21:00).", "dose_status", "d2", 1.0),
+                        ContextItem("Yesterday (amma): Metformin 500 mg - taken at 09:05 PM (due 21:00).", "dose_status", "d3", 1.0)])
+    ok = lambda c: ToolResult(c.id, True, {"confirmed": False} if c.name == "confirm" else {})
+    # 'सुबह और रात की दवाई ली': morning is logged, night is open -> say one, ask about the other
+    out = _go(brain(), "I took the morning and night medicine.", "सुबह और रात की दवाई ली।", "auto", log_, ok)
+    q = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm").args["question"]
+    assert "एम्लोडिपिन" in q and "सुबह आठ बजकर दस मिनट पर" in q and "मेटफॉर्मिन" in q, q
+    # 'कल रात वाली ली थी' reads yesterday's log
+    out = _go(brain(), "I took last night's one.", "कल रात वाली ली थी।", "auto", log_, ok)
+    assert out == ["हाँ माँ, आपने कल रात नौ बजकर पाँच मिनट पर मेटफॉर्मिन 500 मिलीग्राम ले ली थी।"], out
+    # a missed dose is said as missed, not as 'not noted'
+    out = _go(brain(), "I took the night medicine.", "रात की दवाई ली।", "auto", log_, ok)
+    q = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm").args["question"]
+    assert q == "माँ, मेटफॉर्मिन 500 मिलीग्राम छूटी हुई लिखी है; अभी ली? लिख दूँ?", q
+
+
+def test_expert_rewrite_speaks_as_maga_and_mode_from_settings(monkeypatch):
+    import sys
+    class Health:
+        async def ask(self, name, question, tenant=None, user=None, lang=None):
+            return {"answer": "Do not take two tablets; take your usual one dose as prescribed.", "risk": "safe"}
+    monkeypatch.setitem(sys.modules, "experts", Health())
+    seen = {}
+
+    def fn(model, tools, force, msgs):
+        seen["system"] = msgs and seen.setdefault("system", "")
+        yield "माँ, दो गोली नहीं लेनी है। मैं आपको बता सकता हूँ कि एक ही गोली लेनी है।"
+    async def stream(model, system, messages, tools, force=None, max_tokens=500):
+        seen["sys"] = system
+        for ev in fn(model, [], None, messages):
+            yield ev
+    monkeypatch.setattr(B.llm, "stream", stream)
+    monkeypatch.setattr(B, "mark", lambda *a, **k: None)
+    b = brain()
+
+    async def go():
+        t = Turn("maga", "amma", "s1", "Can I take two tablets?", "hi-IN", 0, "क्या मैं दो गोली ले लूँ?", speaker="daughter")
+        return [x async for x in b.respond(t, ContextPack(), "auto", Verdict("safe"))]
+    out = "".join(x for x in asyncio.run(go()) if isinstance(x, str))
+    assert "YOU SPEAK AS their daughter" in seen["sys"] and "first person" in seen["sys"] and "आप लेती हैं" in seen["sys"]
+    assert "बता सकती हूँ" in out and "सकता" not in out  # the daughter's own forms, even from the rewrite
+    assert B.mode_from_settings(ContextPack([ContextItem("Family settings: mode: auto; spend limit 500", "settings", "settings", 1.0)])) == "auto"

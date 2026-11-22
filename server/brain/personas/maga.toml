@@ -111,8 +111,10 @@ onboard_overlay = "अब ऊपर दिखने वाली इजाज़
 onboard_test = "अब बटन दबाकर बोलिए: नमस्ते मगा।"
 onboard_done = "बहुत बढ़िया, {addr}! सब तैयार है। जब भी कुछ चाहिए, बस बटन दबाकर बोलिए।"
 dose_noted = "बहुत अच्छा {addr}, मैंने लिख लिया है।"
-dose_was_taken = "हाँ {addr}, आपने आज {at} {med} ले ली थी।"
+dose_was_taken = "हाँ {addr}, आपने {day} {at} {med} ले ली थी।"
 dose_not_logged = "{addr}, {med} अभी तक लिखी नहीं है। क्या आपने अभी ली? लिख दूँ?"
+dose_missed = "{addr}, {med} छूटी हुई लिखी है; अभी ली? लिख दूँ?"
+dose_some_open = "{addr}, {done}; {open} अभी नहीं लिखी है। क्या वो अभी ली? लिख दूँ?"
 
 [lines.en-IN]
 handover = "{addr}, this part is about money or a PIN, so please do it yourself. I've shown you the button."
@@ -172,8 +174,10 @@ onboard_overlay = "Now turn on display over other apps, {addr}, so I can stay wi
 onboard_test = "Now press the button and say: Hello Maga."
 onboard_done = "Well done, {addr}! Everything is ready. Whenever you need something, just press the button and speak."
 dose_noted = "Very good {addr}, I've noted it down."
-dose_was_taken = "Yes {addr}, you took your {med} today at {at}."
+dose_was_taken = "Yes {addr}, you took your {med} {day} at {at}."
 dose_not_logged = "{addr}, {med} isn't noted yet. Did you just take it? Shall I note it?"
+dose_missed = "{addr}, {med} is marked as missed. Did you just take it? Shall I note it?"
+dose_some_open = "{addr}, {done}; {open} isn't noted yet. Did you just take it? Shall I note it?"
 
 # Hindi safety net: Latin words that slip into a hi-IN reply are rewritten in Devanagari before captions and TTS
 # (the prompt asks for Devanagari already). Keys are lowercase; keep it to words Maga actually says.

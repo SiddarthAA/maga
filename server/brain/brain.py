@@ -257,8 +257,10 @@ LOOK = re.compile(r"\bwhat('?s| is) (this|that|it)\b|\bwhich (medicine|tablet|pi
                   r"(ये|यह|इस|इसमें|ये वाली) ?(क्या|कौन)|कौन ?सी (दवा|दवाई|गोली|tablet)|(ये|यह|इसे) पढ़|पढ़ (के|कर) (सुनाओ|बताओ)|"
                   r"क्या लिखा (है|हुआ)|\b(ye|yeh|ise) (kya|kaun)\b|\bkaun ?si (dawa|dawai|davai|goli)\b|\b(ye|yeh|ise) padh", re.I)
 MEDICINE = re.compile(r"medicine|tablet|pill|medication|strip|दवा|दवाई|गोली|dawa|dawai|davai|goli", re.I)
-EXPERT_SAY = ("Rewrite the health expert's answer for {addr} as two or three short, calm spoken sentences in {lang}. Keep its facts; "
-              "never add a dose, a diagnosis or new advice. No lists, no sources, no markdown. {escalate}")
+EXPERT_SAY = ("You are Maga, speaking to {addr} yourself, in the first person (never 'Maga' in the third person). Rewrite the health "
+              "expert's answer as at most three short, calm spoken sentences in {lang}, in plain everyday words (no medical jargon). "
+              "Call her \"{addr}\" and use {her_forms}. Keep its facts; never add a dose, a diagnosis or new advice. No lists, "
+              "no sources, no markdown. {escalate} {voice}")
 EXPERT_SAFE = ("This is a routine answer: end after the facts. Do NOT offer to call the doctor or the family, and don't add "
                "'tell me if you want' offers.")
 EXPERT_CAUTION = "The expert flagged caution: keep its advice to check with the doctor, in one short sentence."
@@ -446,7 +448,7 @@ DOSE_SAY = re.compile(r"(दवा|दवाई|दवाइयाँ|गोल�
                       r"\balready took\b|\bi took (it|them)\b", re.I)
 _SLOT_WORDS = [(re.compile(r"सुबह|morning|breakfast", re.I), (5, 12)), (re.compile(r"दोपहर|afternoon|lunch", re.I), (12, 16)),
                (re.compile(r"शाम|evening", re.I), (16, 20)), (re.compile(r"रात|night|dinner|bedtime", re.I), (19, 24))]
-_DOSE_LINE = re.compile(r"^Today \((?P<who>[^)]*)\): (?P<med>.+?) - (?P<st>taken(?: late)?|missed|not logged yet|not taken yet|no dose logged)"
+_DOSE_LINE = re.compile(r"^(?P<day>[^(]+?) \((?P<who>[^)]*)\): (?P<med>.+?) - (?P<st>taken(?: late)?|missed|not logged yet|not taken yet|no dose logged)"
                         r"(?: at (?P<at>[\d:]+ ?[AP]M))?.*?(?:due (?P<due>[\d:, ]+))?\.?$")
 
 
@@ -477,7 +479,7 @@ def dose_lines(context: ContextPack | None) -> list[dict]:
     for i in (context.items if context else []):
         if i.kind == "dose_status" and (m := _DOSE_LINE.match(i.text.strip())):
             due = re.search(r"due ([\d:, ]+)", i.text)
-            out.append({"med": m["med"].strip(), "status": "taken" if m["st"].startswith("taken") else
+            out.append({"day": m["day"].strip(), "med": m["med"].strip(), "status": "taken" if m["st"].startswith("taken") else
                         "missed" if m["st"] == "missed" else "none", "at": (m["at"] or "").strip(), "due": due.group(1).strip() if due else ""})
     return out
 
@@ -505,6 +507,14 @@ def confirm_answer(text: str) -> bool | None:
         return False
     if DOSE_TAKEN.search(text or "") or YES.search(text or ""):
         return True
+    return None
+
+
+def mode_from_settings(context: ContextPack | None) -> str | None:
+    """'auto' | 'instruct' from the family settings item, when backend puts the current mode there ('mode: auto')."""
+    for i in (context.items if context else []):
+        if i.kind in ("settings", "experts") and (m := re.search(r"\bmode\s*[:=]\s*(auto|instruct)\b", i.text, re.I)):
+            return m.group(1).lower()
     return None
 
 
@@ -1144,6 +1154,19 @@ class LLMBrain:
         except Exception as e:  # tracing must never break the run
             log.warning("auto trace failed: %r", e)
 
+    async def _saved_address(self, turn: Turn) -> str | None:
+        """Her saved place named in the request ('मंदिर' -> 'Sri Venkateswara Temple, Malleswaram') from her profile places,
+        through the experts' own matcher (the one rides use), so Maps never gets the bare word 'temple'."""
+        try:
+            from experts.actions import match_place, places
+            from experts.runtime import load_card
+            rows = await asyncio.wait_for(places(load_card("ride"), f"{turn.text} {turn.native}", turn.tenant, turn.user), 2.0)
+            if (pl := match_place(f"{turn.text} {turn.native}", rows)):
+                return str(pl.get("address") or pl.get("name") or "") or None
+        except Exception as e:
+            log.info("saved place lookup skipped: %r", e)
+        return None
+
     def _learn_names(self, context: ContextPack | None, p: dict) -> None:
         """Medicine names in her notes that the Devanagari dictionary doesn't know: ask the experts' cached transliterator
         in the background (one fast call per new name), so later Hindi replies say एम्लोडिपिन, not Amlodipine."""
@@ -1250,6 +1273,7 @@ class LLMBrain:
         return s
 
     async def _turn(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
+        mode = mode_from_settings(context) or mode  # the son's Settings toggle wins from her next turn, no restart
         p = persona(turn.tenant)
         g = guardian(p)
         g_en = g if g and g != p.get("guardian") else "her son"  # no family name known: a neutral example, never a made-up name
@@ -1387,7 +1411,9 @@ class LLMBrain:
                         yield x
                     did.append("ride")
                     return
-            if not emergency and verdict.risk == "safe" and (m := maps_request(turn)) and (m := (saved_place(m[0], turn, context) or m[0], m[1])):
+            if not emergency and verdict.risk == "safe" and (m := maps_request(turn)) and \
+                    (m := m if re.search(r"\b(nearest|closest|nearby|near me)\b|सबसे पास|नज़दीक|नजदीक", f"{turn.text} {turn.native}", re.I)
+                     else (await self._saved_address(turn) or saved_place(m[0], turn, context) or m[0], m[1])):  # 'nearest X' searches
                 yield (line := lines["maps"])
                 said += line
                 call = ToolCall(_id(), "open_maps", {"query": m[0], "mode": m[1]})
@@ -1463,7 +1489,8 @@ class LLMBrain:
                         yield sp
                         return
                     async for ev in self._llm(turn.session, self.fast, EXPERT_SAY.format(
-                            lang=p["lang"].get(lang_key(turn.lang), turn.lang), addr=who(p, turn)["addr"],
+                            lang=p["lang"].get(lang_key(turn.lang), turn.lang), addr=who(p, turn)["addr"], voice=voice_note(p, turn),
+                            her_forms="masculine forms for him (आप लेते हैं)" if who(p, turn)["male"] else "feminine forms for her (आप लेती हैं)",
                             escalate=EXPERT_SAFE if r["risk"] in ("safe", "low", "none", "") else EXPERT_CAUTION),
                             [{"role": "user", "content": [{"text": f"Question: {turn.native or turn.text}\nExpert answer: {r['answer']}"}]}],
                             [], purpose="expert_say", max_tokens=250):
@@ -1644,14 +1671,25 @@ class LLMBrain:
         text = f"{turn.text}\n{turn.native}"
         sit = " ".join(i.text for i in (context.items if context else []) if i.kind == "situation")
         pending = re.search(r"दवाई ले ली\?|reminder", sit, re.I) and not re.search(r"ले ली\?'? -> (yes|no)", sit)
-        rows = dose_lines(context)
-        hours = next((rng for rx, rng in _SLOT_WORDS if rx.search(text)), None)
+        all_rows = dose_lines(context)
+        # the day she means: कल / कल रात / yesterday -> the 'Yesterday' lines; परसों -> two days back; else today
+        if re.search(r"परसों|day before yesterday|\bparson\b", text, re.I):
+            day = (time.strftime("%a %d %b", time.localtime(time.time() - 2 * 86400)),)
+        elif re.search(r"\bकल\b|कल रात|yesterday|last night|\bkal\b", text, re.I):
+            day = ("Yesterday",)
+        else:
+            day = ("Today",)
+        rows = [r for r in all_rows if r["day"] in day] or ([] if day != ("Today",) else [r for r in all_rows if r["day"] == "Today"])
+        slots = [rng for rx, rng in _SLOT_WORDS if rx.search(text)]  # every slot she named ('सुबह और रात की')
         named = [r for r in rows if r["med"].split()[0].lower() in text.lower()]
+
         def in_slot(r):
             hh = [int(x.split(":")[0]) for x in re.findall(r"\d{1,2}:\d\d", r["due"])]
-            return any(hours[0] <= h < hours[1] for h in hh) if hours and hh else True
+            return any(a_ <= h < b_ for h in hh for a_, b_ in slots) if slots and hh else True
         pick = named or [r for r in rows if in_slot(r)]
         taken = [r for r in pick if r["status"] == "taken"]
+        open_ = [r for r in pick if r["status"] != "taken"]
+        hindi = lang_key(turn.lang) == "hi-IN"
         if (pending and DOSE_TAKEN.search(text)) or (not rows and DOSE_TAKEN.search(text) and not DOSE_STATUS.search(text)):
             yield lines["dose_noted"]  # the answer to the reminder (or no log to check): note it
             c = ToolCall(_id(), "remember", {"fact": f"{turn.user} took their medicine at {time.strftime('%H:%M')} "
@@ -1659,14 +1697,27 @@ class LLMBrain:
             yield c
             await self._wait(c)
             return
-        if taken:
-            r = taken[-1]
-            at = hindi_time(r["at"]) if lang_key(turn.lang) == "hi-IN" else r["at"]
-            yield lines["dose_was_taken"].format(med=r["med"], at=at or "").replace("  ", " ")
+        at_ = lambda r: (hindi_time(r["at"]) if hindi else r["at"]) or ""  # noqa: E731
+        if taken and not open_:
+            if len(taken) == 1:
+                r = taken[0]
+                dw = {"Today": ("आज", "today"), "Yesterday": ("कल", "yesterday")}.get(r["day"], ("परसों", "the day before"))
+                yield lines["dose_was_taken"].format(med=r["med"], at=at_(r), day=dw[0] if hindi else dw[1]).replace("  ", " ")
+            else:
+                yield (f"{who(p, turn)['addr']}, " + ("; ".join(f"{r['med']} {at_(r)} ले ली थी" for r in taken) + "।" if hindi else
+                       "; ".join(f"you took {r['med']} at {r['at']}" for r in taken) + "."))
             return
-        med = pick[0]["med"] if len(pick) == 1 else ""
-        shown = med or ("दवाई" if lang_key(turn.lang) == "hi-IN" else "it")
-        q = ToolCall(_id(), "confirm", {"question": lines["dose_not_logged"].format(med=shown)})
+        if taken and open_:  # 'सुबह और रात की दवाई ली': say what's logged, ask about the rest
+            done_ = "; ".join((f"{r['med']} {at_(r)} ले ली थी" if hindi else f"you took {r['med']} at {r['at']}") for r in taken)
+            open_names = ", ".join(r["med"] for r in open_)
+            question = lines["dose_some_open"].format(done=done_, open=open_names)
+            med = open_[0]["med"] if len(open_) == 1 else ""
+        else:
+            med = pick[0]["med"] if len(pick) == 1 else ""
+            shown = med or ("दवाई" if hindi else "it")
+            missed = bool(pick) and all(r["status"] == "missed" for r in pick)
+            question = lines["dose_missed" if missed else "dose_not_logged"].format(med=shown)
+        q = ToolCall(_id(), "confirm", {"question": question})
         yield q
         if (a := await self._wait(q)).ok and a.data.get("confirmed"):
             yield lines["dose_noted"]
