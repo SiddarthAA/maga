@@ -296,6 +296,33 @@ class MagaA11yService : AccessibilityService() {
         return Hit(there, x, y, "bounds") to null
     }
 
+    /** A row in a RecyclerView/ListView, or a node whose clickable flag is on a parent: tap with a real gesture first. */
+    private fun gestureFirst(n: AccessibilityNodeInfo): Boolean {
+        if (!n.isClickable) return true
+        var p = n.parent; var d = 0
+        while (p != null && d < 5) {
+            val cls = p.className?.toString().orEmpty()
+            if (cls.contains("RecyclerView") || cls.contains("ListView")) return true
+            p = p.parent; d++
+        }
+        return false
+    }
+
+    /** What the top app window says right now (visible text and descriptions): unchanged means a tap did nothing. */
+    private fun digest(): Int {
+        val root = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode && it.root?.packageName != packageName }?.root
+            ?: rootInActiveWindow ?: return 0
+        val sb = StringBuilder(); var count = 0
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 30 || count > 600 || !n.isVisibleToUser) return
+            count++
+            n.text?.let { sb.append(it).append('|') }; n.contentDescription?.let { sb.append(it).append('|') }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+        return sb.append(root.packageName).toString().hashCode()
+    }
+
     private fun gestureTap(x: Float, y: Float) = dispatchGesture(GestureDescription.Builder()
         .addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(x, y) }, 0, 60)).build(), null, null)
 
@@ -312,8 +339,20 @@ class MagaA11yService : AccessibilityService() {
             "tap" -> {
                 val (hit, err) = resolve(id, target)
                 if (hit == null) return done(err, null)
-                val ok = if (hit.via == "bounds") gestureTap(hit.x, hit.y) else tap(hit.node!!)
-                done(if (ok) null else "tap failed", hit.via)
+                if (hit.via == "bounds") return done(if (gestureTap(hit.x, hit.y)) null else "tap failed", "bounds")
+                val n = hit.node!!
+                val r = Rect().also(n::getBoundsInScreen)
+                val g = { if (gestureTap(r.exactCenterX(), r.exactCenterY())) null else "tap failed" }
+                // list rows (Uber suggestions) and nodes whose click sits on a parent accept ACTION_CLICK and ignore it
+                if (gestureFirst(n)) return done(g(), "${hit.via}+gesture")
+                val before = digest()
+                var c: AccessibilityNodeInfo? = n
+                while (c != null && !c.isClickable) c = c.parent
+                if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) return done(g(), "${hit.via}+gesture")
+                // did anything happen? if the window still reads the same after 700 ms, tap the spot for real
+                pointer.postDelayed({
+                    if (digest() != before) done(null, hit.via) else done(g(), "${hit.via}+gesture")
+                }, 700)
             }
             "type" -> {
                 val (hit, err) = if (id >= 0 || target != null) resolve(id, target) else (null to null)

@@ -3,6 +3,7 @@ package ai.maga.app
 import android.content.Intent
 import android.net.Uri
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -71,6 +72,25 @@ object Tools {
             "open_camera_and_capture" -> {
                 Maga.screen.value = Screen.Camera(id, args.optString("purpose")) // the camera screen replies with `image`
                 Maga.bringToFront()
+            }
+            "open_ride" -> {
+                // contracts.md open_ride: resolve the drop on the phone, open Uber with it set, so Maga never types or picks
+                val query = args.optString("drop_query").ifBlank { args.optString("drop_name") }
+                val name = args.optString("drop_name").ifBlank { query }
+                if (query.isBlank()) return fail("no destination")
+                if (!android.location.Geocoder.isPresent()) return fail("no geocoder on this phone")
+                Thread {
+                    val a = runCatching { geocode(query) }.onFailure { Log.w("Maga", "geocode failed", it) }.getOrNull()
+                    Handler(Looper.getMainLooper()).post {
+                        if (a == null) return@post fail("no match")
+                        val line = a.getAddressLine(0) ?: name
+                        val uri = "uber://?action=setPickup&pickup=my_location&dropoff[latitude]=${a.latitude}&dropoff[longitude]=${a.longitude}" +
+                            "&dropoff[nickname]=${Uri.encode(name)}&dropoff[formatted_address]=${Uri.encode(line)}"
+                        val i = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage("com.ubercab").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        if (Maga.launch(i)) ok(JSONObject().put("lat", a.latitude).put("lng", a.longitude).put("address", line).put("via", "geocoder"))
+                        else fail("uber not installed")
+                    }
+                }.start()
             }
             "open_maps" -> {
                 val q = Uri.encode(args.optString("query"))
@@ -167,6 +187,43 @@ object Tools {
             val names = listOf(p.optString("name")) + (p.optJSONArray("aliases")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList())
             names.any { it.lowercase().let { n -> n == q || n.contains(q) || q.contains(n) } }
         }?.optString("phone")?.ifBlank { null }
+    }
+
+    /** Her last known position from any enabled provider (null without location permission). */
+    private fun lastLocation(): android.location.Location? = runCatching {
+        if (Maga.app.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+        val lm = Maga.app.getSystemService(android.location.LocationManager::class.java)
+        @Suppress("MissingPermission")
+        lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+    }.getOrNull()
+
+    /**
+     * On-device Geocoder, off the main thread, 5 s cap. First within ±0.5° of where she is (her city), then anywhere,
+     * so "Temple" finds her temple, not one across the country. API 33+ uses the listener variant.
+     */
+    private fun geocode(q: String): android.location.Address? {
+        val g = android.location.Geocoder(Maga.app, java.util.Locale("en", "IN"))
+        val loc = lastLocation()
+        fun find(biased: Boolean, timeoutMs: Long): List<android.location.Address>? {
+            val box = loc?.takeIf { biased }?.let { doubleArrayOf(it.latitude - 0.5, it.longitude - 0.5, it.latitude + 0.5, it.longitude + 0.5) }
+            if (biased && box == null) return null
+            if (Build.VERSION.SDK_INT >= 33) {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                var res: List<android.location.Address>? = null
+                val l = object : android.location.Geocoder.GeocodeListener {
+                    override fun onGeocode(a: MutableList<android.location.Address>) { res = a; latch.countDown() }
+                    override fun onError(e: String?) { latch.countDown() }
+                }
+                if (box != null) g.getFromLocationName(q, 5, box[0], box[1], box[2], box[3], l) else g.getFromLocationName(q, 5, l)
+                latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                return res
+            }
+            @Suppress("DEPRECATION")
+            return if (box != null) g.getFromLocationName(q, 5, box[0], box[1], box[2], box[3]) else g.getFromLocationName(q, 5)
+        }
+        val t0 = System.currentTimeMillis()
+        find(true, 5000)?.firstOrNull()?.let { return it }
+        return find(false, (5000 - (System.currentTimeMillis() - t0)).coerceAtLeast(1500))?.firstOrNull()
     }
 
     private fun lookup(name: String): String? {
