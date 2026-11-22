@@ -2,6 +2,8 @@
 
 **Maga** is a voice "son" for an elderly parent on her Android phone. She talks in Hindi (or Kannada/English); Maga answers in a warm voice, remembers her medicines and people, reminds her, plays bhajans on YouTube, books an Uber with her yes, and stops scam calls and messages. **Maga for Family** is the son's web app: her day, her medicines, what Maga remembers (a live memory graph), the experts, and a chat that asks Maga things or sends her phone a task.
 
+**Submission files:** demo video [`submission/maga-demo.mp4`](submission/maga-demo.mp4) (3:56), slides [`submission/maga-slides.pdf`](submission/maga-slides.pdf) (5 pages). Deep dive: [`context/engine-and-experts.md`](context/engine-and-experts.md).
+
 **Deployed URLs:** none public. Our demo stack runs on the builder's private tailnet, so reviewers run it locally with the steps below (about 5 minutes, no keys needed for mock mode).
 
 | Part | Where | Port / URL |

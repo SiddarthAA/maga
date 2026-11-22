@@ -34,5 +34,5 @@ fi
 [ "$bad" = 0 ] || { echo "REFUSING to write $OUT" >&2; exit 1; }
 
 rm -f "$OUT"
-(cd "$tmp" && zip -qr -9 "$OUT" maga)
+(cd "$tmp/maga" && zip -qr -9 "$OUT" .)  # AGENTS.md at the zip root, no wrapper folder
 echo "$OUT $(du -h "$OUT" | cut -f1), $(unzip -l "$OUT" | tail -1 | awk '{print $2}') files, from $(git rev-parse --short HEAD)"
