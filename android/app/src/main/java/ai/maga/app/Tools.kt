@@ -80,14 +80,14 @@ object Tools {
                 if (query.isBlank()) return fail("no destination")
                 if (!android.location.Geocoder.isPresent()) return fail("no geocoder on this phone")
                 Thread {
-                    val a = runCatching { geocode(query) }.onFailure { Log.w("Maga", "geocode failed", it) }.getOrNull()
+                    val found = runCatching { geocode(query) }.onFailure { Log.w("Maga", "geocode failed", it) }.getOrNull()
                     Handler(Looper.getMainLooper()).post {
-                        if (a == null) return@post fail("no match")
+                        val (a, used) = found ?: return@post fail("no match")
                         val line = a.getAddressLine(0) ?: name
                         val uri = "uber://?action=setPickup&pickup=my_location&dropoff[latitude]=${a.latitude}&dropoff[longitude]=${a.longitude}" +
                             "&dropoff[nickname]=${Uri.encode(name)}&dropoff[formatted_address]=${Uri.encode(line)}"
                         val i = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage("com.ubercab").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                        if (Maga.launch(i)) ok(JSONObject().put("lat", a.latitude).put("lng", a.longitude).put("address", line).put("via", "geocoder"))
+                        if (Maga.launch(i)) ok(JSONObject().put("lat", a.latitude).put("lng", a.longitude).put("address", line).put("query", used).put("via", "geocoder"))
                         else fail("uber not installed")
                     }
                 }.start()
@@ -197,33 +197,67 @@ object Tools {
         lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
     }.getOrNull()
 
+    /** One fresh position (balanced power, at most 2 s) when the phone has no last known one. */
+    private fun currentLocation(): android.location.Location? = runCatching {
+        if (Maga.app.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+        val lm = Maga.app.getSystemService(android.location.LocationManager::class.java)
+        val provider = if (Build.VERSION.SDK_INT >= 31 && lm.hasProvider(android.location.LocationManager.FUSED_PROVIDER)) android.location.LocationManager.FUSED_PROVIDER
+                       else android.location.LocationManager.NETWORK_PROVIDER
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var got: android.location.Location? = null
+        val cancel = android.os.CancellationSignal()
+        val exec = java.util.concurrent.Executors.newSingleThreadExecutor()
+        @Suppress("MissingPermission")
+        if (Build.VERSION.SDK_INT >= 31) lm.getCurrentLocation(provider, android.location.LocationRequest.Builder(0)
+                .setQuality(android.location.LocationRequest.QUALITY_BALANCED_POWER_ACCURACY).setDurationMillis(2000).build(), cancel, exec) { got = it; latch.countDown() }
+        else lm.getCurrentLocation(provider, cancel, exec) { got = it; latch.countDown() }
+        if (!latch.await(2000, java.util.concurrent.TimeUnit.MILLISECONDS)) cancel.cancel()
+        exec.shutdown()
+        got
+    }.getOrNull()
+
     /**
-     * On-device Geocoder, off the main thread, 5 s cap. First within ±0.5° of where she is (her city), then anywhere,
-     * so "Temple" finds her temple, not one across the country. API 33+ uses the listener variant.
+     * On-device Geocoder, off the main thread, 5 s for everything. Tries, in order, until one matches:
+     * the query near her (±0.5°); for a bare name with no comma, "<query>, <her locality>" and "<query>, <her state>"
+     * from reverse-geocoding where she is; then the query anywhere. Returns the address and the query that matched.
      */
-    private fun geocode(q: String): android.location.Address? {
+    private fun geocode(q: String): Pair<android.location.Address, String>? {
+        val deadline = System.currentTimeMillis() + 5000
+        fun left() = (deadline - System.currentTimeMillis()).coerceAtLeast(0)
         val g = android.location.Geocoder(Maga.app, java.util.Locale("en", "IN"))
-        val loc = lastLocation()
-        fun find(biased: Boolean, timeoutMs: Long): List<android.location.Address>? {
-            val box = loc?.takeIf { biased }?.let { doubleArrayOf(it.latitude - 0.5, it.longitude - 0.5, it.latitude + 0.5, it.longitude + 0.5) }
-            if (biased && box == null) return null
-            if (Build.VERSION.SDK_INT >= 33) {
-                val latch = java.util.concurrent.CountDownLatch(1)
-                var res: List<android.location.Address>? = null
-                val l = object : android.location.Geocoder.GeocodeListener {
-                    override fun onGeocode(a: MutableList<android.location.Address>) { res = a; latch.countDown() }
-                    override fun onError(e: String?) { latch.countDown() }
-                }
-                if (box != null) g.getFromLocationName(q, 5, box[0], box[1], box[2], box[3], l) else g.getFromLocationName(q, 5, l)
-                latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-                return res
-            }
-            @Suppress("DEPRECATION")
-            return if (box != null) g.getFromLocationName(q, 5, box[0], box[1], box[2], box[3]) else g.getFromLocationName(q, 5)
+        fun await(timeoutMs: Long, start: (android.location.Geocoder.GeocodeListener) -> Unit): List<android.location.Address>? {
+            if (timeoutMs <= 0) return null
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var res: List<android.location.Address>? = null
+            start(object : android.location.Geocoder.GeocodeListener {
+                override fun onGeocode(a: MutableList<android.location.Address>) { res = a; latch.countDown() }
+                override fun onError(e: String?) { latch.countDown() }
+            })
+            latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            return res
         }
-        val t0 = System.currentTimeMillis()
-        find(true, 5000)?.firstOrNull()?.let { return it }
-        return find(false, (5000 - (System.currentTimeMillis() - t0)).coerceAtLeast(1500))?.firstOrNull()
+        @Suppress("DEPRECATION")
+        fun byName(query: String, box: DoubleArray?): android.location.Address? = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) await(left()) { l -> if (box != null) g.getFromLocationName(query, 5, box[0], box[1], box[2], box[3], l) else g.getFromLocationName(query, 5, l) }
+            else if (box != null) g.getFromLocationName(query, 5, box[0], box[1], box[2], box[3]) else g.getFromLocationName(query, 5)
+        }.getOrNull()?.firstOrNull()
+        @Suppress("DEPRECATION")
+        fun reverse(lat: Double, lng: Double): android.location.Address? = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) await(minOf(left(), 1500)) { l -> g.getFromLocation(lat, lng, 1, l) } else g.getFromLocation(lat, lng, 1)
+        }.getOrNull()?.firstOrNull()
+
+        val loc = lastLocation() ?: currentLocation()
+        val box = loc?.let { doubleArrayOf(it.latitude - 0.5, it.longitude - 0.5, it.latitude + 0.5, it.longitude + 0.5) }
+        if (box != null) byName(q, box)?.let { return it to q }
+        if (!q.contains(',') && loc != null && left() > 0) {   // 'Phoenix Mall' alone: add her city, then her state
+            val here = reverse(loc.latitude, loc.longitude)
+            listOfNotNull(here?.locality ?: here?.subAdminArea, here?.adminArea).distinct().forEach { place ->
+                val withPlace = "$q, $place"
+                if (left() > 0) byName(withPlace, box)?.let { return it to withPlace }
+                if (left() > 0) byName(withPlace, null)?.let { return it to withPlace }
+            }
+        }
+        return if (left() > 0) byName(q, null)?.let { it to q } else null
     }
 
     private fun lookup(name: String): String? {
