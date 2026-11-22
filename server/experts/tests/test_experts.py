@@ -461,3 +461,23 @@ def test_plain_voice_for_every_expert():
     sys_made, _ = runtime.prompt({"name": "x", "persona": "You are Maga's knee expert.", "guardrails": {}}, "q", ContextPack(),
                                  [], "amma", [])
     assert "HOW TO SPEAK" in sys_made and "एनएसएआईडी" in sys_made  # every card, made ones included
+
+
+def test_youtube_another_keeps_the_genre(monkeypatch):
+    from experts import actions
+    E = [{"id": "hanumanCHA1", "title": "हनुमान चालीसा | Hariharan", "channel": "T-Series Bhakti Sagar", "duration": 600, "view_count": 9e8},
+         {"id": "weddingSNG1", "title": "Mehendi Laga Ke Rakhna | Wedding Song | Shaadi Special", "channel": "Bollywood Hits",
+          "duration": 300, "view_count": 9e8},
+         {"id": "aartiOMJAI1", "title": "ॐ जय जगदीश हरे आरती | Anuradha Paudwal", "channel": "T-Series Bhakti Sagar",
+          "duration": 420, "view_count": 2e7}]
+    queries = []
+
+    def fake_search(q):
+        queries.append(q)
+        return tuple(E)
+    monkeypatch.setattr(actions, "search", fake_search)
+    card = runtime.load_card("youtube")
+    r = asyncio.run(actions.youtube(card, "हनुमान चालीसा | Hariharan", user="amma", ctx={"exclude": ["hanumanCHA1"]}))
+    assert r["video_id"] == "aartiOMJAI1" and r["category"] == "devotional"
+    assert "weddingSNG1" not in [c["video_id"] for c in r["candidates"]]  # off-genre: never offered
+    assert len(queries) == 2 and any("Anuradha" in q or "भजन" in q or "bhajan" in q.lower() for q in queries[1:])

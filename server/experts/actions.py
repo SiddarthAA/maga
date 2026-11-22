@@ -65,16 +65,18 @@ def build_query(card: dict, request: str, prefs: list[str]) -> str:
     return " ".join(toks) or request
 
 
-def rank(card: dict, entries, request: str, prefs: list[str], hindi: bool):
-    cat = category(card, request)
+def rank(card: dict, entries, request: str, prefs: list[str], hindi: bool, cat: str | None = None,
+         exclude: set | None = None):
+    cat = cat or category(card, request)
     spec = (card.get("categories") or {}).get(cat, {})
+    exclude = exclude or set()
     lo, hi_ = spec.get("duration", [60, 3600])
     want_live = bool(re.search(r"\blive\b|लाइव|abhi|अभी", request.lower()))
     pref_toks = {w.lower() for p in prefs for w in WORD.findall(p) if len(w) > 3 and w.lower() not in STOP}
     out = []
     for i, e in enumerate(entries):
-        if not e.get("id") or e.get("ie_key", "Youtube") != "Youtube" or len(e["id"]) != 11:
-            continue  # channels / playlists
+        if not e.get("id") or e.get("ie_key", "Youtube") != "Youtube" or len(e["id"]) != 11 or e["id"] in exclude:
+            continue  # channels / playlists / what she just heard
         title, chan, dur = e.get("title") or "", e.get("channel") or e.get("uploader") or "", e.get("duration")
         live = e.get("live_status") == "is_live"
         s, why = -0.2 * i, []
@@ -99,6 +101,12 @@ def rank(card: dict, entries, request: str, prefs: list[str], hindi: bool):
             s -= 2
         if re.search(r"lo-?fi|slowed|reverb|remix|\b8d\b|\bdj\b|mashup", title.lower()):  # not what an elder means
             s -= 3
+        if cat:  # stay in the genre she asked for: a bhajan is followed by a bhajan, never a wedding song
+            text = f"{title} {chan}"
+            if _has(text, spec.get("avoid") or []):
+                continue  # never offered, not even as a candidate
+            if _has(text, spec.get("words") or []):
+                s += 2
         views = e.get("view_count") or 0
         if views:
             s += min(3, math.log10(views) / 3)
@@ -145,8 +153,15 @@ async def youtube(card: dict, request: str, tenant=None, user=None, lang=None, s
                            as_speaker("कौन-सा वाला? नाम बता दीजिए, मैं लगा देता हूँ।", speaker) if _hindi(request, lang)
                            else "Which one? Tell me the name and I'll play it."),
                 "spoken": None, "ms": {"total": round((time.perf_counter() - t0) * 1000)}}
-    entries = await asyncio.to_thread(search, q)
-    ranked = rank(card, entries, request, prefs, hindi)
+    ctx = ctx or {}
+    exclude = set(ctx.get("exclude") or [])
+    cat = ctx.get("category") or category(card, request)
+    queries = [q]
+    if exclude and cat:  # 'कोई और लगाओ': same genre from her preferences, not just the last title again
+        queries.append(build_query(card, (card.get("categories") or {}).get(cat, {}).get("query") or cat, prefs))
+    found = await asyncio.gather(*(asyncio.to_thread(search, x) for x in dict.fromkeys(queries)))
+    entries = list({e.get("id"): e for es in found for e in es}.values())
+    ranked = rank(card, entries, request, prefs, hindi, cat, exclude)
     ms = {"total": round((time.perf_counter() - t0) * 1000)}
     if not ranked:
         return {"video_id": None, "answer": "", "why": f"no results for {q!r}", "query": q, "risk": "safe",
@@ -157,7 +172,7 @@ async def youtube(card: dict, request: str, tenant=None, user=None, lang=None, s
     if again:
         why.insert(0, "played before")
     return {"video_id": e["id"], "title": title, "url": url, "channel": chan, "duration": e.get("duration"),
-            "why": "; ".join(why), "query": q, "category": category(card, request), "origin": origin,
+            "why": "; ".join(why), "query": q, "category": cat, "origin": origin,
             "candidates": [{"video_id": c["id"], "title": c.get("title"), "channel": c.get("channel")} for _, c, _ in ranked[1:4]],
             "answer": (f"Playing '{title}'" + (f" ({chan})" if chan else "") + f" on {who}'s phone." if origin == "family"
                        else title + (f" ({chan})" if chan else "")),
