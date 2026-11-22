@@ -377,7 +377,8 @@ def test_ride_no_empty_fare_key(monkeypatch):
 def test_draft_spec(monkeypatch):
     import pytest
 
-    from experts import create as cr
+    import importlib
+    cr = importlib.import_module("experts.create")  # the module (experts.create is also the function)
 
     async def llm(line, who, profile):
         assert any("Amlodipine" in r or "Amlong" in r for r in profile)  # her profile reaches the model
