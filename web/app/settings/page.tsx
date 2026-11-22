@@ -5,7 +5,7 @@ import { Check } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { api, APPS, normOnboarding, pronoun, useParents, type OnboardStep, type Parent, type Settings } from "@/lib/maga";
 import { cn } from "@/lib/utils";
-import { PageTitle, ParentTabs } from "../ui";
+import { PageTitle } from "../ui";
 
 const VOICES = [["son", "Son", "George", "as a son would, in a warm male voice"], ["daughter", "Daughter", "Alice", "as a daughter would, in a warm female voice"]] as const;
 
@@ -47,7 +47,7 @@ export default function SettingsPage() {
 
   return (
     <div className="max-w-[880px]">
-      <PageTitle title="Settings" lede={`How Maga helps ${name || "each parent"}. Changes apply to the next thing ${p?.she ?? "they"} asks.`}><ParentTabs /></PageTitle>
+      <PageTitle title="Settings" lede={`How Maga helps ${name || "each parent"}. Changes apply to the next thing ${p?.she ?? "they"} asks.`} />
       <p aria-live="polite" className="-mt-4 mb-4 min-h-6 text-[13px] font-medium text-good">{saved}</p>
       {s && parent && p && <>
         <Section title={`${p.Her} phone`} note={paired ? undefined : `Pair ${name}'s phone to finish setting up.`}>

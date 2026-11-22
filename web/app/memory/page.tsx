@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MoreHorizontal, Plus } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { api, clock, clockOf, dayName, istNow, loadTraces, useParents, type Trace } from "@/lib/maga";
-import { PageTitle, ParentTabs } from "../ui";
+import { PageTitle } from "../ui";
 import { TraceFunnel } from "../xray";
 
 type D = Record<string, unknown>;
@@ -157,7 +157,7 @@ export default function Memory() {
 
   return (
     <>
-      <PageTitle title="Memory" lede={`What Maga knows about ${name}, and how it used that to answer. Fix anything wrong, or make Maga forget it.`}><ParentTabs /></PageTitle>
+      <PageTitle title="Memory" lede={`What Maga knows about ${name}, and how it used that to answer. Fix anything wrong, or make Maga forget it.`} />
       <div className="grid gap-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-14">
         <div>
           <h2 className="font-display text-[25px] font-semibold">What Maga knows about {name}</h2>
