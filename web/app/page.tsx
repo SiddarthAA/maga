@@ -83,7 +83,7 @@ export default function Home() {
     <div className="max-w-[1120px] pb-10">
       <h1 className="mt-8 min-h-[64px] font-display text-[48px] italic leading-[1.05] sm:text-[60px]">{hello && `${hello}${guardian ? `, ${guardian}` : ""}.`}</h1>
       {family ? <p className={cn("mt-3 text-[20px]", worst?.st === "alert" ? "text-bad" : worst?.st === "check" ? "text-warn" : "text-muted-foreground")}>{family}</p> : <Skeleton className="mt-4 h-6 w-1/2" />}
-      <div className="mt-10 grid gap-6 lg:grid-cols-2">
+      <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
         {(parents ?? []).map((p) => <ParentCard key={p.id} p={p} day={days[p.id]} brief={briefs[p.id]} traces={traces[p.id] ?? []} />)}
         {parents?.length === 0 && <p className="text-muted-foreground">No parents set up yet. <Link href="/setup" className="underline">Set up a parent</Link>.</p>}
       </div>

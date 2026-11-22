@@ -65,7 +65,7 @@ function ParentPage() {
   if (!parent || !day) return <div className="mt-8 max-w-[960px] space-y-4"><Skeleton className="h-14 w-2/3" /><Skeleton className="h-5 w-1/2" /><Skeleton className="h-32 w-full rounded-3xl" /></div>;
 
   const s = slots(day);
-  const { st, head, sub } = sentence(parent, day, s);
+  const { st, head, sub, reason } = sentence(parent, day, s);
   const { him, her } = pronoun(parent, day.settings);
   const nudges = (brief?.nudges ?? []).filter((n) => n.text && !/^(no |nothing)|no (standing|notable|pattern)/i.test(n.text)).slice(0, 2);
   const rows = rowsOf(day, traces, him);
@@ -82,11 +82,11 @@ function ParentPage() {
           <div className="mt-5 space-y-3">
             {nudges.map((n, i) => (
               <div key={i} className="flex flex-wrap items-center gap-3 rounded-2xl bg-background px-4 py-3 ring-1 ring-border">
-                <span className="dot bg-primary" aria-hidden /><span className="min-w-0 flex-1 text-[15px]">{n.text}{n.why && <span className="block text-[13px] text-muted-foreground">{n.why}</span>}</span>
+                <span className="dot bg-primary" aria-hidden /><span className="min-w-0 flex-1 basis-[calc(100%-2rem)] text-[15px] sm:basis-auto">{n.text}{n.why && <span className="block text-[13px] text-muted-foreground">{n.why}</span>}</span>
                 {n.action?.kind === "remind" && <button className="btn-primary min-h-9 px-4 text-[14px]" onClick={remind}>{n.action.label || "Remind"}</button>}
               </div>
             ))}
-            {st !== "ok" && <div className="flex flex-wrap items-center gap-3"><button className="rounded-full bg-primary px-5 py-2.5 text-[15px] font-semibold text-primary-foreground shadow-[var(--glow)] hover:brightness-95" onClick={remind}>Ask Maga to remind {him}</button>{note && <span className="text-[15px] text-muted-foreground" aria-live="polite">{note}</span>}</div>}
+            {st !== "ok" && <div className="flex flex-wrap items-center gap-3"><button className="rounded-full bg-primary px-5 py-2.5 text-[15px] font-semibold text-primary-foreground shadow-[var(--glow)] hover:brightness-95" onClick={remind}>Ask Maga to remind {him}{reason ? ` about ${reason.med.name}` : ""}</button>{note && <span className="text-[15px] text-muted-foreground" aria-live="polite">{note}</span>}</div>}
           </div>
         )}
         <div className="mt-8"><DayPath day={day} s={s} /></div>
