@@ -156,7 +156,8 @@ def test_son_watches_and_cancels_a_task(client, monkeypatch):
         frames(ws, idle)
         tid = client.post(f"{B}/users/amma/tasks", json={"expert": "ride", "request": "book an auto to the temple"}).json()["task"]
         frames(ws, lambda k, m: k == "tool")
-        assert client.get(f"/v1/tasks/{tid}/screen").status_code == 404
+        assert client.get(f"/v1/tasks/{tid}/screen").status_code == 204  # no frame yet
+        assert client.get("/v1/tasks/t-nope/screen").status_code == 404
         ws.send_json({"type": "task_screen", "task": tid, "jpeg": base64.b64encode(jpeg).decode()})
         ws.send_json({"type": "task_screen", "task": tid, "jpeg": base64.b64encode(b"\xff\xd8" + b"0" * 300_000).decode()})  # too big
         ws.send_json({"type": "task_screen", "task": "t-other", "jpeg": base64.b64encode(jpeg).decode()})

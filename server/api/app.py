@@ -707,9 +707,9 @@ async def cancel_task(tid: str):  # async: it touches the loop (futures, tasks, 
 
 @app.get("/v1/tasks/{tid}/screen")
 def task_screen(tid: str):
-    must(tasks.get(tid), "task")
+    must(tasks.get(tid), "task")  # 404 only for an unknown task
     if tid not in tasks.SCREENS:
-        raise HTTPException(404, "no screen yet")
+        return Response(status_code=204)  # known task, no frame yet: the live view keeps polling quietly
     return Response(tasks.SCREENS[tid], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
