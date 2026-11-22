@@ -649,6 +649,24 @@ def confirm_answer(text: str) -> bool | None:
 LAUNCHER = re.compile(r"launcher|\.home$|trebuchet|lawnchair", re.I)
 
 
+def trip_otp(labels: str) -> str:
+    """Uber's trip PIN/OTP (the one she tells the driver): the 4 digits after 'PIN'/'OTP', even split across nodes."""
+    for m in re.finditer(r"\b(otp|pin|start code)\b|ओटीपी|पिन", labels, re.I):
+        d = re.findall(r"\d", labels[m.end():m.end() + 24])
+        if len(d) >= 4 and not re.search(r"[A-Za-z]{2}\s?\d", labels[m.end():m.end() + 24]):  # never a plate's digits
+            return "".join(d[:4])
+    return ""
+
+
+_DIGIT_HI = ["शून्य", "एक", "दो", "तीन", "चार", "पाँच", "छह", "सात", "आठ", "नौ"]
+_DIGIT_EN = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+
+
+def spoken_digits(code: str, hindi: bool) -> str:
+    """'4271' -> 'चार… दो… सात… एक' (slowly, one digit at a time)."""
+    return "… ".join((_DIGIT_HI if hindi else _DIGIT_EN)[int(c)] for c in code if c.isdigit())
+
+
 def mode_from_settings(context: ContextPack | None) -> str | None:
     """'auto' | 'instruct' from the family settings item, when backend puts the current mode there ('mode: auto')."""
     for i in (context.items if context else []):
@@ -1119,7 +1137,8 @@ class LLMBrain:
         self._interrupted: dict[str, float] = {}  # session -> when an auto task was cut off mid-way ('रुको')
         self._preapproved: dict[str, float] = {}
         self._dev_names: dict[str, str] = {}  # medicine names learned from the experts' transliterator
-        self._ctx: dict[str, ContextPack] = {}  # her last context per session (saved places' Hindi names for rides/tasks)
+        self._ctx: dict[str, ContextPack] = {}
+        self._trips: dict[tuple, dict] = {}  # (tenant, user) -> her last booked ride {vehicle, place, plate, otp, app, ts}  # her last context per session (saved places' Hindi names for rides/tasks)
         self._learning = False
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
@@ -1277,7 +1296,11 @@ class LLMBrain:
             yield x
         if (o := self._last_out.get(t.session)) is not None and not task.get("_set"):  # the auto loop decided it
             why = str(o.get("why", ""))
-            task["result"] = ({"ok": True, "state": "done", "reason": "Done."} if o.get("confirmed") or o.get("ok") else
+            trip = o.get("trip")
+            task["result"] = ({"ok": True, "state": "booked", "reason": f"Booked {trip['vehicle']} to {trip['place']}"
+                               + (f", car {trip['plate']}" if trip.get("plate") else "") + (f", OTP {trip['otp']}" if trip.get("otp") else "")
+                               + ".", "trip": trip} if trip and o.get("confirmed") else
+                              {"ok": True, "state": "done", "reason": "Done."} if o.get("confirmed") or o.get("ok") else
                               {"ok": False, "state": "cancelled", "reason": "Stopped, as you asked."} if "cancel" in why else
                               {"ok": False, "state": "declined", "reason": "You said no, so nothing was booked."} if "family said no" in why else
                               {"ok": False, "state": "failed", "reason": f"Maga stopped: {plain_why(why)}. Nothing was booked or paid."})
@@ -2216,9 +2239,11 @@ class LLMBrain:
         if not (out.get("confirmed") and out.get("ok")):
             return  # she said no, it never reached Book, or it stopped mid-chain: never claim a booking
         labels = " | ".join(scr.label(n) for n in ((out.get("screen") or {}).get("nodes") or []))
-        for _ in range(8):  # the driver and plate show up a few seconds after Request: look for ~20 s
-            if PLATE.search(labels):
+        extra = 0
+        for _ in range(12):  # driver, plate and the trip OTP show up a few seconds after Request: look for ~30 s
+            if PLATE.search(labels) and (trip_otp(labels) or extra >= 2):  # a plate but no PIN yet: two more looks, then speak
                 break
+            extra += bool(PLATE.search(labels))
             await asyncio.sleep(2.5)
             call = ToolCall(_id(), "read_screen", {})
             yield call
@@ -2227,17 +2252,23 @@ class LLMBrain:
         plate = (m.group(0) if (m := PLATE.search(labels)) else "")
         eta_m = re.search(r"(\d{1,2})\s*(min|मिनट)", labels, re.I)
         driver = (m.group(1) if (m := re.search(r"(?:driver|ड्राइवर)[:\s]+([A-Z][a-z]+(?: [A-Z][a-z]+)?)", labels, re.I)) else "")
+        otp = trip_otp(labels)
+        out["trip"] = {"vehicle": re.sub(r"^(an?|the)\s+", "", plain_vehicle(vehicle, app_label)), "place": str(place), "fare": fare, "driver": driver,
+                       "plate": plate, "otp": otp, "eta": f"{eta_m.group(1)} min" if eta_m else ""}
+        self._trips[(turn.tenant, turn.user)] = {**out["trip"], "app": pkg, "ts": time.time()}  # for 'राइड कैंसल कर दो'
         car = " ".join(x for x in (f"Driver {driver}" if driver else "", f"car {plate}" if plate else "") if x)
         call = ToolCall(_id(), "alert_family", {"severity": "info", "summary":
                         f"{family_name(p, turn)}'s {vehicle} to {place} is booked" + (f" (about {fare})" if fare else "") + ". "
-                        + (f"{car[:1].upper() + car[1:]}." if car else "The driver and car number are in the app.")})
+                        + (f"{car[:1].upper() + car[1:]}." if car else "The driver and car number are in the app.")
+                        + (f" OTP {otp}." if otp else "") + (f" Arriving in {eta_m.group(1)} min." if eta_m else "")})
         yield call
         await self._wait(call)
         await _call(on_step, f"Booked {vehicle} to {place}" + (f", car {plate}" if plate else "") + (f", driver {driver}" if driver else "")
-                    + (f", arriving in {eta_m.group(1)} min" if eta_m else ""))
+                    + (f", OTP {otp}" if otp else "") + (f", arriving in {eta_m.group(1)} min" if eta_m else ""))
         if plate:
             eta = (f" {eta_m.group(1)} मिनट में पहुँचेगी।" if hindi else f" Arriving in {eta_m.group(1)} minutes.") if eta_m else ""
-            yield lines["ride_coming"].format(plate=plate, eta=eta)
+            said_otp = lines["ride_otp"].format(digits=spoken_digits(otp, hindi)) if otp else ""
+            yield lines["ride_coming"].format(plate=plate, eta=eta, otp=said_otp)
         else:
             yield lines["ride_searching"]
 

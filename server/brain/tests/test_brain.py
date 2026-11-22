@@ -768,7 +768,8 @@ CHOOSE = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Uber Auto / 4 min /
           {"id": 2, "text": "Book Uber Auto", "clickable": True}]}
 CHOOSE_GO = {**CHOOSE, "nodes": CHOOSE["nodes"][:2] + [{"id": 2, "text": "Book Uber Go", "clickable": True}]}
 TRIP = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Driver: Ramesh Kumar ★4.9"}, {"id": 1, "text": "KA 01 AB 1234"},
-        {"id": 2, "text": "Arriving in 4 min"}]}
+        {"id": 2, "text": "Arriving in 4 min"}, {"id": 3, "text": "Share PIN"}, {"id": 4, "text": "4"}, {"id": 5, "text": "2"},
+        {"id": 6, "text": "7"}, {"id": 7, "text": "1"}]}
 
 
 import re
@@ -806,7 +807,7 @@ def test_ride_books_only_on_her_yes(monkeypatch):
     assert book and book[0].args["node_id"] == 2 and seq.index("confirm") < seq.index("ui_action")  # Book only after her yes
     alert = next(x for x in out if isinstance(x, ToolCall) and x.name == "alert_family")
     assert "KA 01 AB 1234" in alert.args["summary"] and "Ramesh Kumar" in alert.args["summary"] and alert.args["severity"] == "info"
-    assert seq[-1].startswith("माँ, गाड़ी बुक हो गई, नंबर KA 01 AB 1234।") and "4 मिनट में" in seq[-1], seq[-1]
+    assert seq[-1].startswith("माँ, गाड़ी बुक हो गई, आ रही है, नंबर KA 01 AB 1234।") and "4 मिनट में" in seq[-1], seq[-1]
     # she says no: no Book tap, no trip alert
     seen = iter([CHOOSE, TRIP])
     out = _ride_run(monkeypatch, FakeRide(TEMPLE), lambda c: dev(c, yes=False))
@@ -1367,7 +1368,12 @@ def test_fare_from_the_screen_and_task_result(monkeypatch):
     seen3 = iter([CHOOSE, TRIP, TRIP])
     task = {"expert": "ride", "request": "book Amma an auto"}
     _task_run(monkeypatch, task, lambda c: ToolResult(c.id, True, next(seen3) if c.name == "read_screen" else {}), True, FakeRide(TEMPLE))
-    assert task["result"] == {"ok": True, "state": "done", "reason": "Done."}
+    # a booked ride: state 'booked' and the trip for the dashboard card (the OTP big), read off Uber's screen
+    assert task["result"] == {"ok": True, "state": "booked", "reason": "Booked Uber Auto to Temple, car KA 01 AB 1234, OTP 4271.",
+                              "trip": {"vehicle": "Uber Auto", "place": "Temple", "fare": "₹80", "driver": "Ramesh Kumar",
+                                       "plate": "KA 01 AB 1234", "otp": "4271", "eta": "4 min"}}, task["result"]
+    assert B.trip_otp("Your PIN | 4 | 2 | 7 | 1") == "4271" and B.trip_otp("KA 01 AB 1234 | Arriving") == ""
+    assert B.spoken_digits("4271", True) == "चार… दो… सात… एक"
 
 
 DOSES = ContextPack([ContextItem("Today (amma): Amlodipine 5 mg - taken at 08:12 AM (due 08:00).", "dose_status", "d1", 1.0),
@@ -1770,7 +1776,7 @@ def test_one_yes_books_the_whole_chain(monkeypatch):
     assert names_[0] == "open_ride" and calls[0].args["drop_query"].startswith("ISKCON Temple") and names_.count("confirm") == 1, names_
     taps = [c.args["target"]["label"] for c in calls if c.name == "ui_action"]
     assert taps == ["Choose Auto", "Confirm pickup", "Request Auto"], taps  # Choose -> Confirm pickup -> Request on one yes
-    assert out[-1].startswith("माँ, गाड़ी बुक हो गई, नंबर KA 01 AB 1234।")
+    assert out[-1].startswith("माँ, गाड़ी बुक हो गई, आ रही है, नंबर KA 01 AB 1234।")
     assert any(isinstance(x, ToolCall) and x.name == "alert_family" and "KA 01 AB 1234" in x.args["summary"] for x in out)
 
 
