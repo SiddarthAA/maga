@@ -4,10 +4,11 @@ import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { BookHeart, House, SlidersHorizontal, Sparkles } from "lucide-react";
 import {
-  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger, useSidebar,
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
+import { DemoPill } from "@/components/demo-flow";
 import { STATUS_WORDS, hindiName, useParents, type Parent, type Status } from "@/lib/maga";
 
 // v3 rail: Home, then each parent, then Memory, Experts, Settings. Older pages still work by link.
@@ -71,6 +72,7 @@ export function AppSidebar() {
       <SidebarContent className="px-1">
         <Suspense fallback={<RailItems path="" />}><ActiveRail /></Suspense>
       </SidebarContent>
+      <SidebarFooter><DemoPill /></SidebarFooter>
     </Sidebar>
   );
 }

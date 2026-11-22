@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { api, TENANT, useParents, type Med, type Parent, type Row } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { ChatTask } from "./chat/task";
+import { RIDE_EVENT } from "./demo-flow";
 
 type Expert = "ride" | "youtube" | "medicine" | "groceries";
 type Msg = { id: string; me?: boolean; text?: string; task?: { id: string; name: string }; trace?: { id: string; user: string }; choose?: string };
@@ -48,11 +49,15 @@ function Dock() {
   // read once on the client; nothing renders from msgs until the panel opens (after hydration), so no mismatch
   const [msgs, setMsgs] = useState<Msg[]>(() => { try { return JSON.parse(sessionStorage.getItem(KEY) ?? "[]"); } catch { return []; } });
   const [busy, setBusy] = useState(false);
+  const [ride, setRide] = useState(0); // bumped by the Demo flow: remount QuickPicks on Book a ride
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => { // after hydration: ?chat=open opens the panel (for links and the recording)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (new URLSearchParams(location.search).get("chat") === "open") setOpen(true);
+    const demoRide = () => { setOpen(true); setRide((n) => n + 1); };
+    addEventListener(RIDE_EVENT, demoRide);
+    return () => removeEventListener(RIDE_EVENT, demoRide);
   }, []);
   useEffect(() => {
     try { sessionStorage.setItem(KEY, JSON.stringify(msgs.slice(-60))); } catch {}
@@ -145,7 +150,7 @@ function Dock() {
             <div ref={end} />
           </div>
           <div className="space-y-2 border-t px-4 pb-4 pt-3">
-            {parents && parents.length > 0 && <QuickPicks key={pageParent?.id} parents={parents} initial={pageParent} send={(t, p, x) => send(t, p, x)} />}
+            {parents && parents.length > 0 && <QuickPicks key={`${pageParent?.id}-${ride}`} parents={parents} initial={ride ? parents.find((x) => x.id === "amma") ?? pageParent : pageParent} preset={ride > 0} send={(t, p, x) => send(t, p, x)} />}
             {bar(true)}
           </div>
         </aside>
@@ -172,18 +177,22 @@ function Chip({ on, onClick, children }: { on?: boolean; onClick: () => void; ch
 }
 
 /** Book a ride (her saved places + Auto/Cab) and Remind her medicine (her medicines), for the chosen parent. */
-function QuickPicks({ parents, initial, send }: { parents: Parent[]; initial?: Parent; send: (t: string, p: Parent, x: Expert) => void }) {
+function QuickPicks({ parents, initial, preset, send }: { parents: Parent[]; initial?: Parent; preset?: boolean; send: (t: string, p: Parent, x: Expert) => void }) {
   const [pid, setPid] = useState(initial?.id ?? parents[0].id);
   const p = parents.find((x) => x.id === pid) ?? parents[0];
-  const [tab, setTab] = useState<"ride" | "medicine" | null>(null);
+  const [tab, setTab] = useState<"ride" | "medicine" | null>(preset ? "ride" : null);
   const [places, setPlaces] = useState<string[]>([]);
   const [meds, setMeds] = useState<string[]>([]);
   const [place, setPlace] = useState<string | null>(null);
   const [cab, setCab] = useState(false);
   useEffect(() => {
-    api<Row<{ name: string }>[]>(`/users/${p.id}/profile/places`).then((r) => setPlaces((r ?? []).map((x) => x.data.name).filter(Boolean)));
+    api<Row<{ name: string }>[]>(`/users/${p.id}/profile/places`).then((r) => {
+      const names = (r ?? []).map((x) => x.data.name).filter(Boolean);
+      setPlaces(names);
+      if (preset) setPlace((cur) => cur ?? names.find((n) => /temple|mandir|मंदिर/i.test(n)) ?? null);
+    });
     api<Row<Med>[]>(`/users/${p.id}/profile/medications`).then((r) => setMeds((r ?? []).map((x) => x.data.name).filter(Boolean)));
-  }, [p.id]);
+  }, [p.id, preset]);
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">

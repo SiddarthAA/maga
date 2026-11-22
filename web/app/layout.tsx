@@ -7,6 +7,7 @@ import { ParentProvider } from "@/lib/maga";
 import { AppSidebar, TopBar } from "./ui";
 import { ApprovalBanner } from "./tasks";
 import { ChatDock } from "@/components/chat-dock";
+import { DemoFlow } from "@/components/demo-flow";
 import "./globals.css";
 
 const serif = Instrument_Serif({ variable: "--font-instrument-serif", subsets: ["latin"], weight: "400", style: ["normal", "italic"] });
@@ -32,6 +33,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 <ApprovalBanner />
                 <div className="mx-auto w-full max-w-[1120px] px-4 pb-36 pt-2 sm:px-8">{children}</div>
                 <ChatDock />
+                <DemoFlow />
               </SidebarInset>
             </SidebarProvider>
           </ParentProvider>
