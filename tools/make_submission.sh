@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="${1:-$HOME/Desktop/maga-submission.zip}"
 EXTRA=(  # untracked must-haves, relative to the repo root (copied to the same path in the zip)
-  # submission/maga-demo.mp4      <- the demo video, once it is rendered
+  submission/maga-demo.mp4
 )
 
 [ -z "$(git status --porcelain -- AGENTS.md server web tools android bench context)" ] \
