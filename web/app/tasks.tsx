@@ -100,10 +100,12 @@ function LiveScreen({ id, name, live }: { id: string; name: string; live: boolea
       img.onload = () => { if (!stop) setSrc(url); };
       img.src = url;
     };
+    if (!live) return; // a finished task keeps its last frame; never ask for one it doesn't have (a 404 is a console error)
     pull();
-    const timer = live ? setInterval(pull, 1000) : undefined;
-    return () => { stop = true; if (timer) clearInterval(timer); };
+    const timer = setInterval(pull, 1000);
+    return () => { stop = true; clearInterval(timer); };
   }, [id, live]);
+  if (!live && !src) return null; // no frame for a finished task: the steps get the full width
   return (
     <figure className="m-0 w-[200px] shrink-0 justify-self-center">
       <div className="rounded-[30px] bg-[#0d1020] p-[6px] shadow-[0_24px_50px_-24px_rgba(31,37,71,.6)]">
