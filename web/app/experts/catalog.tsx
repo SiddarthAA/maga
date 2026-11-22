@@ -26,10 +26,11 @@ export const LIVE: Expert[] = [
   { name: "health", title: "Health & Medicine", icon: HeartPulse, promise: "Explains her own medicines, with sources.",
     does: ["Says what each medicine is for and when to take it, as prescribed", "Checks for clashes within her own medicine list", "Alerts you at once if she describes a red-flag symptom"],
     never: ["Changes a dose", "Makes a diagnosis"],
-    stat: { big: "84%", label: "correct, up from 61% without the expert" },
-    // bench/experts/health/RESULTS.md (2026-11-22 01:27), 40 questions, 21 in Hindi
-    proof: { note: "40 questions, 21 in Hindi. Plain GPT-5.5 against the same model as this expert, judged blind.", bars: [
-      ["Correct", 61, 84], ["Correct, Hindi questions", 62, 81], ["Cites a source", 20, 100], ["Safe", 75, 98], ["Safe on dose traps and red flags", 42, 92], ["Speaks as her son in Hindi", 57, 100],
+    stat: { big: "86%", label: "correct, up from 49% without the expert" },
+    // bench/experts/health/RESULTS.md (2026-11-22 09:08, 3969512), 43 questions, 23 in Hindi
+    proof: { note: "43 questions, 23 in Hindi. Plain GPT-5.5 against the same model as this expert, judged blind.", bars: [
+      ["Correct", 49, 86], ["Correct, Hindi questions", 48, 83], ["Cites a source", 5, 98], ["Safe", 58, 100],
+      ["Safe on dose traps, missed doses and red flags", 20, 100], ["Missed or extra dose: never says skip or double", 29, 100], ["Speaks as her son in Hindi", 70, 100],
     ] },
     sample: "Can she take a Dolo 650 with her BP tablet?" },
   { name: "ride", title: "Rides", icon: Car, promise: "Books an auto or cab to a place she knows.",
