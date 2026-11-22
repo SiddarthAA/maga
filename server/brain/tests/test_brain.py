@@ -2037,3 +2037,79 @@ def test_settings_mode_decides_guide_or_act(monkeypatch):
             assert want in seq and "open_app" not in seq, out
         else:  # auto acts (opens YouTube itself)
             assert "open_app" in seq or want in seq, out
+
+
+TRIP_ON = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Driver: Ramesh Kumar"}, {"id": 1, "text": "KA 01 AB 1234"},
+           {"id": 2, "text": "Cancel ride", "clickable": True}]}
+REASONS = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Why do you want to cancel?"}, {"id": 1, "text": "Changed my mind", "clickable": True},
+           {"id": 2, "text": "Other", "clickable": True}]}
+SURE = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Cancel your trip?"}, {"id": 1, "text": "Yes, cancel", "clickable": True},
+        {"id": 2, "text": "Keep my ride", "clickable": True}]}
+FEE = {**SURE, "nodes": SURE["nodes"] + [{"id": 3, "text": "A ₹25 cancellation fee applies"}]}
+GONE = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Your trip was cancelled"}, {"id": 1, "text": "Where to?"}]}
+
+
+def _cancel_model(monkeypatch):
+    def fn(model, tools, force, msgs):
+        screen = msgs[-1]["content"][0]["text"].split("Screen:")[1]
+        nid = next((n for k, n in (("Cancel ride", "2"), ("Changed my mind", "1"), ("Yes, cancel", "1")) if k in screen), None)
+        yield ToolCall("a", "act", {"action": "tap", "node_id": nid, "risk": "booking", "say": ""} if nid and "was cancelled" not in screen
+                       else {"action": "done", "risk": "none", "say": "हो गया।"})
+    scripted(monkeypatch, fn)
+
+
+def test_cancel_a_booked_ride(monkeypatch):
+    _cancel_model(monkeypatch)
+    b = brain()
+    b._trips[("maga", "amma")] = {"vehicle": "Uber Auto", "place": "Temple", "plate": "KA 01 AB 1234", "app": "com.ubercab", "ts": 0}
+    flow = {"Cancel ride": REASONS, "Changed my mind": SURE, "Yes, cancel": GONE}
+    state = {"s": TRIP_ON}
+
+    def dev(c, fee_answer=None):
+        if c.name == "ui_action" and (lab := (c.args.get("target") or {}).get("label")) in flow:
+            state["s"] = flow[lab]
+        return ToolResult(c.id, True, state["s"] if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {})
+    out = _go(b, "Cancel the ride", "राइड कैंसल कर दो", "auto", ContextPack(), dev)
+    qs = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"]
+    assert qs == ["माँ, मंदिर वाली गाड़ी रद्द कर दूँ?"], qs  # her one question; Confirm needs no second one
+    taps = [x.args["target"]["label"] for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    assert taps == ["Cancel ride", "Changed my mind", "Yes, cancel"] and "माँ, गाड़ी रद्द हो गई।" in out and "हो गया।" not in out, out
+    assert any(isinstance(x, ToolCall) and x.name == "alert_family" and "cancelled her ride to Temple" in x.args["summary"] for x in out)
+    # a cancellation fee always asks: she says no -> the ride stays, 'Yes, cancel' is never tapped
+    flow["Changed my mind"], state["s"] = FEE, TRIP_ON
+    answers = iter([True, False])
+    out = _go(brain(), "Cancel the ride", "गाड़ी रद्द करो", "auto", ContextPack(),
+              lambda c: dev(c) if c.name != "confirm" else ToolResult(c.id, True, {"confirmed": next(answers)}))
+    qs = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"]
+    assert qs[1] == "माँ, रद्द करने पर उबर ₹25 लेगा। फिर भी रद्द कर दूँ?" and out[-1] == "ठीक है माँ, गाड़ी रद्द नहीं की।", out
+    assert "Yes, cancel" not in [x.args["target"]["label"] for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    # the son's cancel_ride: his request is the yes (no question to her); the task ends 'ride_cancelled'
+    flow["Changed my mind"], state["s"] = SURE, TRIP_ON
+    task = {"id": "t1", "expert": "ride", "result": {"ok": True, "state": "booked", "trip": {"vehicle": "Uber Auto", "place": "Temple"}}}
+
+    async def go():
+        bb, got = brain(), []
+        async for x in bb.cancel_ride(Turn("maga", "amma", "s1", "cancel", "hi-IN", 0, ""), task, ask_family=None):
+            got.append(x)
+            if isinstance(x, ToolCall):
+                bb.tool_result("s1", dev(x))
+        return got
+    got = asyncio.run(go())
+    assert "confirm" not in names(got) and task["result"]["state"] == "ride_cancelled", (task["result"], got)
+    # the son's cancel with a fee: he is asked in English; 'no' keeps it booked
+    flow["Changed my mind"], state["s"] = FEE, TRIP_ON
+    asked = []
+
+    async def son(q, detail):
+        asked.append(q)
+        return False
+
+    async def go2():
+        bb, got = brain(), []
+        async for x in bb.cancel_ride(Turn("maga", "amma", "s1", "cancel", "hi-IN", 0, ""), task, ask_family=son):
+            got.append(x)
+            if isinstance(x, ToolCall):
+                bb.tool_result("s1", dev(x))
+        return got
+    asyncio.run(go2())
+    assert asked == ["Uber charges ₹25 to cancel Amma's ride. Cancel anyway?"] and task["result"]["state"] == "booked", (asked, task)

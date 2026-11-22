@@ -649,6 +649,18 @@ def confirm_answer(text: str) -> bool | None:
 LAUNCHER = re.compile(r"launcher|\.home$|trebuchet|lawnchair", re.I)
 
 
+CANCEL_RIDE = re.compile(r"(राइड|गाड़ी|गाडी|ऑटो|कैब|उबर|बुकिंग|\b(ride|cab|auto|uber|taxi|booking|trip|gaadi|gadi))\W{0,3}(\S+\W{1,3}){0,2}?"
+                         r"(कैंसल|कैंसिल|रद्द|\bcancel|\bradd)|\bcancel\b.{0,20}\b(ride|cab|auto|uber|taxi|booking|trip)\b", re.I)
+
+
+def cancel_fee(s: dict) -> str:
+    """A cancellation fee Uber shows before the final Confirm ('₹25 cancellation fee'), else ''."""
+    for n in s.get("nodes", []):
+        if re.search(r"fee|charge|शुल्क|चार्ज", lab := scr.label(n), re.I) and (f := screen_fare(lab)):
+            return f
+    return ""
+
+
 def trip_otp(labels: str) -> str:
     """Uber's trip PIN/OTP (the one she tells the driver): the 4 digits after 'PIN'/'OTP', even split across nodes."""
     for m in re.finditer(r"\b(otp|pin|start code)\b|ओटीपी|पिन", labels, re.I):
@@ -1312,6 +1324,60 @@ class LLMBrain:
         task.pop("_set", None)
         await _call(on_step, task["result"]["reason"] if not task["result"]["ok"] else "Done")
 
+    async def _cancel_ride(self, turn: Turn, p: dict, lines: dict, out: dict, by_son=None, on_step=None, trip: dict | None = None):
+        """Cancel her booked ride on Uber: Cancel ride -> reason (first, or Other) -> Confirm. The asker's yes is already in
+        (her confirm, or the son's request); a cancellation fee asks again. out = {ok, why}."""
+        key = (turn.tenant, turn.user)
+        trip = trip or self._trips.get(key) or {}
+        yield lines["ride_cancelling"]
+        await _call(on_step, f"Cancelling {family_name(p, turn)}'s ride" + (f" to {trip['place']}" if trip.get("place") else ""))
+        goal = ("Cancel her current Uber trip. Tap 'Cancel ride' / 'Cancel trip' (it may sit under the trip card, 'Trip details', "
+                "or a Manage/⋮ menu; scroll the trip sheet up if needed), pick the first reason (or 'Other'), then tap the final "
+                "Confirm / 'Yes, cancel'. Done when Uber says the trip is cancelled. Never book or request anything.")
+        async for x in self._auto(turn, goal, p, out, trip.get("app") or "com.ubercab", on_step=on_step,
+                                  label=f"cancel {family_name(p, turn)}'s ride", cancel_by=by_son or False):
+            yield x
+        if out.get("ok"):
+            self._trips.pop(key, None)
+            yield lines["ride_cancelled"]
+            await _call(on_step, "Ride cancelled")
+            if not by_son:  # her own cancel: the son hears it too
+                c = ToolCall(_id(), "alert_family", {"severity": "info", "summary": f"{family_name(p, turn)} cancelled her ride"
+                             + (f" to {trip['place']}" if trip.get("place") else "") + " on Uber."})
+                yield c
+                await self._wait(c)
+        elif "kept the ride" not in str(out.get("why")):
+            yield lines["ride_cancel_failed"]
+            if not by_son:
+                c = ToolCall(_id(), "alert_family", {"severity": "attention", "summary": f"{family_name(p, turn)} asked to cancel her "
+                             f"Uber ride but Maga couldn't ({plain_why(str(out.get('why', '')))}). It may still be on: please check."})
+                yield c
+                await self._wait(c)
+
+    async def cancel_ride(self, turn: Turn, task: dict, on_step=None, ask_family=None):
+        """The son's POST /v1/tasks/{id}/cancel_ride: drive Uber's cancel on her phone (his request is the yes; a
+        cancellation fee asks him through ask_family). Iterate like run_task. Sets task['result'] = {ok, state, reason}:
+        state 'ride_cancelled' when done, else 'booked' (kept, fee declined) or 'failed' (the ride may still be on)."""
+        p = persona(turn.tenant)
+        lines = lines_for(p, turn)
+        trip = dict((task.get("result") or {}).get("trip") or {})
+        out: dict = {}
+
+        async def son_ok(q, detail):
+            return bool(await ask_family(q, detail)) if ask_family else False
+        prev = ""
+        async for x in self._mark_hindi(self._cancel_ride(turn, p, lines, out, son_ok, on_step, trip or None), p, turn, {}):
+            if isinstance(x, str):
+                x = prev = _spaced(prev, x)
+            yield x
+        why = str(out.get("why", ""))
+        task["result"] = ({"ok": True, "state": "ride_cancelled", "reason": "The ride is cancelled.", **({"trip": trip} if trip else {})}
+                          if out.get("ok") else
+                          {"ok": False, "state": "booked", "reason": f"Kept the ride: {why[len('kept the ride '):].strip('()')} and you said no.",
+                           **({"trip": trip} if trip else {})} if "kept the ride" in why else
+                          {"ok": False, "state": "failed", "reason": f"Maga couldn't cancel it: {plain_why(why)}. The ride may still be on."})
+        await _call(on_step, task["result"]["reason"])
+
     async def _task(self, t: Turn, expert: str, task: dict, p: dict, lines: dict, on_step, ask_family):
         ex = await self._expert_ready()
         fam = dict(origin="family", asker=task.get("asker"))  # the son asked: experts word it for him and for her
@@ -1712,6 +1778,20 @@ class LLMBrain:
                 yield (line := (lines["resume"] if act == "play" else lines["paused"]) if good else lines["nothing_playing"])
                 said += line
                 did.append(call.name)
+                return
+            if safe and CANCEL_RIDE.search(f"{turn.text}\n{turn.native}") and not HOWTO.search(f"{turn.text}\n{turn.native}"):
+                trip = self._trips.get(key) or {}
+                q = ToolCall(_id(), "confirm", {"question": lines["ride_cancel_ask"].format(place=trip["place"]) if trip.get("place")
+                                                else lines["ride_cancel_ask_any"]})
+                yield q
+                if not ((a := await self._wait(q)).ok and a.data.get("confirmed")):
+                    yield (line := lines["ride_kept"])
+                    said += line
+                    return
+                did.append("cancel_ride")
+                async for x in self._cancel_ride(turn, p, lines, {}):
+                    said += x if isinstance(x, str) else ""
+                    yield x
                 return
             slot = self.pending.pop(turn.session, None)
             if slot and time.time() - slot["ts"] > 180:
@@ -2275,14 +2355,14 @@ class LLMBrain:
     @agenteye.traced_auto
     async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: dict | None = None,
                     approve=None, on_step=None, label: str | None = None, fare: str = "", family_question: str | None = None,
-                    prefer: str = "", ride_vehicle: str = "", ride_place: str = "", ride_drop: str = "", drop_fresh: bool = False):
+                    prefer: str = "", ride_vehicle: str = "", ride_place: str = "", ride_drop: str = "", drop_fresh: bool = False, cancel_by=None):
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why, confirmed?, screen}.
         confirm_line = {'fare': ..., 'nofare': ...} replaces the gate's question at a Book/Choose step (rides: 'बुक कर दूँ? ₹80');
         family_question is the son's English approval question ({button} {name} {fare} filled in)."""
         self._last_out[turn.session] = out  # family tasks read the outcome (ok/confirmed/why) when the loop ends
         try:
             async for x in self._auto_steps(turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question, prefer,
-                                            ride_vehicle, ride_place, ride_drop, drop_fresh):
+                                            ride_vehicle, ride_place, ride_drop, drop_fresh, cancel_by):
                 yield x
         except BaseException:  # she spoke over it ('रुको'): the backend cancelled this turn mid-task
             self._interrupted[turn.session] = time.time()
@@ -2298,7 +2378,7 @@ class LLMBrain:
             await asyncio.sleep(0.1)
 
     async def _auto_steps(self, turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question, prefer="",
-                          ride_vehicle="", ride_place="", ride_drop="", drop_fresh=False):
+                          ride_vehicle="", ride_place="", ride_drop="", drop_fresh=False, cancel_by=None):
         lines = lines_for(p, turn)
         system = AUTO_SYS.format(lang=p["lang"].get(lang_key(turn.lang), turn.lang), voice=voice_note(p, turn) + talking_to(p, turn))
         done, prev, same, steps = [], None, 0, {}
@@ -2310,7 +2390,7 @@ class LLMBrain:
             out["why"] = steps["stop"]
             return
         last_tap, pre_digest, retried, deferred, last_call, agreed = None, None, False, False, None, None
-        picked = ""  # the product row this run tapped (by name)
+        picked, fee_ok = "", False  # the product row this run tapped (by name); a cancellation fee she/he already OK'd
         refusals, drop_reset, drop_ok, nudges = 0, False, drop_fresh or not ride_drop, 0
         for step in range(1, AUTO_BUDGET + 1):
             if step > 1:  # after an action the next screen may still be loading
@@ -2494,6 +2574,20 @@ class LLMBrain:
                     continue
                 act["node_id"] = n["id"]
                 lab_ = str(n.get("text") or n.get("desc") or "")
+                if a == "tap" and cancel_by is not None and not fee_ok and (fee := cancel_fee(s)) and \
+                        re.search(r"cancel|confirm|yes|रद्द|हाँ", lab_, re.I):  # a cancellation fee: always ask first
+                    fee_ok = True
+                    if callable(cancel_by):  # the son's cancel: he answers, in English
+                        yes = bool(await cancel_by(f"Uber charges {fee} to cancel {family_name(p, turn)}'s ride. Cancel anyway?",
+                                                   {"fee": fee, "button": lab_}))
+                    else:
+                        q_ = ToolCall(_id(), "confirm", {"question": lines["ride_cancel_fee"].format(fee=fee)})
+                        yield q_
+                        yes = (a_ := await self._wait(q_)).ok and bool(a_.data.get("confirmed"))
+                    if not yes:
+                        yield lines["ride_kept"]
+                        out.update(ok=False, why=f"kept the ride (cancellation fee {fee})")
+                        return
                 if a == "tap" and str(s.get("app")) in scr.RIDE_PKGS and NEVER_TAP.search(lab_):
                     done.append(f"don't tap '{lab_[:40]}' (wrong city): pick the matching suggestion or retype the place")
                     prev = None  # nothing was done: not a stall
@@ -2523,8 +2617,8 @@ class LLMBrain:
                 await _call(on_step, f"Stopped: Maga couldn't reach {ride_vehicle} on {app_label(s.get('app') or app)}. Nothing was booked.")
                 out.update(ok=False, why="the ride screens didn't get to Book")
                 return
-            if ride_vehicle and a == "done":
-                say = ""  # booked: the readback (plate, ETA) is _ride's, never the model's words
+            if (ride_vehicle or cancel_by is not None) and a == "done":
+                say = ""  # booked / cancelled: the readback is ours, never the model's words
             if a in ("done", "ask_user") or not a:
                 if say:
                     yield say
@@ -2591,7 +2685,9 @@ class LLMBrain:
                         .replace("{vehicle}", sel_name or str(confirm_line.get("vehicle") or ""))
                 else:
                     q = say if act.get("risk") not in (None, "", "none") and say else lines["confirm"].format(target=target or "the button")
-                if approve and bookish and agreed and chain_ok(agreed, target, seen_fare, s):
+                if cancel_by is not None:  # cancelling: her yes / the son's request already covers each step and the Confirm
+                    await _call(on_step, f"Tapped '{target[:40]}' to cancel")
+                elif approve and bookish and agreed and chain_ok(agreed, target, seen_fare, s):
                     await _call(on_step, f"Tapped '{target[:40]}' (covered by your OK)")
                 elif approve and bookish:  # a family task: the son approves the real Book/Pay step, in English
                     yield lines["task_asking"]
