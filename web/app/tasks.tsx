@@ -9,16 +9,16 @@ import { cn } from "@/lib/utils";
 import { Chip } from "./ui";
 
 const EXPERT = {
-  ride: { icon: Car, label: "Book a ride", yes: "Book it", no: "Don't book" },
+  ride: { icon: Car, label: "Book a ride", yes: "Book it", no: "Not now" },
   youtube: { icon: PlayCircle, label: "Play something", yes: "Go ahead", no: "Don't" },
-  medicine: { icon: Pill, label: "Medicine reminder", yes: "Go ahead", no: "Don't" },
+  medicine: { icon: Pill, label: "Remind her medicine", yes: "Go ahead", no: "Not now" },
   groceries: { icon: ShoppingBasket, label: "Order groceries", yes: "Order it", no: "Don't order" },
 } as const;
 type Expert = keyof typeof EXPERT;
 const PREFILL: Record<Expert, (n: string) => string> = {
   ride: (n) => `Book ${n} an auto to the temple`,
   youtube: (n) => `Play Hanuman Chalisa on ${n}'s phone`,
-  medicine: (n) => `Remind ${n} about her night medicine now`,
+  medicine: (n) => `Remind ${n} about her next medicine now`,
   groceries: (n) => `Order ${n}'s usual milk and atta`,
 };
 /** Which expert a free-text request is for. */
@@ -72,21 +72,20 @@ export function Approval({ t, name, onAnswered, compact }: { t: Task; name: stri
   const words = EXPERT[t.expert as Expert] ?? { yes: "Yes, go ahead", no: "No" };
   const answer = async (yes: boolean) => { setBusy(true); await answerTask(t.id, yes); setBusy(false); onAnswered(); };
   return (
-    <div role="alert" className={cn("rounded-[18px] border border-highlight/60 bg-highlight-bg", compact ? "flex flex-wrap items-center gap-3 px-4 py-3" : "p-5")}>
+    <div role="alert" className={cn("flex flex-wrap items-center gap-4 rounded-[18px] border border-highlight/60 bg-highlight-bg", compact ? "px-4 py-3" : "px-6 py-5")}>
       <div className="min-w-0 flex-1">
         <p className={cn("font-display font-semibold", compact ? "text-[17px]" : "text-[22px] leading-snug")}>{(t.approval?.question && tidy(t.approval.question).text) || `Shall Maga go ahead for ${name}?`}</p>
         {approvalLine(t.approval) && <p className="mt-1 text-[15px] text-muted-foreground">{approvalLine(t.approval)}</p>}
-        {!compact && <p className="mt-1 text-[13px] text-muted-foreground">Her screen says &lsquo;सिद्धार्थ से पूछ रहा हूँ…&rsquo; until you answer.</p>}
       </div>
-      <div className={cn("flex gap-2", !compact && "mt-4")}>
-        <button className="btn-primary" disabled={busy} onClick={() => answer(true)}>{words.yes}</button>
+      <div className="flex gap-2">
         <button className="btn-quiet" disabled={busy} onClick={() => answer(false)}>{words.no}</button>
+        <button className="btn-primary" disabled={busy} onClick={() => answer(true)}>{words.yes}</button>
       </div>
     </div>
   );
 }
 
-/** Her phone's screen for this task (GET /v1/tasks/{id}/screen), refreshed every second while it runs; hidden until one exists. */
+/** Her phone's screen for this task (GET /v1/tasks/{id}/screen), about every second while it runs, in a 9:19.5 frame. */
 function LiveScreen({ id, name, live }: { id: string; name: string; live: boolean }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
@@ -101,12 +100,14 @@ function LiveScreen({ id, name, live }: { id: string; name: string; live: boolea
     const timer = live ? setInterval(pull, 1000) : undefined;
     return () => { stop = true; if (timer) clearInterval(timer); };
   }, [id, live]);
-  if (!src) return null;
   return (
-    <figure className="m-0 justify-self-center">
-      <div className="w-[150px] rounded-[24px] bg-[#0d1020] p-[5px] shadow-[0_18px_40px_-20px_rgba(31,37,71,.55)]">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={`${name}'s phone screen during this task`} className="block w-full rounded-[19px]" />
+    <figure className="m-0 w-[200px] shrink-0 justify-self-center">
+      <div className="rounded-[30px] bg-[#0d1020] p-[6px] shadow-[0_24px_50px_-24px_rgba(31,37,71,.6)]">
+        <div className="relative overflow-hidden rounded-[24px] bg-secondary" style={{ aspectRatio: "9 / 19.5" }}>
+          {src
+            ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={src} alt={`${name}'s phone screen during this task`} className="absolute inset-0 size-full object-cover object-top" />
+            : <span className="absolute inset-0 grid place-content-center gap-2 p-4 text-center text-[13px] text-muted-foreground">{live ? <><LoaderCircle className="mx-auto size-5 animate-spin text-highlight" aria-hidden />Waiting for her screen</> : "No screen for this task"}</span>}
+        </div>
       </div>
       <figcaption className="mt-2 flex items-center justify-center gap-1.5 text-[13px] text-muted-foreground">
         {live && <span className="dot size-1.5 bg-bad" aria-hidden />}{name}&rsquo;s phone{live ? ", live" : ""}
@@ -115,7 +116,19 @@ function LiveScreen({ id, name, live }: { id: string; name: string; live: boolea
   );
 }
 
-/** One task, live: steps as they arrive, the approval when it's needed, then a plain ending. */
+/** The end of a task in one plain sentence. */
+function ending(t: Task, name: string): [string, "ok" | "quiet" | "alert"] | null {
+  switch (t.state) {
+    case "done": return [resultText(t.result) || `Done. Maga told ${name}.`, "ok"];
+    case "declined": return [`You said no, so Maga stopped and told ${name} kindly.`, "quiet"];
+    case "cancelled": return [`Stopped. Maga told ${name}.`, "quiet"];
+    case "offline": return [`${name}'s phone isn't connected right now, so nothing was sent.`, "alert"];
+    case "failed": return [`${tidy(t.error || "It got stuck on her phone").text}. Nothing was booked or paid.`, "alert"];
+    default: return null;
+  }
+}
+
+/** One task, live: her screen on the left, the steps ticking off on the right, the approval bar under both. */
 function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled: () => void }) {
   const [t, setT] = useState<Task | null>(null);
   const [lost, setLost] = useState(false);
@@ -132,43 +145,39 @@ function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled
     const timer = setInterval(() => { if (!settled.current) load(); }, 1000);
     return () => clearInterval(timer);
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (lost && !t) return <p className="mt-4 text-[15px] text-bad">Lost track of this task. It may still finish on her phone; check the list below in a moment.</p>;
-  if (!t) return <div className="mt-4 h-24 animate-pulse rounded-xl bg-secondary" />;
-  const [words, tone] = STATE_WORDS[t.state] ?? ["", "quiet"];
-  const live = t.state === "queued" || t.state === "running";
+  if (lost && !t) return <p className="mt-6 text-[15px] text-bad">Lost track of this task. It may still finish on her phone; it will show under Recent.</p>;
+  if (!t) return <div className="mt-6 h-40 animate-pulse rounded-xl bg-secondary" />;
+  const live = LIVE.includes(t.state);
+  const end = ending(t, name);
   const stop = async () => { setStopping(true); await cancelTask(t.id); await load(); setStopping(false); };
   return (
-    <section className="mt-5 rounded-[18px] border border-border bg-background p-5" aria-live="polite" aria-label="Task progress">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-medium">&ldquo;{t.request}&rdquo;</p>
-        <span className="flex items-center gap-2">
-          <Chip tone={tone}>{words}</Chip>
-          {LIVE.includes(t.state) && <button onClick={stop} disabled={stopping} className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium ring-1 ring-border hover:bg-bad-bg hover:text-bad"><Square className="size-3" aria-hidden />{stopping ? "Stopping…" : "Stop"}</button>}
-        </span>
+    <section className="mt-6" aria-live="polite" aria-label="Task progress">
+      <div className="flex flex-col gap-8 sm:flex-row sm:items-start">
+        <LiveScreen id={t.id} name={name} live={live} />
+        <div className="min-w-0 flex-1">
+          <p className="font-display text-[22px] font-medium leading-snug">&ldquo;{t.request}&rdquo;</p>
+          <ol className="mt-5 space-y-3">
+            {t.steps.map((st, i) => {
+              const cur = i === t.steps.length - 1 && (t.state === "running" || t.state === "queued");
+              const x = tidy(st.text);
+              return (
+                <li key={i} className="flex items-start gap-3 text-[16px]">
+                  {cur ? <span className="mt-1.5 size-3 shrink-0 animate-pulse rounded-full bg-highlight" aria-hidden />
+                    : x.failed ? <span className="mt-1.5 size-3 shrink-0 rounded-full ring-2 ring-highlight" aria-hidden />
+                    : <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-good-dot text-white"><Check className="size-3" aria-hidden /></span>}
+                  <span className={cn("min-w-0 flex-1", x.failed && "text-muted-foreground")} title={st.text}>{x.text}{x.failed && <span className="text-[13px]"> (didn&rsquo;t work, trying another way)</span>}</span>
+                  <span className="tnum shrink-0 text-[13px] text-muted-foreground">{clock(st.ts)}</span>
+                </li>
+              );
+            })}
+            {!t.steps.length && live && <li className="flex items-center gap-3 text-[16px] text-muted-foreground"><span className="size-3 animate-pulse rounded-full bg-highlight" aria-hidden />Telling {name} first, then starting on her phone</li>}
+            {t.state === "needs_approval" && <li className="flex items-center gap-3 text-[16px]"><span className="size-3 animate-pulse rounded-full bg-highlight" aria-hidden />Waiting for your OK</li>}
+          </ol>
+          {live && <button onClick={stop} disabled={stopping} className="mt-5 inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[14px] font-medium ring-1 ring-border hover:bg-bad-bg hover:text-bad"><Square className="size-3" aria-hidden />{stopping ? "Stopping…" : "Stop"}</button>}
+          {end && <p className={cn("mt-5 text-[16px]", end[1] === "ok" ? "text-good" : end[1] === "alert" ? "text-bad" : "text-foreground")}>{end[0]}</p>}
+        </div>
       </div>
-      <div className="mt-4 grid gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
-      <ol className="space-y-2.5">
-        {t.steps.map((s, i) => {
-          const last = i === t.steps.length - 1 && live;
-          return (
-            <li key={i} className="flex gap-3 text-[15px]">
-              {last ? <LoaderCircle className="size-5 shrink-0 animate-spin text-highlight" aria-hidden />
-                : tidy(s.text).failed ? <span className="mt-1 size-3 shrink-0 rounded-full ring-2 ring-highlight" style={{ margin: "4px" }} aria-hidden />
-                : <span className="grid size-5 shrink-0 place-items-center rounded-full bg-good-dot text-white"><Check className="size-3" aria-hidden /></span>}
-              <span className={cn("min-w-0 flex-1", tidy(s.text).failed && "text-muted-foreground")} title={s.text}>{tidy(s.text).text}{tidy(s.text).failed && <span className="text-[13px]"> (didn&rsquo;t work, trying another way)</span>}</span><span className="tnum shrink-0 text-[13px] text-muted-foreground">{clock(s.ts)}</span>
-            </li>
-          );
-        })}
-        {!t.steps.length && live && <li className="flex gap-3 text-[15px] text-muted-foreground"><LoaderCircle className="size-5 animate-spin text-highlight" aria-hidden />Telling {name} first, then starting on her phone…</li>}
-      </ol>
-      <LiveScreen id={t.id} name={name} live={LIVE.includes(t.state)} />
-      </div>
-      {t.state === "needs_approval" && <div className="mt-4"><Approval t={t} name={name} onAnswered={load} /></div>}
-      {t.state === "done" && <p className="mt-4 rounded-xl bg-good-bg px-4 py-3 text-[15px] text-good">{resultText(t.result) || `Done. Maga told ${name}.`}</p>}
-      {t.state === "cancelled" && <p className="mt-4 rounded-xl bg-secondary px-4 py-3 text-[15px]">Stopped. Maga told {name}.</p>}
-      {t.state === "declined" && <p className="mt-4 rounded-xl bg-secondary px-4 py-3 text-[15px]">You said no, so Maga stopped and told {name} kindly.</p>}
-      {t.state === "offline" && <p className="mt-4 rounded-xl bg-bad-bg px-4 py-3 text-[15px] text-bad">{name}&rsquo;s phone isn&rsquo;t connected right now, so nothing was sent. Try again when her phone is on.</p>}
-      {t.state === "failed" && <p className="mt-4 rounded-xl bg-bad-bg px-4 py-3 text-[15px] text-bad">{t.error || "Something went wrong on her phone."} Nothing was booked or paid. You can ask again.</p>}
+      {t.state === "needs_approval" && <div className="mt-6"><Approval t={t} name={name} onAnswered={load} /></div>}
     </section>
   );
 }
@@ -207,11 +216,15 @@ export function FamilyTasks({ p }: { p: Parent }) {
   };
 
   return (
-    <section className="panel p-5 sm:p-6" aria-labelledby="ask">
-      <h2 id="ask" className="font-display text-[20px] font-semibold">Ask Maga to do something for {p.name}</h2>
+    <section aria-labelledby="ask">
+      <h2 id="ask" className="font-display text-[22px] font-semibold">Ask Maga to do something for {p.name}</h2>
       <p className="mt-1 text-[15px] text-muted-foreground">Maga tells {p.name} first, does it on her phone, and asks you before it books or pays.</p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {(Object.keys(EXPERT) as Expert[]).map((k) => {
+      <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send(); }}>
+        <input className="input flex-1" value={text} onChange={(e) => { setText(e.target.value); setPicked(null); }} placeholder={`For example: book ${p.name} an auto to the temple`} aria-label={`What should Maga do for ${p.name}?`} />
+        <button className="btn-primary" disabled={!text.trim() || sending}>{sending ? "Sending…" : "Ask Maga"}</button>
+      </form>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {(["ride", "medicine"] as Expert[]).map((k) => {
           const { icon: Icon, label } = EXPERT[k];
           return (
             <button key={k} onClick={() => { setPicked(k); setText(PREFILL[k](p.name)); setErr(""); }} aria-pressed={expert === k}
@@ -221,10 +234,6 @@ export function FamilyTasks({ p }: { p: Parent }) {
           );
         })}
       </div>
-      <form className="mt-3 flex flex-col gap-3 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send(); }}>
-        <input className="input flex-1" value={text} onChange={(e) => { setText(e.target.value); setPicked(null); }} placeholder={`For example: book ${p.name} an auto to the temple`} aria-label={`What should Maga do for ${p.name}?`} />
-        <button className="btn-primary" disabled={!text.trim() || sending}>{sending ? "Sending…" : "Ask Maga"}</button>
-      </form>
       {err && <p role="alert" className="mt-2 text-[15px] text-bad">{err}</p>}
       {active && <TaskCard key={active} id={active} name={p.name} onSettled={loadRecent} />}
       {!!recent?.length && (

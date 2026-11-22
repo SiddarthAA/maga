@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, BookHeart, House, MessagesSquare, Pill, QrCode, ScanSearch, SlidersHorizontal, Sparkles } from "lucide-react";
+import { BookHeart, House, SlidersHorizontal, Sparkles } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger, useSidebar,
@@ -10,11 +10,8 @@ import {
 import { cn } from "@/lib/utils";
 import { STATUS_WORDS, hindiName, useParents, type Parent, type Status } from "@/lib/maga";
 
-const NAV = [
-  ["/", "Today", House], ["/conversations", "Conversations", MessagesSquare], ["/medicines", "Medicines", Pill],
-  ["/experts", "Experts", Sparkles], ["/memory", "What Maga knows", BookHeart], ["/remembers", "How Maga remembers", ScanSearch], ["/history", "Alerts and letters", Bell],
-  ["/setup", "Set up a parent", QrCode], ["/settings", "Settings", SlidersHorizontal],
-] as const;
+// v2: four places. The older pages (conversations, medicines, letters, remembers, setup) still work by link.
+const NAV = [["/", "Today", House], ["/memory", "Memory", BookHeart], ["/experts", "Experts", Sparkles], ["/settings", "Settings", SlidersHorizontal]] as const;
 
 export const STATUS_DOT: Record<Status, string> = { ok: "bg-good-dot", check: "bg-highlight", alert: "bg-bad" };
 
@@ -28,7 +25,6 @@ export function ParentAvatar({ p, className }: { p: Parent; className?: string }
 
 export function AppSidebar() {
   const path = usePathname();
-  const { parents, parent, setCurrent, status } = useParents();
   const { setOpenMobile } = useSidebar();
   return (
     <Sidebar>
@@ -39,27 +35,6 @@ export function AppSidebar() {
         </Link>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-[13px] font-normal text-muted-foreground">Looking after</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu className="gap-1">
-              {(parents ?? []).map((p) => (
-                <SidebarMenuItem key={p.id}>
-                  <SidebarMenuButton size="lg" isActive={p.id === parent?.id} onClick={() => setCurrent(p.id)} className="h-auto rounded-xl py-2 data-active:bg-card data-active:ring-1 data-active:ring-border">
-                    <ParentAvatar p={p} />
-                    <span className="flex min-w-0 flex-col leading-tight">
-                      <span className="font-medium">{p.name}</span>
-                      <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-                        <span className={cn("dot size-1.5", STATUS_DOT[status[p.id] ?? "ok"])} />
-                        {status[p.id] ? STATUS_WORDS[status[p.id]] : "Checking…"}
-                      </span>
-                    </span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -79,13 +54,29 @@ export function AppSidebar() {
   );
 }
 
+/** The parent switcher: a small pill toggle with a status dot each, at the top of the content. */
+export function ParentPills() {
+  const { parents, parent, setCurrent, status } = useParents();
+  return (
+    <div role="tablist" aria-label="Parent" className="inline-flex rounded-full bg-secondary p-1">
+      {(parents ?? []).map((p) => (
+        <button key={p.id} role="tab" aria-selected={p.id === parent?.id} onClick={() => setCurrent(p.id)} title={status[p.id] ? STATUS_WORDS[status[p.id]] : undefined}
+          className={cn("inline-flex min-h-9 items-center gap-2 rounded-full px-4 text-[15px] transition-colors", p.id === parent?.id ? "bg-card font-medium shadow-[0_1px_2px_rgba(31,37,71,.08)] ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}>
+          {p.name}<span className={cn("dot size-2", STATUS_DOT[status[p.id] ?? "ok"])} aria-label={status[p.id] ? STATUS_WORDS[status[p.id]] : undefined} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function TopBar() {
   const [today, setToday] = useState("");
   useEffect(() => setToday(new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" })), []);
   return (
     <header className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-4 pt-4 sm:px-8 sm:pt-6">
       <SidebarTrigger className="-ml-1 md:hidden" aria-label="Open menu" />
-      <span className="ml-auto min-h-5 text-[13px] text-muted-foreground">{today && `${today}, at home`}</span>
+      <ParentPills />
+      <span className="ml-auto min-h-5 text-[13px] text-muted-foreground">{today}</span>
     </header>
   );
 }

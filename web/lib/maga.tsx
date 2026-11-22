@@ -171,3 +171,28 @@ export function normOnboarding(raw: unknown): OnboardStep[] | null {
     return { key, label: r.label ?? OB_LABEL[key] ?? key.replace(/_/g, " "), done: !!(r.done ?? r.ok) };
   }).filter((s) => s.key);
 }
+
+/** The daily brief (contracts: GET /users/{u}/brief): a sentence about her day plus 0-2 nudges with their evidence. */
+export type Brief = { brief: string; nudges: { text: string; why?: string; action?: { label: string; kind: "call" | "remind" | "ask"; arg?: string } }[]; ts?: number; source?: string };
+export const loadBrief = (user: string) => api<Brief>(`/users/${user}/brief`);
+
+/** Hindi lines to plain English (POST /v1/translate), cached per text; null where it isn't available. */
+const translated = new Map<string, string>();
+export async function translate(texts: string[]): Promise<Map<string, string>> {
+  const todo = [...new Set(texts.filter((t) => /[ऀ-ॿ]/.test(t) && !translated.has(t)))].slice(0, 40);
+  if (todo.length) {
+    const r = await api<{ texts: string[] }>("/v1/translate", "POST", { texts: todo, to: "en" });
+    r?.texts?.forEach((en, i) => { if (en && en !== todo[i]) translated.set(todo[i], en); });
+  }
+  return translated;
+}
+
+/** An episode's 'Action:' line in plain words (no package names, no severities). */
+export function actionWords(t: string) {
+  const fail = t.match(/\(failed: ([^)]+)\)/);
+  t = t.replace(/\s*\((ok|failed[^)]*)\)\s*$/, "").replace(/com\.[\w.]+/g, (pkg) => APPS[pkg] ?? (/maps/.test(pkg) ? "Maps" : pkg.split(".").at(-1)!));
+  t = t.replace(/^alerted the family\s*(\((info|attention|critical)\))?\s*:?\s*/i, "Told Siddarth: ").replace(/\s*\((info|attention|critical)\)/gi, "");
+  t = t.replace(/^media pause$/, "Paused the video").replace(/^media play$/, "Resumed the video").replace(/^asked '([^']+)' -> yes$/, "She said yes").replace(/^asked '([^']+)' -> no.*$/, "She didn't answer");
+  t = t[0].toUpperCase() + t.slice(1);
+  return fail ? `${t.replace(/^Opened/, "Couldn't open")}: ${fail[1].replace("family settings", "your settings")}` : t;
+}
