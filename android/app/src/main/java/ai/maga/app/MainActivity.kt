@@ -261,14 +261,20 @@ fun ElderScreen() {
                         Text("“$it”", fontSize = 28.sp, fontWeight = FontWeight.Medium, color = Indigo)
                     }
                 }
-            } else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Paper)
-                .border(1.dp, Stone, RoundedCornerShape(18.dp)).verticalScroll(rememberScrollState()).padding(22.dp),
+            } else {
+                // a long reply scrolls, and follows the words as they arrive so the newest line is always in view
+                val scroll = rememberScrollState()
+                LaunchedEffect(said) { scroll.animateScrollTo(scroll.maxValue) }
+                Column(Modifier.fillMaxWidth().align(Alignment.TopCenter).clip(RoundedCornerShape(18.dp)).background(Paper)
+                .border(1.dp, Stone, RoundedCornerShape(18.dp)).verticalScroll(scroll).padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (heard.isNotBlank()) Text("“$heard”", fontSize = 24.sp, color = MutedInk, lineHeight = 32.sp)
+                if (heard.isNotBlank()) Text("“$heard”", fontSize = 24.sp, color = MutedInk, lineHeight = 32.sp, maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (said.isNotBlank()) Text(said, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Indigo, lineHeight = 40.sp)
+                }
             }
         }
-        TalkButton(status)
+        TalkButton(status, if (said.length > 70) 200.dp else 280.dp)   // a long reply gets the room
         val (main, sub) = label(status, en)
         Text(main, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Indigo, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
         Text(sub.ifBlank { " " }, fontSize = 22.sp, color = MutedInk, textAlign = TextAlign.Center)
@@ -277,13 +283,14 @@ fun ElderScreen() {
 }
 
 @Composable
-fun TalkButton(status: String) {
+fun TalkButton(status: String, btn: androidx.compose.ui.unit.Dp = 280.dp) {
     val t by rememberInfiniteTransition(label = "t").animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "p")
     val lvl by Maga.level.collectAsState()
     val level by animateFloatAsState(lvl, label = "lvl")
     val outRaw by Maga.outLevel.collectAsState()
     val out by animateFloatAsState(outRaw, label = "out")
-    Canvas(Modifier.size(280.dp).pointerInput(Unit) {
+    val sz by androidx.compose.animation.core.animateDpAsState(btn, label = "btn")
+    Canvas(Modifier.size(sz).pointerInput(Unit) {
         detectTapGestures(onPress = {
             val t0 = System.currentTimeMillis()
             val started = Maga.press()
@@ -351,9 +358,25 @@ fun AskCard(a: Ask) {
                 if (a.item.isNotBlank()) Text(a.question, fontSize = 26.sp, color = Indigo, lineHeight = 36.sp)
             } else Text(a.question, fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = Indigo, lineHeight = 42.sp)
             Spacer(Modifier.height(4.dp))
-            BigButton(yes, Marigold, Modifier.fillMaxWidth().height(96.dp)) { Maga.answer(a, true) }
-            QuietButton(no, Modifier.fillMaxWidth()) { Maga.answer(a, false) }
+            CardButton(yes, true) { Maga.answer(a, true, "card") }
+            CardButton(no, false) { Maga.answer(a, false, "card") }
         }
+    }
+}
+
+/** A card answer button that only counts a real press (held >= 80 ms); stray contact is shorter. */
+@Composable
+fun CardButton(text: String, primary: Boolean, onTap: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Box(Modifier.fillMaxWidth().height(if (primary) 96.dp else 72.dp).clip(shape)
+        .background(if (primary) Marigold else Paper).border(if (primary) 0.dp else 2.dp, Stone, shape)
+        .pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                val t0 = System.currentTimeMillis()
+                if (tryAwaitRelease() && System.currentTimeMillis() - t0 >= 80) onTap()
+            })
+        }, contentAlignment = Alignment.Center) {
+        Text(text, fontSize = if (primary) 28.sp else 26.sp, fontWeight = FontWeight.Bold, color = Indigo)
     }
 }
 

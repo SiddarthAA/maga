@@ -121,9 +121,12 @@ object Tools {
                 val n = GuardianListener.instance?.snoozeAll() ?: return fail("notification access is off")
                 ok(JSONObject().put("snoozed", n))
             } else a11y?.let {
-                val r = it.act(args.optString("action"), args.optInt("node_id", -1), args.optString("text"), args.optString("direction", "down"), args.optString("name"))
-                it.afterStep()
-                if (r == null) ok(JSONObject()) else fail(r)
+                it.act(args.optString("action"), args.optInt("node_id", -1), args.optString("text"), args.optString("direction", "down"),
+                    args.optString("name"), args.optJSONObject("target")) { err, via ->
+                    it.afterStep()
+                    if (err == null) ok(JSONObject().apply { via?.let { v -> put("via", v) } })
+                    else Maga.toolResult(id, false, JSONObject().put("error", err).apply { via?.let { v -> put("via", v) } })
+                }
             } ?: fail("accessibility off")
             "highlight" -> a11y?.let {
                 if (!it.highlight(id, args.optInt("node_id", -1), args.optInt("x", -1), args.optInt("y", -1), args.optString("hint"))) fail("no such node")

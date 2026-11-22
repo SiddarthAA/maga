@@ -261,38 +261,95 @@ class MagaA11yService : AccessibilityService() {
         return if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "could not close picture-in-picture"
     }
 
-    fun act(action: String, id: Int, text: String, direction: String, name: String = ""): String? {
+    /** What a node is called, the same way read_screen labelled it. */
+    private fun labelOf(n: AccessibilityNodeInfo): String =
+        (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty().ifBlank { childText(n) }.take(80)
+
+    private class Hit(val node: AccessibilityNodeInfo?, val x: Float, val y: Float, val via: String)
+
+    /**
+     * contracts.md 'Stale ids': apps like Uber re-render, so brain's id may be gone or point elsewhere. Use the live node
+     * with that id only if its label still matches target.label; else the node with that label nearest target.bounds;
+     * else the bounds centre, but only if no node with a different label sits there. Never a node with another label.
+     */
+    private fun resolve(id: Int, target: JSONObject?): Pair<Hit?, String?> {
+        val label = target?.optString("label").orEmpty()
+        val tb = target?.optJSONArray("bounds")?.takeIf { it.length() == 4 }?.let { Rect(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)) }
+        nodes.getOrNull(id)?.takeIf { it.refresh() && it.isVisibleToUser }?.let { n ->
+            if (label.isBlank() || sameLabel(labelOf(n), label)) return Hit(n, 0f, 0f, "id") to null
+        }
+        if (target == null) return null to "no node $id"
+        dump()   // a fresh look at every window
+        val r = Rect()
+        fun dist(n: AccessibilityNodeInfo): Double {
+            n.getBoundsInScreen(r)
+            return if (tb == null) 0.0 else hypot((r.exactCenterX() - tb.exactCenterX()).toDouble(), (r.exactCenterY() - tb.exactCenterY()).toDouble())
+        }
+        if (label.isNotBlank()) nodes.filter { (it.isClickable || it.isEditable) && sameLabel(labelOf(it), label) }.minByOrNull(::dist)
+            ?.let { return Hit(it, 0f, 0f, "label") to null }
+        if (tb == null || tb.isEmpty) return null to "'$label' is not on screen"
+        val x = tb.exactCenterX(); val y = tb.exactCenterY()
+        val there = nodes.filter { (it.isClickable || it.isEditable) && Rect().also(it::getBoundsInScreen).contains(x.toInt(), y.toInt()) }
+            .minByOrNull { Rect().also(it::getBoundsInScreen).let { b -> b.width() * b.height() } }
+        if (there != null && label.isNotBlank() && !sameLabel(labelOf(there), label))
+            return null to "'${labelOf(there).take(40)}' is there now, not '$label'"
+        return Hit(there, x, y, "bounds") to null
+    }
+
+    private fun gestureTap(x: Float, y: Float) = dispatchGesture(GestureDescription.Builder()
+        .addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(x, y) }, 0, 60)).build(), null, null)
+
+    private fun setText(n: AccessibilityNodeInfo, text: String): String? {
+        if (n.isPassword) return "refusing to type into a password field"
+        val b = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        return if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) null else "type failed"
+    }
+
+    /** ui_action; `done(error, via)` is called once ('via' = how the target was found: id | label | bounds). */
+    fun act(action: String, id: Int, text: String, direction: String, name: String, target: JSONObject?, done: (String?, String?) -> Unit) {
         clearHighlight()
-        return when (action) {
+        when (action) {
+            "tap" -> {
+                val (hit, err) = resolve(id, target)
+                if (hit == null) return done(err, null)
+                val ok = if (hit.via == "bounds") gestureTap(hit.x, hit.y) else tap(hit.node!!)
+                done(if (ok) null else "tap failed", hit.via)
+            }
+            "type" -> {
+                val (hit, err) = if (id >= 0 || target != null) resolve(id, target) else (null to null)
+                val n = hit?.node
+                if (n != null && n.isEditable) return done(setText(n, text), hit.via)
+                if (hit == null && err != null && target != null) return done(err, null)
+                // not an input yet (Uber's 'Where to?' is a view until tapped): tap it, wait, then type into what has focus
+                if (hit != null) { if (n != null) tap(n) else gestureTap(hit.x, hit.y) }
+                pointer.postDelayed({
+                    val f = windows.mapNotNull { it.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.firstOrNull { it.isEditable }
+                        ?: rootInActiveWindow?.let { root -> dump(); nodes.firstOrNull { it.isEditable && it.window?.id == root.windowId } ?: nodes.firstOrNull { it.isEditable } }
+                    done(f?.let { setText(it, text) } ?: "no input field", hit?.via ?: "focus")
+                }, if (hit != null) 600 else 0)
+            }
             "global" -> {
                 val g = when (name) {
                     "back" -> GLOBAL_ACTION_BACK; "home" -> GLOBAL_ACTION_HOME
                     "recents" -> GLOBAL_ACTION_RECENTS; "notifications" -> GLOBAL_ACTION_NOTIFICATIONS; else -> null
                 }
-                when { g == null -> "unknown global $name"; performGlobalAction(g) -> null; else -> "$name failed" }
+                done(when { g == null -> "unknown global $name"; performGlobalAction(g) -> null; else -> "$name failed" }, null)
             }
-            "close_pip" -> closePip()
-            "back" -> if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "back failed"
-            "home" -> if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "home failed"
-            "tap" -> node(id)?.let { if (tap(it)) null else "tap failed" } ?: "no node $id"
-            "type" -> {
-                val n = node(id) ?: rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return "no input"
-                if (n.isPassword) return "refusing to type into a password field"
-                val b = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-                if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) null else "type failed"
-            }
+            "close_pip" -> done(closePip(), null)
+            "back" -> done(if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "back failed", null)
+            "home" -> done(if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "home failed", null)
             "scroll" -> {
                 var n = node(id) ?: nodes.firstOrNull { it.isScrollable }
                 while (n != null && !n.isScrollable) n = n.parent
                 val fwd = direction != "up"
                 val act = if (fwd) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                if (n?.performAction(act) == true) null else {
+                done(if (n?.performAction(act) == true) null else {
                     val h = resources.displayMetrics.heightPixels; val x = resources.displayMetrics.widthPixels / 2f
                     val p = Path().apply { moveTo(x, h * if (fwd) 0.7f else 0.3f); lineTo(x, h * if (fwd) 0.3f else 0.7f) }
                     if (dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 300)).build(), null, null)) null else "scroll failed"
-                }
+                }, null)
             }
-            else -> "unknown action $action"
+            else -> done("unknown action $action", null)
         }
     }
 
@@ -536,7 +593,14 @@ class MagaA11yService : AccessibilityService() {
                 cornerRadius = d * 20
                 if (primary) setColor(0xFFE39B2D.toInt()) else { setColor(0xFFFFFFFF.toInt()); setStroke((d * 2).toInt(), 0xFFE6DFD3.toInt()) }
             }
-            setOnClickListener { Maga.answer(a, yes) }
+            var down = 0L
+            setOnTouchListener { _, e ->   // a real press only: held >= 80 ms (stray contact is shorter); Maga.answer also checks the 1.2 s grace
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> down = e.eventTime
+                    android.view.MotionEvent.ACTION_UP -> if (e.eventTime - down >= 80) Maga.answer(a, yes, "overlay")
+                }
+                true
+            }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (d * if (primary) 96 else 72).toInt())
                 .apply { topMargin = (d * 12).toInt() }
         }
@@ -634,6 +698,14 @@ class MagaA11yService : AccessibilityService() {
         if (s == "listening" && Maga.talking) caption(Maga.listeningTag(), unsolicited = true)
         if (s == "thinking") caption(Maga.thinkingLine(), unsolicited = true)
     }
+}
+
+/** Labels match after normalising case and spaces; a label cut at 80 chars matches its full text. */
+fun sameLabel(a: String, b: String): Boolean {
+    fun norm(x: String) = x.lowercase().replace(Regex("\\s+"), " ").trim()
+    val x = norm(a); val y = norm(b)
+    if (x.isEmpty() || y.isEmpty()) return x == y
+    return x == y || (x.length >= 12 && y.startsWith(x)) || (y.length >= 12 && x.startsWith(y))
 }
 
 /** YouTube's skip-ad button, in English or Hindi (not "Skip intro" or a video title that starts with Skip). */

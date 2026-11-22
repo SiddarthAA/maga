@@ -25,4 +25,17 @@ class FiltersTest {
         assertTrue(NOT_VIDEO.containsMatchIn("Sponsored - Ad - Buy now - 15 seconds"))
         assertFalse(VIDEO_RESULT.containsMatchIn("Search YouTube"))
     }
+
+    @Test fun staleIdLabels() {
+        assertTrue(sameLabel("Where to?", "where to? "))
+        assertTrue(sameLabel("Uber Auto ₹140-190 Affordable rides for", "Uber Auto ₹140-190 Affordable rides for everyday trips"))
+        assertFalse(sameLabel("Where to?", "Rate your driver"))
+        assertFalse(sameLabel("Book", "Book Uber Auto"))   // short labels must match exactly
+        assertFalse(sameLabel("", "Where to?"))
+    }
+
+    @Test fun negativeWordsBlockYes() {
+        listOf("अभी नहीं", "नही", "बाद में", "no", "not now", "Later please").forEach { assertTrue(it, NEGATIVE.containsMatchIn(it)) }
+        listOf("हाँ, ले ली", "ले लिया", "yes I took it", "हाँ").forEach { assertFalse(it, NEGATIVE.containsMatchIn(it)) }
+    }
 }

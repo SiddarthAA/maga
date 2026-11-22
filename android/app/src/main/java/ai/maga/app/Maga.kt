@@ -39,7 +39,8 @@ sealed interface Screen {
 }
 
 /** A question on screen. `reminder` = the medicine reminder (warm card, "हाँ, ले ली" / "अभी नहीं", a chime). */
-data class Ask(val id: String, val question: String, val reminder: Boolean = false, val item: String = "") {
+data class Ask(val id: String, val question: String, val reminder: Boolean = false, val item: String = "",
+               val shownAt: Long = android.os.SystemClock.uptimeMillis()) {
     /** (header or null, yes, no) in her current language. */
     fun labels(lang: String): Triple<String?, String, String> {
         val en = lang.startsWith("en")
@@ -48,6 +49,9 @@ data class Ask(val id: String, val question: String, val reminder: Boolean = fal
         else Triple(null, if (en) "Yes" else "हाँ", if (en) "No" else "नहीं")
     }
 }
+
+/** Her words saying no (Hindi or English): while a card is open they block a yes tap. */
+val NEGATIVE = Regex("नहीं|नही|बाद में|मत |\\bno\\b|\\bnot\\b|\\blater\\b", RegexOption.IGNORE_CASE)
 
 /** A scam warning or an emergency, shown full screen until she taps OK. */
 data class Urgent(val kind: String, val text: String, val say: String = "", val at: Long = System.currentTimeMillis())
@@ -243,6 +247,7 @@ object Maga {
         when (o.optString("type")) {
             "transcript" -> {
                 heard.value = o.optString("text")
+                if (ask.value != null && NEGATIVE.containsMatchIn(heard.value)) yesBlockedUntil = android.os.SystemClock.uptimeMillis() + 2000
                 if (talking) MagaA11yService.instance?.caption("“${heard.value}”", unsolicited = true)   // her words beside the orb
                 o.optString("lang").takeIf { it.isNotBlank() }?.let { lang.value = it }
                 quietUntil = maxOf(quietUntil, System.currentTimeMillis() + 8000)   // she's mid-sentence: keep the mic
@@ -285,8 +290,21 @@ object Maga {
      * DECISIONS #31: the mic streams only after her tap/hold, the wake word, or a server `listening` that carries
      * `window_ms` (Maga just asked her something). `idle` ends it. A bare `listening` never opens the mic.
      */
+    /** The listen the mic belongs to now (contracts.md 'Turn-scoped listen'): ours when she tapped, the server's for a window. */
+    @Volatile private var currentListen: String? = null
+    @Volatile private var listenAt = 0L
+    private var listenSeq = 0
+
     private fun onState(o: JSONObject) {
         val s = o.optString("status")
+        // a late idle from an earlier turn must never close the mic she just opened
+        if (s == "idle") {
+            val lid = o.optString("listen").ifBlank { null }
+            val stale = if (lid != null) currentListen != null && lid != currentListen
+                        else talking && System.currentTimeMillis() - listenAt < 1500   // server without listen ids
+            if (stale) { Log.i(TAG, "ignored stale idle (listen=$lid, current=$currentListen)"); return }
+        }
+        if (s == "listening" && o.has("window_ms")) o.optString("listen").ifBlank { null }?.let { currentListen = it }
         if (s == "idle") { talking = false; if (ask.value != null) { if (askWindow) askWindow = false else clearAsk() } }
         if (s == "listening" && ask.value != null && o.has("window_ms")) askWindow = true
         if (s == "listening" && !talking && o.has("window_ms")) { talking = true; windowMs = o.optLong("window_ms", 6000) }
@@ -335,7 +353,8 @@ object Maga {
             return
         }
         connect()
-        send(frame("listen"))
+        currentListen = "a${++listenSeq}"; listenAt = System.currentTimeMillis()
+        send(frame("listen").put("id", currentListen))
         talking = true
         quietUntil = System.currentTimeMillis() + 12_000
         if (!mic.running) app.startForegroundService(Intent(app, VoiceService::class.java))
@@ -355,11 +374,20 @@ object Maga {
         main.postDelayed({ if (ask.value === a) clearAsk() }, 60_000)   // the server gives up at 60 s too
     }
 
-    fun answer(a: Ask, yes: Boolean) {
+    /** A 'no' she just said blocks a yes tap for 2 s (a stray touch must never mark a dose she declined). */
+    @Volatile private var yesBlockedUntil = 0L
+
+    /**
+     * A tap on the card. Ghost-tap guards (Pixel r2: phantom touches marked doses taken): a yes within 1.2 s of the card
+     * appearing, or within 2 s of her saying no, is ignored. `via` = card | overlay, so the dose log says how.
+     */
+    fun answer(a: Ask, yes: Boolean, via: String = "card") {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (yes && (now - a.shownAt < 1200 || now < yesBlockedUntil)) { Log.i(TAG, "ignored early/blocked yes on ${a.id}"); return }
         clearAsk()
         if (!doneIds.add(a.id)) return   // already answered by voice or timed out: a late tap answers nothing
         if (doneIds.size > 50) doneIds.remove(doneIds.first())
-        toolResult(a.id, true, JSONObject().put("confirmed", yes))
+        toolResult(a.id, true, JSONObject().put("confirmed", yes).put("via", via))
         if (a.reminder && yes) acknowledge()
     }
 

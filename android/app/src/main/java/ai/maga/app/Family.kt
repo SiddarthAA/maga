@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -76,11 +77,24 @@ private const val PIN = "1234" // ponytail: fixed demo PIN; per-family PIN in se
 @Composable
 fun PinDialog(onDismiss: () -> Unit, onOk: () -> Unit) {
     var v by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    val shake = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(wrong) {   // a short side-to-side shake, so a wrong PIN is felt, not just read
+        if (wrong) for (x in listOf(18f, -18f, 12f, -12f, 6f, 0f)) shake.animateTo(x, androidx.compose.animation.core.tween(45))
+    }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text("Family only") },
         text = {
-            OutlinedTextField(v, { v = it; if (it == PIN) onOk() }, label = { Text("PIN") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(v, { new ->
+                    v = new.filter(Char::isDigit).take(PIN.length); wrong = false
+                    if (v.length == PIN.length) { if (v == PIN) onOk() else { wrong = true; v = "" } }
+                }, label = { Text("PIN") }, singleLine = true, isError = wrong,
+                    modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(shake.value.toInt(), 0) },
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+                // kind and plain; no lockout, just try again
+                if (wrong) Text("That PIN isn't right. Please try again.", color = Sindoor, fontSize = 16.sp)
+            }
         },
         confirmButton = { TextButton(onDismiss) { Text("Cancel") } })
 }
