@@ -651,6 +651,22 @@ def last_place(context: ContextPack | None, log: list) -> str | None:
     return None
 
 
+STOP_NOW = re.compile(r"^\W*(रुको|रुक जाओ|रुकिए|रहने दो|मत करो|बस करो|stop|wait|cancel( it)?|leave it|ruko|ruk jao|rehne do|mat karo)\W*$|"
+                      r"^\W*(रुको|ruko|stop|wait)\b", re.I)
+VEH_SWITCH = re.compile(r"(ऑटो|auto|कैब|cab|गाड़ी|car|टैक्सी|taxi|mini|मिनी)\s*(नहीं|नही|nahi|nahin|not|no)\s*,?\s*(ऑटो|auto|कैब|cab|car|कार|गाड़ी|taxi|mini|मिनी)|"
+                        r"\b(not|no) (an? )?(auto|cab|car)\W+(an? )?(auto|cab|car)\b|\b(instead of|rather than) (an? )?(auto|cab)\b", re.I)
+FARE_Q = re.compile(r"कितना लगेगा|कितने लगेंगे|कितने पैसे|किराया कितना|\b(kitna lagega|kitne paise|fare kitna)\b|"
+                    r"\bhow much (will it|does it|is it|would it)\b|\bwhat'?s the fare\b|\bhow much (for|to go)\b", re.I)
+
+
+def switch_vehicle(text: str) -> str | None:
+    """'cab nahi auto' -> 'auto'; 'ऑटो नहीं, कैब' -> 'mini' (Uber's word for a cab); None if she isn't switching."""
+    if not (m := VEH_SWITCH.search(text)):
+        return None
+    wanted = [g for g in m.groups() if g and re.match(r"(ऑटो|auto|कैब|cab|car|कार|गाड़ी|taxi|टैक्सी|mini|मिनी)$", g, re.I)][-1]
+    return "auto" if re.match(r"ऑटो|auto", wanted, re.I) else "mini"
+
+
 def wants_ride(turn: Turn) -> bool:
     """'मंदिर के लिए ऑटो बुला दो', 'book a cab to the doctor', 'प्रिया के घर जाना है', 'take me home' (when rides are on)."""
     text = f"{turn.text}\n{turn.native}"
@@ -942,9 +958,12 @@ class LLMBrain:
         self._pushed: dict[str, tuple] = {}
         self._last_act: dict[str, float] = {}
         self._trace_path: dict[str, Path] = {}
-        self._last_out: dict[str, dict] = {}
+        self._last_out: dict[str, dict] = {}  # session -> the last auto loop's outcome (family tasks report it)
+        self._last_ride: dict[tuple, dict] = {}  # (tenant, user) -> the last ride plan, for 'cab nahi auto' / 'कितना लगेगा?'
+        self._interrupted: dict[str, float] = {}  # session -> when an auto task was cut off mid-way ('रुको')
+        self._preapproved: dict[str, float] = {}
         self._dev_names: dict[str, str] = {}  # medicine names learned from the experts' transliterator
-        self._learning = False  # session -> the last auto loop's outcome (family tasks report it)
+        self._learning = False
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
         self.last_task: dict[tuple, tuple] = {}  # (tenant, user) -> (goal, app) of the last guide, for 'तुम ही कर दो'
@@ -1420,6 +1439,44 @@ class LLMBrain:
                 did.append(again.name)
                 await self._wait(again)
                 return
+            ride_ = self._last_ride.get(key)
+            recent = ride_ and time.time() - ride_["ts"] < 600
+            if verdict.risk == "safe" and STOP_NOW.search(turn.native or turn.text) and \
+                    time.time() - self._interrupted.get(turn.session, 0) < 90:  # 'रुको' while Maga was doing a task
+                self._interrupted.pop(turn.session, None)
+                yield (line := lines["ride_stopped"])
+                said += line
+                return
+            if verdict.risk == "safe" and recent and (veh := switch_vehicle(f"{turn.native}\n{turn.text}")):
+                r0 = ride_["r"]
+                plan0 = r0.get("plan") or {}
+                label_ = {"auto": f"{str(plan0.get('app') or 'Uber').capitalize()} Auto",
+                          "mini": f"{str(plan0.get('app') or 'Uber').capitalize()} Go"}[veh]
+                r1 = {**r0, "spoken": "", "plan": {**plan0, "vehicle": veh, "vehicle_label": label_, "est_fare": ""}}
+                yield (line := lines["ride_switch"].format(vehicle=label_))
+                said += line
+                async for x in self._ride(turn, r1, p, lines, intro=False, reopen=False):
+                    said += x if isinstance(x, str) else ""
+                    yield x
+                did.append("ride")
+                return
+            if verdict.risk == "safe" and recent and FARE_Q.search(f"{turn.native}\n{turn.text}"):  # 'कितना लगेगा?' before Book
+                call = ToolCall(_id(), "read_screen", {})
+                yield call
+                sc = scr.flat((await self._wait(call)).data) or {}
+                fare_ = screen_fare(" | ".join(scr.label(n) for n in sc.get("nodes", []))) or (ride_["r"].get("plan") or {}).get("est_fare", "")
+                q = ToolCall(_id(), "confirm", {"question": lines["ride_fare"].format(fare=fare_) if fare_ else lines["ride_fare_unknown"]})
+                yield q
+                if (a := await self._wait(q)).ok and a.data.get("confirmed"):
+                    self._preapproved[turn.session] = time.time()  # she just said yes to this fare: don't ask again at Book
+                    async for x in self._ride(turn, {**ride_["r"], "spoken": ""}, p, lines, intro=False, reopen=False):
+                        said += x if isinstance(x, str) else ""
+                        yield x
+                else:
+                    yield (line := lines["ride_declined"])
+                    said += line
+                did.append("ride")
+                return
             if verdict.risk == "safe" and (cmd := media_command(turn, context)):  # close/next/volume/'not this one': never a search
                 async for x in self._media(turn, context, cmd, lines):
                     said += x if isinstance(x, str) else ""
@@ -1812,7 +1869,8 @@ class LLMBrain:
         else:
             yield lines["cancelled"]
 
-    async def _ride(self, turn: Turn, r: dict, p: dict, lines: dict, approve=None, on_step=None, intro: bool = True):
+    async def _ride(self, turn: Turn, r: dict, p: dict, lines: dict, approve=None, on_step=None, intro: bool = True,
+                    reopen: bool = True):
         """Rides (DECISIONS 50): the expert's plan -> one calm line -> auto mode on the ride app -> stop at Book for her yes
         -> only then book, tell the guardian the trip, remind her to check the number plate. Never fakes a booking."""
         plan, hindi = r.get("plan") or {}, lang_key(turn.lang) == "hi-IN"
@@ -1843,10 +1901,16 @@ class LLMBrain:
         pkg = plan.get("package") or {"uber": "com.ubercab", "ola": "com.olacabs.customer", "rapido": "com.rapido.passenger"}.get(
             str(plan.get("app", "")).lower(), "com.ubercab")
         app_name = str(plan.get("app") or "Uber").capitalize()
-        call = ToolCall(_id(), "open_app", {"package": pkg})
-        yield call
-        res = await self._wait(call)
-        await _call(on_step, f"Opened {app_name}" if res.ok else f"{app_name} didn't open on {family_name(p, turn)}'s phone. Nothing was booked.")
+        self._last_ride[(turn.tenant, turn.user)] = {"r": r, "ts": time.time()}  # for 'cab nahi auto' / 'कितना लगेगा?' next
+        deeplink = plan.get("deeplink") if reopen else None
+        if reopen:  # with a deep link Uber opens with the drop already set; then only the vehicle and the fare are left
+            call = ToolCall(_id(), "open_app", {"package": pkg, **({"uri": deeplink} if deeplink else {})})
+            yield call
+            res = await self._wait(call)
+            await _call(on_step, (f"Opened {app_name} with the drop set" if deeplink else f"Opened {app_name}") if res.ok else
+                        f"{app_name} didn't open on {family_name(p, turn)}'s phone. Nothing was booked.")
+        else:
+            res = ToolResult("", True)
         if not res.ok and approve:  # a family task on a phone without the app: tell both plainly, book nothing
             yield lines["app_failed"].format(app=app_name)
             self._last_out[turn.session] = {"ok": False, "why": f"open_app {app_name} didn't open"}
@@ -1867,8 +1931,15 @@ class LLMBrain:
             return
         steps_ = "; ".join(plan.get("steps") or [])
         drop = re.sub(r"\s*\([^)]{1,40}\)\s*$", "", str(plan.get("drop") or place)).strip()
-        goal = (f"Book {vehicle} on {app_name} from {plan.get('pickup') or 'current location'} to {drop}. "
-                f"Type exactly '{drop}' as the destination. Steps: {steps_}. Stop before the final Book/Choose/Confirm tap.")
+        place_name = str(plan.get("place") or "")
+        if deeplink or not reopen:
+            goal = (f"{app_name} is open with the drop already set to {drop}. Only pick {vehicle}, check its fare, and stop "
+                    f"before the final Book/Choose/Confirm tap. Don't retype the destination unless the screen asks for it.")
+        else:  # the typing path (Sid's demo): 'Where to?' -> type -> best suggestion -> vehicle -> fare -> stop
+            goal = (f"Book {vehicle} on {app_name} to {drop}. 1) Tap 'Where to?' (or the destination box). 2) Type exactly "
+                    f"'{drop}'. 3) Tap the suggestion whose title best matches '{place_name or drop}' or its address '{drop}' "
+                    f"(not a random nearby place). 4) If asked, confirm the pickup as her current location. 5) Pick {vehicle}. "
+                    f"6) Stop before the final Book/Choose/Confirm tap. Plan steps: {steps_}.")
         out: dict = {}
         async for x in self._auto(turn, goal, p, out, pkg, confirm_line={"fare": lines["ride_confirm"].replace("{vehicle}", vehicle),
                                                                          "nofare": lines["ride_confirm_nofare"].replace("{vehicle}", vehicle)},
@@ -1878,6 +1949,14 @@ class LLMBrain:
                                   if approve else None,
                                   on_step=on_step):
             yield x
+        if str(out.get("why", "")).startswith("switch:"):  # 'cab nahi auto' at the Book card: the other vehicle, asked again
+            veh = out["why"].split(":", 1)[1]
+            label_ = f"{app_name} {'Auto' if veh == 'auto' else 'Go'}"
+            yield lines["ride_switch"].format(vehicle=label_)
+            async for x in self._ride(turn, {**r, "spoken": "", "plan": {**plan, "vehicle": veh, "vehicle_label": label_, "est_fare": ""}},
+                                      p, lines, approve=approve, on_step=on_step, intro=False, reopen=False):
+                yield x
+            return
         if not out.get("confirmed"):
             return  # she said no, or it never reached Book: nothing was booked
         labels = " | ".join(scr.label(n) for n in ((out.get("screen") or {}).get("nodes") or []))
@@ -1898,6 +1977,14 @@ class LLMBrain:
         confirm_line = {'fare': ..., 'nofare': ...} replaces the gate's question at a Book/Choose step (rides: 'बुक कर दूँ? ₹80');
         family_question is the son's English approval question ({button} {name} {fare} filled in)."""
         self._last_out[turn.session] = out  # family tasks read the outcome (ok/confirmed/why) when the loop ends
+        try:
+            async for x in self._auto_steps(turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question):
+                yield x
+        except BaseException:  # she spoke over it ('रुको'): the backend cancelled this turn mid-task
+            self._interrupted[turn.session] = time.time()
+            raise
+
+    async def _auto_steps(self, turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question):
         lines = lines_for(p, turn)
         system = AUTO_SYS.format(lang=p["lang"].get(lang_key(turn.lang), turn.lang), voice=voice_note(p, turn) + talking_to(p, turn))
         done, prev, same, steps = [], None, 0, {}
@@ -2030,12 +2117,23 @@ class LLMBrain:
                         out.update(ok=False, why="the family said no")
                         return
                     yield lines["task_approved"]
+                elif confirm_line and bookish and time.time() - self._preapproved.pop(turn.session, 0) < 120:
+                    pass  # she already said yes to this fare ('कितना लगेगा?' -> 'हाँ'): book without asking twice
                 else:
                     call = ToolCall(_id(), "confirm", {"question": q})
                     yield call
                     r = await self._wait(call)
+                    heard = str(r.data.get("heard") or r.data.get("text") or "")
+                    if heard and FARE_Q.search(heard):  # 'कितना लगेगा?' at the card: the fare, then ask once more
+                        call = ToolCall(_id(), "confirm", {"question": lines["ride_fare"].format(fare=seen_fare) if seen_fare
+                                                           else lines["ride_fare_unknown"]})
+                        yield call
+                        r = await self._wait(call)
+                    if heard and confirm_line and (veh := switch_vehicle(heard)):  # 'cab nahi auto' at the card
+                        out.update(ok=False, why=f"switch:{veh}")
+                        return
                     if not (r.ok and r.data.get("confirmed")):
-                        yield lines["cancelled"]
+                        yield lines["ride_declined"] if confirm_line and bookish else lines["cancelled"]
                         out.update(ok=False, why="she said no")
                         return
                 out["confirmed"] = True

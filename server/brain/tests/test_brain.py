@@ -807,7 +807,7 @@ def test_ride_books_only_on_her_yes(monkeypatch):
     # she says no: no Book tap, no trip alert
     seen = iter([CHOOSE, TRIP])
     out = _ride_run(monkeypatch, FakeRide(TEMPLE), lambda c: dev(c, yes=False))
-    assert "ui_action" not in names(out) and "alert_family" not in names(out) and out[-1] == "ठीक है माँ, मैंने रोक दिया।"
+    assert "ui_action" not in names(out) and "alert_family" not in names(out) and out[-1] == "ठीक है माँ, बुक नहीं किया।"
 
 
 def test_ride_without_the_app_never_fakes_it(monkeypatch):
@@ -1585,3 +1585,95 @@ def test_not_this_one_plays_a_new_pick(monkeypatch):
     assert yt.ctx == {"exclude": ["AETFvQonfV8"]} and "Hanuman" in yt.q
     out = _go(b, "Something else", "koi aur lagao", "auto", on, played)  # both seen: never replay either
     assert yt.ctx == {"exclude": ["AETFvQonfV8", "NEWPICK0001"]} and out[-1].args.get("video_id") not in ("AETFvQonfV8", "NEWPICK0001")
+
+
+PROMO = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Where to?"}, {"id": 1, "text": "Ride"}, {"id": 2, "text": "Account"},
+         {"id": 50, "text": "Limited-time offer: 50% off your next 3 rides"}, {"id": 51, "text": "Not now", "clickable": True}]}
+UPDATE = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Where to?"}, {"id": 1, "text": "Ride"}, {"id": 2, "text": "Account"},
+          {"id": 60, "text": "Update available"}, {"id": 61, "text": "Later", "clickable": True}]}
+
+
+def test_every_popup_is_cleared_and_the_ride_carries_on(monkeypatch):
+    for popup, button in ((PROMO, 51), (UPDATE, 61), (RATING_SHEET, 12)):
+        out = _auto_with(monkeypatch, [popup, CLEAR, CLEAR])
+        acts = [x.args for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+        assert acts and acts[0]["action"] == "tap" and acts[0]["node_id"] == button and out[-1] == "हो गया।", (popup, out)
+    out = _auto_with(monkeypatch, [MAPS_PIP, CLEAR, CLEAR])
+    assert {"action": "close_pip"} in [x.args for x in out if isinstance(x, ToolCall)]
+    out = _auto_with(monkeypatch, [HEADS_UP, CLEAR, CLEAR])
+    assert {"action": "dismiss_notifications"} in [x.args for x in out if isinstance(x, ToolCall)]
+
+
+def test_typing_path_goal(monkeypatch):
+    goals = []
+
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            goals.append(msgs[-1]["content"][0]["text"])
+            yield ToolCall("a", "act", {"action": "done", "risk": "none", "say": ""})
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide({**TEMPLE, "drop": "Sri Venkateswara Temple, Malleswaram (Temple)"}, spoken=""))
+    scripted(monkeypatch, fn)
+    _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON, lambda c: ToolResult(c.id, True, CLEAR if c.name == "read_screen" else {}))
+    g = goals[0]
+    assert "Tap 'Where to?'" in g and "Type exactly 'Sri Venkateswara Temple, Malleswaram'" in g and "best matches" in g and "(Temple)'" not in g
+
+
+def test_she_changes_her_mind(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide(TEMPLE, spoken=""))
+    goals = []
+
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            text = msgs[-1]["content"][0]["text"]
+            goals.append(text)
+            screen = text.split("Screen:")[1]
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "none", "say": ""} if "Choose" in screen or "Book" in screen
+                           else {"action": "done", "risk": "none", "say": ""})
+    scripted(monkeypatch, fn)
+    b = brain()
+    answers = iter([False])
+    dev = lambda c: ToolResult(c.id, True, CHOOSE_AUTO if c.name == "read_screen" else {"confirmed": next(answers, True)} if c.name == "confirm" else {})
+    out = _go(b, "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON, dev)
+    assert out[-1] == "ठीक है माँ, बुक नहीं किया।" and "ui_action" not in names(out)  # 'नहीं' at Book: stops on that screen
+    # 'ऑटो नहीं, कैब': switch the vehicle and ask again (Uber is already open: no reopen)
+    out = _go(b, "Not an auto, a cab", "ऑटो नहीं, कैब", "auto", RIDE_ON, dev)
+    assert out[0] == "ठीक है माँ, उबर गो देखता हूँ।" and "open_app" not in names(out) and "confirm" in names(out), out
+    assert "Only pick Uber Go" in goals[-1]
+    # 'कितना लगेगा?': the fare from the screen, and her yes books without a second question
+    state = {"booked": False}
+
+    def dev2(c):
+        if c.name == "ui_action":
+            state["booked"] = True
+        if c.name == "read_screen":
+            return ToolResult(c.id, True, TRIP if state["booked"] else CHOOSE_AUTO)
+        return ToolResult(c.id, True, {"confirmed": True} if c.name == "confirm" else {})
+    out = _go(b, "How much will it cost?", "कितना लगेगा?", "auto", RIDE_ON, dev2)
+    seq = names(out)
+    assert out[1].name == "confirm" and out[1].args["question"] == "माँ, लगभग ₹95 लगेंगे। बुक कर दूँ?", out
+    assert seq.count("confirm") == 1 and "ui_action" in seq  # booked after that one yes
+
+
+def test_stop_mid_way(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide(TEMPLE, spoken=""))
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "1", "risk": "none", "say": ""})
+    scripted(monkeypatch, fn)
+    b = brain()
+
+    async def ride_then_cut():
+        t = Turn("maga", "amma", "s1", "Call an auto to the temple", "hi-IN", 0, "मंदिर के लिए ऑटो बुला दो")
+        gen = b.respond(t, RIDE_ON, "auto", Verdict("safe"))
+        async for x in gen:
+            if isinstance(x, ToolCall):
+                b.tool_result("s1", ToolResult(x.id, True, CLEAR if x.name == "read_screen" else {}))
+                if x.name == "ui_action":
+                    await gen.aclose()  # she said 'रुको': the backend cancels the turn mid-task
+                    break
+    asyncio.run(ride_then_cut())
+    out = _go(b, "Stop", "रुको", "auto", RIDE_ON, lambda c: ToolResult(c.id, True))
+    assert out == ["ठीक है माँ, रोक दिया। कुछ बुक नहीं हुआ।"], out
