@@ -191,7 +191,8 @@ export default function Today() {
       {/* 1. Is she okay? */}
       <section className="hero mt-6 px-6 py-8 sm:px-10 sm:py-10" aria-labelledby="status">
         <h1 id="status" className={cn("font-display text-[34px] font-medium leading-[1.12] sm:text-[44px]", st === "alert" && "text-bad", st === "check" && "text-warn")}>{head}</h1>
-        {brief === undefined ? <Skeleton className="mt-4 h-5 w-4/5" /> : <p className="mt-3 max-w-[640px] text-[18px] leading-relaxed text-muted-foreground">{brief?.brief || sub}</p>}
+        {st !== "ok" && <p className="mt-3 max-w-[640px] text-[18px] leading-relaxed">{sub}</p>/* the reason first when something needs him */}
+        {brief === undefined ? <Skeleton className="mt-4 h-5 w-4/5" /> : (brief?.brief || st === "ok") && <p className={cn("max-w-[640px] leading-relaxed text-muted-foreground", st === "ok" ? "mt-3 text-[18px]" : "mt-2 text-[16px]")}>{brief?.brief || sub}</p>}
         {st !== "ok" && missed && (
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <button className="btn-primary" onClick={remind}>Ask Maga to remind {pronoun(parent).him}</button>
