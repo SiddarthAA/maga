@@ -253,7 +253,7 @@ def test_listening_window_after_a_question_closes(client, monkeypatch):
         speak(ws)
         frames(ws, done)
         nxt = frames(ws, lambda k, m: k == "state")[-1][1]
-        assert nxt == {"type": "state", "status": "listening", "window_ms": 100}
+        assert nxt == {"type": "state", "status": "listening", "window_ms": 100, "listen": "l1"}
         assert frames(ws, lambda k, m: k == "state")[-1][1]["status"] == "idle"  # she said nothing
 
 
@@ -403,3 +403,53 @@ def test_telegram_only_for_listed_tenants(client, monkeypatch):
     monkeypatch.setenv("TELEGRAM_TENANTS", "maga,e2e")
     store.add_alert("e2e", "appa", "critical", "now it goes")
     assert sent[-1] == "now it goes"
+
+
+def test_a_request_made_while_maga_answers_is_not_lost(client, monkeypatch):
+    """Pixel r2: the first turn's idle closed the mic her second request had just opened. Idle is turn-scoped now."""
+    heard = []
+
+    async def stream(self, audio, lang):
+        n = 0
+        async for chunk in audio:
+            n += len(chunk)
+        heard.append(n)
+        yield stubs.Transcript(text=f"utterance {len(heard)}", final=True, lang=lang, english=f"utterance {len(heard)}")
+
+    async def respond(self, turn, context, mode, verdict):
+        await asyncio.sleep(0.3)
+        yield "ok"
+    monkeypatch.setattr(stubs.StubSTT, "stream", stream)
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        speak(ws)
+        frames(ws, lambda k, m: k == "state" and m["status"] == "thinking")
+        ws.send_json({"type": "listen", "id": "L2"})  # she taps again while Maga is still answering
+        for _ in range(10):
+            ws.send_bytes(PCM)
+        old = frames(ws, lambda k, m: k == "state" and m["status"] == "idle")[-1][1]
+        assert old["listen"] != "L2"  # the first turn's idle: stale for the app, and it didn't close her new listen
+        speak(ws)  # the rest of her second request, then end_of_speech
+        out = frames(ws, lambda k, m: k == "transcript" and m["final"])
+    assert out[-1][1]["text"] == "utterance 2" and heard[1] == 10 * len(PCM) + 25 * len(PCM)
+
+
+def test_a_silent_listen_still_ends_with_idle(client, monkeypatch):
+    from api import session
+
+    async def stream(self, audio, lang):
+        async for _ in audio:
+            pass
+        if False:
+            yield  # silence: no transcript at all
+    monkeypatch.setattr(stubs.StubSTT, "stream", stream)
+    monkeypatch.setattr(session, "EOS_IDLE_S", 0.1)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "listen", "id": "L7"})
+        assert frames(ws, lambda k, m: k == "state")[-1][1] == {"type": "state", "status": "listening", "listen": "L7"}
+        speak(ws, 10)
+        assert frames(ws, idle)[-1][1] == {"type": "state", "status": "idle", "listen": "L7"}

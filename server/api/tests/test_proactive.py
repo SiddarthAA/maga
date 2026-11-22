@@ -166,3 +166,30 @@ def test_yes_to_a_reminder_is_acknowledged(client, monkeypatch):
     assert said
     stages = [json.loads(line)["stage"] for line in open(os.environ["LATENCY_LOG"])]
     assert "proactive" in stages
+
+
+def test_a_dose_maga_logs_reaches_the_sons_today(client, monkeypatch):
+    """e2e medicine r4: missed by escalation, then 'मैंने अभी दवाई ले ली' -> brain's remember{kind:'dose_event'}:
+    /doses shows one 'taken' (late, via voice) in place of the missed row; a repeat within 10 min is logged once."""
+    client.post(f"{B}/users/amma/profile/medications", json=MED | {"times": ["08:00"]})
+    client.post(f"{B}/users/amma/remind-now", params={"med": "metformin", "retry_s": 0.05, "escalate_s": 0.1})
+    assert until(lambda: [d["status"] for d in client.get(f"{B}/users/amma/doses").json()] == ["missed"])
+
+    async def respond(self, turn, context, mode, verdict):
+        yield "बहुत अच्छा माँ, मैंने लिख लिया है।"
+        c = stubs.ToolCall(id=f"d{turn.ts}", name="remember", args={"fact": "amma took her medicine", "kind": "dose_event",
+                                                                    "taken": True, "medication": "Metformin"})
+        yield c
+        self.results.pop(c.id, None)
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        speak(ws)
+        frames(ws, idle)
+        ws.send_json({"type": "listen"})
+        speak(ws)
+        frames(ws, idle)
+    doses = client.get(f"{B}/users/amma/doses").json()
+    assert [(d["medication"], d["status"], d["late"], d["via"]) for d in doses] == [("Metformin", "taken", True, "voice")]
+    assert any(w[3] == "dose_event" and w[4]["status"] == "taken" and w[4]["late"] for w in client.app.state.v.engine.written)

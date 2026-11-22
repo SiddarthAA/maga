@@ -34,6 +34,8 @@ DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
 ONBOARD_LINE = {"accessibility": "screen", "voice_test": "test", "test_voice": "test"}
+LISTEN_IDLE_S = 12  # a tapped listen with no words for this long ends with idle (the app's own safety net is 12 s too)
+EOS_IDLE_S = 4      # after end_of_speech, a final should come within this; if not, idle
 WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (DECISIONS #31)
 MEDIA_TOOLS = {"play_youtube", "open_app", "media_control", "open_maps"}  # never re-open the mic after these: the room/video would be heard as her
 TOOK = re.compile(r"ले ली|ले लिया|ले ली है|खा ली|खा लिया|\b(le li|le liya|kha li|kha liya|took (it|my|the)|taken|have taken)\b")
@@ -253,6 +255,9 @@ class Session:
         self.lock = asyncio.Lock()
         self.idle: asyncio.Task | None = None
         self.mic_open = False                 # idle = drop her audio; opened by start, listen, barge_in or a window
+        self.listen_seq, self.heard_seq = 0, -1   # each mic opening is a listen; heard = it became a turn
+        self.listen_ids: dict[int, str | None] = {0: None}
+        self.listen_timer: asyncio.Task | None = None
         self.window: asyncio.Task | None = None
         self.media = False                    # this turn started media (YouTube, an app)
         self.last_screen: dict = {}           # the latest screen the app pushed (auto mode)
@@ -282,30 +287,54 @@ class Session:
     async def state(self, status: str):
         await self.send(type="state", status=status)
 
-    async def open_mic(self, window_ms: int | None = None):
-        """She tapped (start/listen/barge_in), or Maga asked her something (window_ms): accept audio again."""
+    async def open_mic(self, window_ms: int | None = None, lid: str | None = None):
+        """She tapped (start/listen/barge_in), or Maga asked her something (window_ms): accept audio again.
+        Each opening is a new listen (lid: the app's id for it, echoed on its 'listening' and 'idle')."""
         self.mic_open, self.last_voice = True, None
+        self.listen_seq += 1
+        self.listen_ids[self.listen_seq] = lid or f"l{self.listen_seq}"
+        self.listen_ids.pop(self.listen_seq - 20, None)
         if self.window:
             self.window.cancel()
             self.window = None
         if window_ms:
-            await self.send(type="state", status="listening", window_ms=window_ms)
+            await self.send(type="state", status="listening", window_ms=window_ms, listen=self.listen_ids[self.listen_seq])
             self.window = self.spawn(self.close_window(window_ms))
         else:
-            await self.state("listening")
+            await self.send(type="state", status="listening", listen=self.listen_ids[self.listen_seq])
+            self.arm_listen(LISTEN_IDLE_S)
+
+    def arm_listen(self, after_s: float):
+        """A listen that never becomes a turn (silence, noise, an empty final) still ends with idle."""
+        if self.listen_timer:
+            self.listen_timer.cancel()
+        seq = self.listen_seq
+
+        async def fire():
+            await asyncio.sleep(after_s)
+            if self.listen_seq == seq and self.mic_open and self.heard_seq != seq:
+                await self.go_idle(seq)
+        self.listen_timer = self.spawn(fire())
 
     async def close_window(self, window_ms: int):
+        seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         # the app starts its window when Maga's audio finishes playing, which is later than we finish sending it
         await asyncio.sleep(max(0.0, self.play_end - perf_counter()) + window_ms / 1000)
         if self.mic_open and self.last_voice is None:  # she said nothing: back to idle (if she is talking, the final closes it)
-            await self.go_idle()
+            await self.go_idle(seq)
 
-    async def go_idle(self):
-        self.mic_open = False
-        if self.window and self.window is not asyncio.current_task():
-            self.window.cancel()
-        self.window = None
-        await self.state("idle")
+    async def go_idle(self, seq: int | None = None):
+        """End of a turn or of Maga's own line. Turn-scoped: if she opened a newer listen meanwhile (seq is older),
+        that listen stays open; the idle still goes out, tagged with the old listen id so the app can ignore it."""
+        newer = seq is not None and seq != self.listen_seq
+        if not newer:
+            self.mic_open = False
+            if self.window and self.window is not asyncio.current_task():
+                self.window.cancel()
+            self.window = None
+            if self.listen_timer and self.listen_timer is not asyncio.current_task():
+                self.listen_timer.cancel()
+        await self.send(type="state", status="idle", listen=self.listen_ids.get(seq if seq is not None else self.listen_seq))
 
     def spawn(self, coro) -> asyncio.Task:
         t = asyncio.create_task(coro)
@@ -382,12 +411,13 @@ class Session:
             if self.mic_open:
                 self.eos_at = perf_counter()
                 self.audio.put_nowait(None)
+                self.arm_listen(EOS_IDLE_S)  # no words in that listen (silence, noise): idle soon
         elif t == "barge_in":  # she tapped while Maga was talking: stop and listen
             if self.turn_task and not self.turn_task.done():
                 self.turn_task.cancel()
             await self.open_mic()
         elif t == "listen":  # she tapped the button, or the wake word fired
-            await self.open_mic()
+            await self.open_mic(lid=msg.get("id"))
         elif t == "task_screen":  # the son watches a family task: keep the latest frame for GET /v1/tasks/{id}/screen
             from . import tasks
             tasks.put_screen(self.tenant, self.user, str(msg.get("task", "")), msg.get("jpeg") or "")
@@ -443,9 +473,12 @@ class Session:
                             if hasattr(self.v.engine, "prefetch"):  # warm her namespace while she's still talking
                                 self.v.engine.prefetch(self.tenant, self.user, tr.text)
                         await self.send(type="transcript", text=tr.text, final=False)
+                        if self.mic_open and not self.window:
+                            self.arm_listen(LISTEN_IDLE_S)  # she's talking: give the listen more time
                         continue
                     if not (tr.text or "").strip():
                         continue
+                    self.heard_seq = self.listen_seq  # this listen became a turn: its idle comes at the turn's end
                     self.ttfa_from = min(t for t in (self.last_voice, self.eos_at, perf_counter()) if t)
                     self.eos_at = self.last_voice = None
                     partial = False
@@ -479,6 +512,7 @@ class Session:
     async def remind(self, text: str, question: str, **card) -> bool | None:
         """Proactive: say it, then ask on the card and out loud (6 s voice window). True/False if she answered.
         card: extra confirm fields (kind='reminder', medication, user). A newer proactive ask replaces an older card."""
+        seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         if self.turn_task and not self.turn_task.done():
             if self.proactive:
                 self.turn_task.cancel()  # its card closes (confirm_done); the retry mustn't wait out its 60 s
@@ -497,7 +531,7 @@ class Session:
         await asyncio.wait({t})
         if self.turn_task is t:
             self.proactive = False
-            await self.go_idle()
+            await self.go_idle(seq)
         return t.result() if t.done() and not t.cancelled() and not t.exception() else None
 
     def proactive_start(self):
@@ -513,6 +547,7 @@ class Session:
 
     async def act(self, ack: str, call: ToolCall | None):
         """After she said yes to a proactive offer: say the short ack, then do it."""
+        seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         if self.turn_task and not self.turn_task.done():
             await asyncio.wait({self.turn_task})
 
@@ -523,7 +558,7 @@ class Session:
                 await self.tool(call)
         self.turn_task = asyncio.create_task(go())
         await asyncio.wait({self.turn_task})
-        await self.go_idle()
+        await self.go_idle(seq)
 
     def line(self, table: dict) -> str:
         """A fixed line in her language, addressing her the way the family set (settings.address, e.g. 'माँ')."""
@@ -535,6 +570,7 @@ class Session:
 
     async def family_task(self, stream):
         """A task the son asked for (brain.run_task): spoken and acted in her session like a turn, never over one."""
+        seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         if self.turn_task and not self.turn_task.done():
             await asyncio.wait({self.turn_task})
         self.proactive_start()
@@ -542,16 +578,17 @@ class Session:
         try:
             await self.turn_task
         finally:
-            await self.go_idle()
+            await self.go_idle(seq)
 
     async def announce(self, text: str):
         """One line from Maga outside a turn (a cancelled family task, ...): never over her, then idle."""
+        seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         if self.turn_task and not self.turn_task.done():
             await asyncio.wait({self.turn_task})
         self.proactive_start()
         self.turn_task = asyncio.create_task(self.say(text))
         await asyncio.wait({self.turn_task})
-        await self.go_idle()
+        await self.go_idle(seq)
 
     def fixed(self, key: str, fallback: str) -> str:
         try:
@@ -562,6 +599,7 @@ class Session:
 
     async def onboard(self, step: str):
         """Voice-guided onboarding: say the line for this permission step (brain.fixed_lines 'onboard_<step>')."""
+        seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         self.proactive_start()
         try:
             from brain import fixed_lines
@@ -576,7 +614,7 @@ class Session:
             await asyncio.wait({self.turn_task})
         self.turn_task = asyncio.create_task(self.say(text))
         await asyncio.wait({self.turn_task})
-        await self.go_idle()
+        await self.go_idle(seq)
 
     async def dose(self, a: dict) -> dict:
         """remember{kind:'dose_event', taken, medication?}: an open reminder for it is taken (one write), else a dose row."""
@@ -652,6 +690,7 @@ class Session:
             return ContextPack()
 
     async def turn(self, tr):
+        seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
                     native=tr.text, lang=self.speak_lang, ts=time.time(), speaker=self.voice)
         self.history.append(f"{self.user}: {turn.text}")
@@ -692,7 +731,7 @@ class Session:
         if self.expects_reply(verdict) and not self.media:
             await self.open_mic(WINDOW_MS)
         else:
-            await self.go_idle()
+            await self.go_idle(seq)
 
     def expects_reply(self, verdict: Verdict) -> bool:
         """Did Maga just ask her something? The brain's flag if it has one, else: the emergency questions."""
@@ -846,6 +885,7 @@ class Session:
     # --- guardian ------------------------------------------------------------
 
     async def on_notification(self, n: dict):
+        seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         text = f"{n.get('title', '')}: {n.get('text', '')}".strip(": ")
         app = str(n.get("app", ""))
         if own_echo(n):
@@ -879,4 +919,4 @@ class Session:
         self.turn_task = asyncio.create_task(self.say(self.line(SCAM_WARNING)))
         await asyncio.wait({self.turn_task})
         self.touch()
-        await self.go_idle()
+        await self.go_idle(seq)
