@@ -36,7 +36,10 @@ export default function SettingsPage() {
     const ok = await api(`/users/${parent.id}/settings`, "PATCH", patch);
     if (patch.mode) await api(`/users/${parent.id}`, "PATCH", { mode: patch.mode });
     setSaved(ok ? `Saved: ${what}` : "Couldn't save. Check that the backend is running.");
+    return !!ok;
   };
+  const [modeMsg, setModeMsg] = useState<"" | "saved" | "error">("");
+  const setMode = async (m: "instruct" | "auto") => { setModeMsg(""); setModeMsg((await save({ mode: m }, m === "auto" ? "do it for them" : "show where to tap")) ? "saved" : "error"); };
   const name = parent?.name ?? "";
   const p = parent ? pronoun(parent, s ?? undefined) : null;
   const apps = [...new Set([...Object.keys(APPS), ...(s?.allowed_apps ?? [])])];
@@ -74,9 +77,14 @@ export default function SettingsPage() {
 
         <Section title="What Maga may open" note={`${name} can always say 'तुम ही कर दो' to hand Maga one task.`}>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="choice"><input type="radio" name="mode" checked={mode === "instruct"} onChange={() => save({ mode: "instruct" }, "show where to tap")} /><span className="block font-medium">Show {p.him} where to tap</span><span className="text-[15px] text-muted-foreground">Maga points, {name} taps.</span></label>
-            <label className="choice"><input type="radio" name="mode" checked={mode === "auto"} onChange={() => save({ mode: "auto" }, "do it for them")} /><span className="block font-medium">Do it for {p.him}</span><span className="text-[15px] text-muted-foreground">Maga taps, and always asks before paying.</span></label>
+            <label className="choice"><input type="radio" name="mode" checked={mode === "instruct"} onChange={() => setMode("instruct")} /><span className="block font-medium">Show {p.him} where to tap</span><span className="text-[15px] text-muted-foreground">Maga points, {name} taps.</span></label>
+            <label className="choice"><input type="radio" name="mode" checked={mode === "auto"} onChange={() => setMode("auto")} /><span className="block font-medium">Do it for {p.him}</span><span className="text-[15px] text-muted-foreground">Maga taps for {p.him}, and always asks before paying.</span></label>
           </div>
+          <p className="mt-2 flex flex-wrap items-center gap-x-3 text-[13px] text-muted-foreground" aria-live="polite">
+            Rides and tasks you send always run for {p.him}.
+            {modeMsg === "saved" && <span className="inline-flex items-center gap-1 font-medium text-good"><Check className="size-3.5" aria-hidden />Saved</span>}
+            {modeMsg === "error" && <span className="font-medium text-bad">Couldn&apos;t save. Try again.</span>}
+          </p>
           <ul className="mt-6 grid gap-x-8 sm:grid-cols-2">{apps.map((pkg) => {
             const on = (s.allowed_apps ?? []).includes(pkg);
             const label = APPS[pkg] ?? "Another app";

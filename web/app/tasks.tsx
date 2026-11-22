@@ -2,11 +2,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Car, Check, LoaderCircle, Pill, PlayCircle, ShoppingBasket, Square } from "lucide-react";
 import {
-  answerTask, cancelTask, clock, getTask, pronoun, TENANT, listTasks, LIVE, normOnboarding, api, useParents,
+  answerTask, askedBy, cancelTask, clock, getTask, pronoun, TENANT, tripOf, WATCH, listTasks, LIVE, normOnboarding, api, useParents,
   type OnboardStep, type Parent, type Task,
 } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { Chip } from "./ui";
+import { TripCard } from "@/components/trip";
 
 const EXPERT = {
   ride: { icon: Car, label: "Book a ride", yes: "Book it", no: "Not now" },
@@ -30,7 +31,7 @@ export const guess = (t: string): Expert | null =>
 
 const STATE_WORDS: Record<Task["state"], [string, "ok" | "check" | "alert" | "quiet"]> = {
   queued: ["Sending to her phone", "quiet"], running: ["Working on her phone", "check"], needs_approval: ["Waiting for your OK", "check"],
-  done: ["Done", "ok"], declined: ["You said no", "quiet"], failed: ["Didn't work", "alert"], offline: ["Her phone is offline", "alert"], cancelled: ["Stopped", "quiet"],
+  done: ["Done", "ok"], booked: ["Booked", "ok"], ride_cancelled: ["Ride cancelled", "quiet"], declined: ["You said not now", "quiet"], failed: ["Didn't work", "alert"], offline: ["Her phone is offline", "alert"], cancelled: ["Stopped", "quiet"],
 };
 /** A finished task's result in plain words: a ride reads as a sentence, anything else as labelled parts. */
 /** Brain's step and question text, made calm: no empty 'About .', no doubled words ('Clear text Clear text'), no raw '(failed)'. */
@@ -57,7 +58,7 @@ function approvalLine(a: Task["approval"]): string {
 const resultText = (r: unknown): string => {
   if (r && typeof r === "object" && !Array.isArray(r)) {
     const o = r as Record<string, unknown>;
-    if (o.trip || o.plate || o.eta) return [o.trip && `Booked: ${o.trip}.`, o.plate && `Car ${o.plate}`, o.eta && `arriving in ${o.eta}`, o.fare && `fare ${o.fare}`].filter(Boolean).join(", ").replace(/\.,/, ".") + ".";
+    if ((o.trip && typeof o.trip !== "object") || o.plate || o.eta) return [o.trip && `Booked: ${o.trip}.`, o.plate && `Car ${o.plate}`, o.eta && `arriving in ${o.eta}`, o.fare && `fare ${o.fare}`].filter(Boolean).join(", ").replace(/\.,/, ".") + ".";
     if (o.total || o.items) return [`Ordered${o.app ? ` on ${o.app}` : ""}`, o.total && `total ${o.total}`, o.eta && `arriving in ${o.eta}`].filter(Boolean).join(", ") + ".";
   }
   return plain(r);
@@ -122,8 +123,8 @@ function LiveScreen({ id, name, live }: { id: string; name: string; live: boolea
 /** The end of a task in one plain sentence. */
 function ending(t: Task, name: string): [string, "ok" | "quiet" | "alert"] | null {
   switch (t.state) {
-    case "done": return [resultText(t.result) || `Done. Maga told ${name}.`, "ok"];
-    case "declined": return [`You said no, so Maga stopped and told ${name} kindly.`, "quiet"];
+    case "done": return tripOf(t) ? null : [resultText(t.result) || `Done. Maga told ${name}.`, "ok"];
+    case "declined": return [`You said not now, so Maga stopped and told ${name} kindly.`, "quiet"];
     case "cancelled": return [`Stopped. Maga told ${name}.`, "quiet"];
     case "offline": return [`${name}'s phone isn't connected right now, so nothing was sent.`, "alert"];
     case "failed": return [`${tidy(t.error || "It got stuck on her phone").text}. Nothing was booked or paid.`, "alert"];
@@ -141,7 +142,7 @@ function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled
     const x = await getTask(id);
     if (!x) { setLost(true); return; }
     setT(x);
-    if (!LIVE.includes(x.state) && !settled.current) { settled.current = true; onSettled(); }
+    if (!WATCH.includes(x.state) && !settled.current) { settled.current = true; onSettled(); }
   };
   useEffect(() => {
     load();
@@ -180,6 +181,7 @@ function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled
           {end && <p className={cn("mt-5 text-[16px]", end[1] === "ok" ? "text-good" : end[1] === "alert" ? "text-bad" : "text-foreground")}>{end[0]}</p>}
         </div>
       </div>
+      {(t.state === "booked" || t.state === "ride_cancelled" || (t.state === "done" && tripOf(t))) && <div className="mt-6"><TripCard t={t} name={name} onChanged={() => { settled.current = false; load(); }} /></div>}
       {t.state === "needs_approval" && <div className="mt-6"><Approval t={t} name={name} onAnswered={load} /></div>}
     </section>
   );
@@ -312,3 +314,46 @@ export function OnboardingTicks({ p, hideWhenDone }: { p: Parent; hideWhenDone?:
   );
 }
 
+
+/** Her recent tasks (the son's and her own voice rides), newest first; one in flight or booked opens as the live card. */
+export function RecentTasks({ p }: { p: Parent }) {
+  const [list, setList] = useState<Task[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    let first = true;
+    const load = () => listTasks(p.id, 8).then((l) => {
+      setList(l);
+      const watch = l?.find((t) => WATCH.includes(t.state));
+      if (first && watch) setOpen(watch.id);
+      first = false;
+    });
+    load();
+    const timer = setInterval(load, 4000);
+    return () => clearInterval(timer);
+  }, [p.id]);
+  if (!list?.length) return null;
+  return (
+    <section className="mt-10" aria-labelledby={`tasks-${p.id}`}>
+      <h2 id={`tasks-${p.id}`} className="font-display text-[28px]">Rides and tasks</h2>
+      <ul className="mt-2 divide-y divide-border">
+        {list.slice(0, 6).map((t) => {
+          const Icon = EXPERT[t.expert as Expert]?.icon ?? Check;
+          const [words, tone] = STATE_WORDS[t.state] ?? ["", "quiet"];
+          const when = t.created ?? t.steps[0]?.ts;
+          return (
+            <li key={t.id}>
+              <button onClick={() => setOpen(open === t.id ? null : t.id)} aria-expanded={open === t.id} className="flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-card">
+                <span className="tnum w-[68px] shrink-0 text-[14px] text-muted-foreground">{when ? clock(when) : ""}</span>
+                <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 flex-1 truncate text-[15px]">{t.request}</span>
+                <span className="hidden shrink-0 text-[13px] text-muted-foreground sm:inline">{askedBy(t, p)}</span>
+                <Chip tone={tone}>{words}</Chip>
+              </button>
+              {open === t.id && <div className="px-2 pb-4"><TaskCard key={t.id} id={t.id} name={p.name} onSettled={() => {}} /></div>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

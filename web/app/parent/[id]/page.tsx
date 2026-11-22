@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api, clock, clockOf, dueOf, istNow, loadBrief, loadDay, loadTraces, pronoun, slots, useParents, type Brief, type Day, type Dose, type Trace } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { DayPath, DidRow, late, MedRing, rowsOf, sentence } from "../../day";
+import { RecentTasks } from "../../tasks";
 
 const dayIdx = (ts: number) => Math.floor((ts + 5.5 * 3600) / 86400);
 
@@ -118,6 +119,8 @@ function ParentPage() {
           : <ul className="mt-2 divide-y divide-border">{rows.map((r) => <DidRow key={r.ts + r.title} r={r} name={parent.name} />)}</ul>}
         <Link href="/conversations" className="mt-2 inline-block px-2 text-[14px] text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground">See earlier conversations</Link>
       </section>
+
+      <RecentTasks p={parent} />
 
       <p className="mt-10 border-t border-border pt-6 text-[15px] text-muted-foreground">
         Want something done for {parent.name}?{" "}

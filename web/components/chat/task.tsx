@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, LoaderCircle, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { answerTask, cancelTask, getTask, LIVE, type Task } from "@/lib/maga";
+import { answerTask, cancelTask, getTask, LIVE, tripOf, WATCH, type Task } from "@/lib/maga";
+import { TripCard } from "@/components/trip";
 import { cn } from "@/lib/utils";
 
 /** Brain's text made calm: no empty 'About .', no raw '(failed)'. */
@@ -23,7 +24,7 @@ const resultText = (r: unknown): string => {
   if (typeof r === "string") return tidy(r);
   if (r && typeof r === "object") {
     const o = r as Record<string, unknown>;
-    if (o.trip || o.plate || o.eta) return ["Booked", o.trip && `: ${o.trip}`, o.plate && `, car ${o.plate}`, o.eta && `, arriving in ${o.eta}`].filter(Boolean).join("") + ".";
+    if ((o.trip && typeof o.trip !== "object") || o.plate || o.eta) return ["Booked", o.trip && `: ${o.trip}`, o.plate && `, car ${o.plate}`, o.eta && `, arriving in ${o.eta}`].filter(Boolean).join("") + ".";
     if (o.total) return `Ordered, total ${o.total}.`;
   }
   return "";
@@ -32,7 +33,7 @@ const resultText = (r: unknown): string => {
 /** Each end state as one plain sentence. */
 function ending(t: Task, name: string): [string, "ok" | "quiet" | "bad"] | null {
   switch (t.state) {
-    case "done": return [resultText(t.result) || `Done. Maga told ${name}.`, "ok"];
+    case "done": return tripOf(t) ? null : [resultText(t.result) || `Done. Maga told ${name}.`, "ok"];
     case "declined": return [`You said not now, so Maga stopped and told ${name} kindly.`, "quiet"];
     case "cancelled": return [`Stopped. Maga told ${name}.`, "quiet"];
     case "offline": return [`${name}'s phone isn't connected right now, so nothing was sent. Try again when her Maga app is open.`, "quiet"];
@@ -79,7 +80,7 @@ export function ChatTask({ id, name }: { id: string; name: string }) {
     const x = await getTask(id);
     if (!x) { setLost(true); return; }
     setT(x);
-    if (!LIVE.includes(x.state)) done.current = true;
+    done.current = !WATCH.includes(x.state); // a booked ride keeps updating: the OTP arrives, or it gets cancelled
   };
   useEffect(() => {
     load(); // eslint-disable-line react-hooks/set-state-in-effect -- polling a live task is the point
@@ -123,6 +124,7 @@ export function ChatTask({ id, name }: { id: string; name: string }) {
           {end && <p className={cn("mt-2 text-[14px]", end[1] === "ok" ? "text-good" : end[1] === "bad" ? "text-bad" : "text-foreground")}>{end[0]}</p>}
         </div>
       </div>
+      {(t.state === "booked" || t.state === "ride_cancelled" || (t.state === "done" && tripOf(t))) && <div className="mt-3"><TripCard t={t} name={name} onChanged={() => { done.current = false; load(); }} /></div>}
       {t.state === "needs_approval" && (
         <div role="alert" className="mt-3 rounded-xl border border-primary/50 bg-background p-3 shadow-glow">
           <p className="text-[15px] font-medium leading-snug">{question(t)}</p>

@@ -142,12 +142,27 @@ export const WHY: Record<string, string> = {
 export const loadTraces = (user: string, limit = 50) => api<Trace[]>(`/users/${user}/context-traces?limit=${limit}`);
 
 /** Family tasks (contracts 'Family tasks'): the son asks, Maga does it on her phone, he approves Book/Pay. */
-export type TaskState = "queued" | "running" | "needs_approval" | "done" | "declined" | "failed" | "offline" | "cancelled";
+export type TaskState = "queued" | "running" | "needs_approval" | "done" | "booked" | "ride_cancelled" | "declined" | "failed" | "offline" | "cancelled";
 export type Task = {
-  id: string; user: string; expert: string; request: string; state: TaskState; ts?: number; created?: number;
+  id: string; user: string; expert: string; request: string; state: TaskState; ts?: number; created?: number; asker?: string;
   steps: { ts: number; text: string }[]; approval?: { question: string; detail?: string; fare?: string | number }; result?: unknown; error?: string;
 };
 export const LIVE: TaskState[] = ["queued", "running", "needs_approval"];
+/** States worth polling: live ones, plus a booked ride (its OTP arrives later, and it can still be cancelled). */
+export const WATCH: TaskState[] = [...LIVE, "booked"];
+/** A booked ride's trip (contracts 'Ride lifecycle'): read from Uber's screen after Request. */
+export type Trip = { vehicle?: string; place?: string; fare?: string | number; driver?: string; plate?: string; otp?: string | number; eta?: string };
+export const tripOf = (t: Task): Trip | null => { const r = t.result as { trip?: Trip } | null; return r && typeof r === "object" && r.trip && typeof r.trip === "object" ? r.trip : null; };
+export const cancelRide = (id: string) => api(`/v1/tasks/${encodeURIComponent(id)}/cancel_ride`, "POST", {});
+/** "Amma asked" for rides she booked by voice, "You asked" for the son's. */
+export const askedBy = (t: Task, p?: Parent) => (t.asker && p && t.asker === p.id ? `${p.name} asked` : t.asker && t.asker !== "siddarth" && t.asker === t.user ? "She asked" : "You asked");
+/** A place without geocode tail: 'Sri Venkateswara Temple, 15th Cross, Malleswaram, Bengaluru 560003, India' -> 'Sri Venkateswara Temple, Malleswaram'. */
+export function placeName(p?: string) {
+  if (!p) return "";
+  const parts = p.split(",").map((x) => x.trim()).filter((x) => x && !/^(india|karnataka|\d{6}|.*\b\d{6}\b.*)$/i.test(x) && !/\b(bengaluru|bangalore)\b/i.test(x));
+  const area = parts.slice(1).find((x) => !/\d|cross|main|road|rd\b|street|st\b|block|stage|phase|layout/i.test(x));
+  return [parts[0], area].filter(Boolean).join(", ");
+}
 export const getTask = (id: string) => api<Task>(`/v1/tasks/${encodeURIComponent(id)}`);
 export const cancelTask = (id: string) => api(`/v1/tasks/${encodeURIComponent(id)}/cancel`, "POST", {});
 export const answerTask = (id: string, approved: boolean) => api(`/v1/tasks/${encodeURIComponent(id)}/approve`, "POST", { approved });
