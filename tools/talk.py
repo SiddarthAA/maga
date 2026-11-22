@@ -37,13 +37,14 @@ async def main():
     url = f"ws://{a.host}/v1/session?tenant={a.tenant}&user={a.user}"
     ready = asyncio.Event()  # Maga finished her turn (idle) or is waiting for an answer (confirm / listen window)
     audio = 0
+    said = ""  # `say` frames repeat the whole reply so far: print only what's new
 
     async with websockets.connect(url, max_size=None) as ws:
         await ws.send(json.dumps({"type": "start", "mode": a.mode, "lang": a.lang}))
         print(f"connected to {url} as {a.user} ({a.lang}). Type a line and press Enter; Ctrl-D to quit.", flush=True)
 
         async def recv():
-            nonlocal audio
+            nonlocal audio, said
             async for raw in ws:
                 if isinstance(raw, bytes):
                     audio += len(raw)
@@ -51,12 +52,17 @@ async def main():
                 m = json.loads(raw)
                 t = m.get("type")
                 if t == "say":
-                    show("Maga:", m.get("text", ""))
+                    s = m.get("text", "")
+                    new = s[len(said):].strip() if said and s.startswith(said) else s
+                    said = s
+                    if new:
+                        show("Maga:", new)
                 elif t == "transcript" and m.get("final"):
                     show("you:", m.get("text", ""))
                 elif t == "state":
                     s = m.get("status")
                     if s == "idle" or (s == "listening" and m.get("window_ms")):
+                        said = ""
                         if audio:
                             show("(audio)", f"{audio // 32} ms of speech")
                             audio = 0

@@ -33,7 +33,7 @@ Copy the template: `cp .env.example .env`. **Every variable is listed and commen
 
 | Key | What needs it | Without it |
 |---|---|---|
-| `OPENAI_API_KEY` | **The real product.** Brain (gpt-5.4-mini fast, gpt-5.5 strong), guard LLM check, memory fact extraction, experts (`ask`, `draft`), Hindi to English translation, the son's chat answers | mock brain; experts and the son's chat return errors; the guard keeps only its rules |
+| `OPENAI_API_KEY` | **The real product.** Brain (gpt-5.4-mini fast, gpt-5.5 strong), guard LLM check, memory fact extraction, experts (`ask`, `draft`), Hindi to English translation, the son's chat answers | mock brain; expert asks fail (HTTP 500) and the son's chat gives only a fallback answer; the guard keeps only its rules |
 | `SARVAM_API_KEY` | Hindi/Kannada speech-to-text (Saaras) and, with `TTS_PROVIDER=sarvam` (default), Maga's voice (Bulbul) | mock STT/TTS (text turns via `tools/talk.py` still work) |
 | `ELEVENLABS_API_KEY` | Maga's voice when `TTS_PROVIDER=elevenlabs` (our demo voice) | use `TTS_PROVIDER=sarvam` |
 | AWS credentials in `~/.aws` | optional: `LLM_PROVIDER=bedrock`, `TTS_PROVIDER=aws` (Polly), TTS fallback | not used by default |
