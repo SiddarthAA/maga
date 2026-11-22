@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, MessageCircle, Music, Phone, Pill, ShieldAlert, TriangleAlert, X } from "lucide-react";
 import { api, clock, clockOf, dayStatus, hhmm, isScam, istNow, loadDay, pronoun, slots, useParents, type Alert, type Day, type Memory, type Parent, type Slot } from "@/lib/maga";
 import { cn } from "@/lib/utils";
@@ -34,13 +34,22 @@ function marks(day: Day, s: Slot[]): Mark[] {
 const late = (x: Slot) => x.status === "taken" && !!x.ts && minOf(x.ts) - hhmm(x.time) > 60;
 // When markers are close in time, show the one that matters most, with a count.
 const PRIORITY: Mark["kind"][] = ["missed", "scam", "unmarked", "taken", "due", "call", "music", "talk"];
-function cluster(ms: Mark[], gap: number): Mark[][] {
+function cluster(ms: Mark[], width: number): Mark[][] {
+  // by on-screen distance, not minutes: near the horizon the arc is nearly vertical, so an hour can be a few pixels
+  const px = (m: Mark) => { const p = at(m.min); return [(p.x / W) * width, (p.y / H) * (width * H / W)]; };
   const groups: Mark[][] = [];
   [...ms].sort((a, b) => a.min - b.min).forEach((m) => {
     const g = groups.at(-1);
-    if (g && m.min - g[0].min < gap) g.push(m); else groups.push([m]);
+    const [x1, y1] = g ? px(g[0]) : [0, 0], [x2, y2] = px(m);
+    if (g && Math.hypot(x2 - x1, y2 - y1) < 34) g.push(m); else groups.push([m]);
   });
-  return groups.map((g) => [...g].sort((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind)));
+  const lead = (g: Mark[]) => [...g].sort((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind));
+  // a group is drawn at its most important marker, so merge neighbours whose drawn markers would still touch
+  for (let i = 1; i < groups.length; i++) {
+    const [x1, y1] = px(lead(groups[i - 1])[0]), [x2, y2] = px(lead(groups[i])[0]);
+    if (Math.hypot(x2 - x1, y2 - y1) < 34) { groups[i - 1].push(...groups.splice(i, 1)[0]); i = 0; }
+  }
+  return groups.map(lead);
 }
 
 const MARK_STYLE: Record<Mark["kind"], string> = {
@@ -54,16 +63,17 @@ function DayArc({ day, s }: { day: Day; s: Slot[] }) {
   const now = istNow().minutes;
   const n = at(now);
   const ms = marks(day, s);
-  // ~32 px of arc per marker: on a phone that's well over an hour, so close markers merge into one with a count
+  // markers closer than one marker's width merge into one with a count (on a phone that's often an hour or more)
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!box.current) return;
+    setWidth(box.current.getBoundingClientRect().width || 800); // before the first paint, so phones never flash the crowded version
     const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width || 800));
     ro.observe(box.current);
     return () => ro.disconnect();
   }, []);
-  const groups = cluster(ms, Math.max(20, 34000 / width));
+  const groups = cluster(ms, width);
   return (
     <div ref={box} className="relative w-full" style={{ aspectRatio: `${W} / ${H}` }}>
       <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 size-full overflow-visible" aria-hidden>
@@ -79,7 +89,7 @@ function DayArc({ day, s }: { day: Day; s: Slot[] }) {
         {groups.map((g, i) => {
           const m = g[0], p = at(m.min), Icon = MARK_ICON[m.kind];
           return (
-            <li key={i} title={g.map((x) => x.label).join("\n")} className={cn("arc-marker absolute grid size-7 place-items-center rounded-full sm:size-8", MARK_STYLE[m.kind])} style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, ["--i" as string]: i }}>
+            <li key={i} title={g.map((x) => x.label).join("\n")} className={cn("arc-marker absolute z-10 grid size-7 place-items-center rounded-full sm:size-8", MARK_STYLE[m.kind])} style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, ["--i" as string]: i }}>
               <Icon className="size-4" strokeWidth={2} aria-hidden />
               {g.length > 1 && <span aria-hidden className="tnum absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-foreground px-1 text-[10px] font-semibold leading-none text-background">+{g.length - 1}</span>}
               <span className="sr-only">{g.map((x) => x.label).join(". ")}</span>
