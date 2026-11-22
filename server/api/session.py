@@ -263,6 +263,7 @@ class Session:
         self.last_screen: dict = {}           # the latest screen the app pushed (auto mode)
         self.proactive = False                # turn_task is Maga's own ask (a reminder or nudge), not her turn
         self.proactive_from: float | None = None
+        self.experts_logged = 0               # brain.expert_answers already copied to the activity log
         self.confirm_via = ""                 # how she answered the last proactive card: card | overlay | voice
         self.home_lang = self.lang if self.lang != "auto" else "hi-IN"  # her profile language: Maga's own lines
         self.sit = SITUATIONS.setdefault((tenant, user), Situation())
@@ -629,6 +630,19 @@ class Session:
         logged = await proactive.record_dose(self.v, self.tenant, self.user, med, slot_, "taken" if taken else "missed", "voice")
         return {"medication": med["name"], "status": "taken" if taken else "missed", "slot": slot_, "logged": logged}
 
+    def log_expert_uses(self):
+        """Experts the brain asked during her turns (brain.expert_answers) -> the activity log behind /v1/experts/{name}/uses."""
+        if not callable(f := getattr(self.v.brain, "expert_answers", None)):
+            return
+        try:
+            done = f(self.id)
+        except Exception:
+            return
+        from . import family
+        for e in done[self.experts_logged:]:
+            family.log_expert_use(self.tenant, self.user, e.get("expert") or "", e.get("question", ""), "parent")
+        self.experts_logged = len(done)
+
     def busy(self) -> bool:
         return bool(self.turn_task and not self.turn_task.done()) or bool(self.pending)
 
@@ -725,6 +739,7 @@ class Session:
             await self.say(self.line(SORRY))
         finally:
             self.replied = True  # turn over (or cancelled): a late ack would talk after her answer
+            self.log_expert_uses()
             self.ttfa_from = None  # a turn with no audio must not leave its clock for the next proactive line
             self.sit.turns.append((turn.text, self.said))
         self.touch()

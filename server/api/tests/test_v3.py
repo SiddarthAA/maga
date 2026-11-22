@@ -1,0 +1,57 @@
+import sys
+import time
+from types import SimpleNamespace
+
+from api import family, stubs, store
+from api.tests.test_session import frames, idle, speak
+
+B = "/v1/tenants/maga"
+
+
+def test_memory_graph(client, monkeypatch):
+    assert client.get(f"{B}/users/amma/memory/graph").status_code == 503
+    g = {"nodes": [{"id": "amma", "label": "Amma", "kind": "person", "scope": "personal", "facts": []}], "edges": [],
+         "center": "amma", "stats": {"facts": 0}, "fact_nodes": {}}
+    monkeypatch.setattr(stubs.StubEngine, "graph", lambda self, t, u: g, raising=False)
+    assert client.get(f"{B}/users/amma/memory/graph").json() == g
+
+
+def test_son_asks_about_her(client, monkeypatch):
+    got = {}
+
+    async def llm(name, pronouns, question, notes, today):
+        got.update(name=name, question=question, today=today)
+        return "Amma took her Amlodipine at today at 8:05 AM."
+    monkeypatch.setattr(family, "llm_ask", llm)
+    monkeypatch.setitem(client.app.state.v.real, "brain", True)
+    monkeypatch.setattr(stubs.StubEngine, "traces", lambda self, t, u, limit=20:
+                        [{"id": 42, "items": [{"id": "personal:3"}, {"id": "household:7"}]}], raising=False)
+    store.insert("doses", tenant="maga", user="amma", medication="Amlodipine", status="taken", slot="morning", ts=time.time())
+    r = client.post(f"{B}/users/amma/ask", json={"question": "Did Amma take her BP tablet?", "asker": "ravi"}).json()
+    assert r == {"answer": "Amma took her Amlodipine at 8:05 AM.", "trace_id": 42, "sources": ["personal:3", "household:7"]}
+    assert got["name"] == "Amma" and got["today"]["doses"][0].startswith("Amlodipine (morning): taken")
+    assert store.rows("select text from activity where kind='family_ask'")[0]["text"] == "ravi: Did Amma take her BP tablet?"
+    assert client.post(f"{B}/users/amma/ask", json={"question": ""}).status_code == 422
+
+
+def test_expert_uses(client, monkeypatch):
+    assert client.get("/v1/experts/health/uses").json() == []
+    monkeypatch.setitem(sys.modules, "experts", SimpleNamespace(ask=lambda n, q, tenant=None, user=None: {"answer": "ok"}))
+    client.post("/v1/experts/health/ask", json={"question": "Is Metformin taken after food?", "tenant": "maga", "user": "amma"})
+    monkeypatch.setattr(stubs.StubBrain, "expert_answers", lambda self, s: [
+        {"ts": 1, "user": "amma", "expert": "health", "question": "मेटफॉर्मिन किस लिए है?", "answer": "x", "citations": []}],
+        raising=False)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        speak(ws)
+        frames(ws, idle)
+        ws.send_json({"type": "listen"})
+        speak(ws)
+        frames(ws, idle)  # the same answer isn't logged twice
+    uses = client.get("/v1/experts/health/uses", params={"tenant": "maga", "user": "amma"}).json()
+    assert [(u["question"], u["origin"]) for u in uses] == [("मेटफॉर्मिन किस लिए है?", "parent"),
+                                                            ("Is Metformin taken after food?", "family")]
+    assert uses[0]["ts"] >= uses[1]["ts"]
+    assert client.get("/v1/experts/finance/uses").json() == []
+    assert len(client.get("/v1/experts/health/uses", params={"limit": 1}).json()) == 1

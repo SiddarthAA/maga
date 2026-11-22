@@ -150,6 +150,8 @@ async def run(v, s, tid: str):
             update(tid, state="failed", error="Maga can't do this kind of task yet.")
             return
         task = {"id": tid, "expert": t["expert"], "request": t["request"], "asker": t["asker"]}
+        from . import family
+        family.log_expert_use(t["tenant"], t["user"], t["expert"], t["request"], "family")
         declined = []
 
         async def ask_family(question: str, detail: dict | None = None) -> bool:

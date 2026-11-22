@@ -762,6 +762,34 @@ async def translate(body: TranslateIn):
     return {"texts": await family.translate([t[:2000] for t in body.texts])}
 
 
+# --- son's app v3: memory graph, ask about her, expert uses (contracts, end of file) ---------------
+
+@app.get("/v1/tenants/{tenant}/users/{user}/memory/graph")
+async def memory_graph(tenant: str, user: str):
+    get_user(tenant, user)
+    f = getattr(app.state.v.engine, "graph", None)
+    if not callable(f):
+        raise HTTPException(503, "the context engine can't draw the memory graph yet")
+    r = await asyncio.to_thread(f, tenant, user) if not inspect.iscoroutinefunction(f) else await f(tenant, user)
+    return r
+
+
+class FamilyAskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    asker: str = ""
+
+
+@app.post("/v1/tenants/{tenant}/users/{user}/ask")
+async def ask_about(tenant: str, user: str, body: FamilyAskIn):
+    get_user(tenant, user)
+    return await family.ask(app.state.v, tenant, user, body.question, body.asker)
+
+
+@app.get("/v1/experts/{name}/uses")
+def expert_uses(name: str, tenant: str | None = None, user: str | None = None, limit: int = 20):
+    return family.expert_uses(name, tenant, user, max(1, min(limit, 200)))
+
+
 # --- context X-ray: what the engine fetched for each turn (round 6) -------------------------
 
 @app.get("/v1/tenants/{tenant}/users/{user}/context-traces")
@@ -906,6 +934,7 @@ async def expert_ask(name: str, q: AskIn):
             r = await asyncio.to_thread(ask, name, q.question, **kw)
     except (KeyError, FileNotFoundError):
         raise HTTPException(404, f"no expert {name!r}")
+    family.log_expert_use(q.tenant or "", q.user or "", name, q.question, "family")  # the son's view
     if isinstance(r, dict):
         return r
     return {"answer": getattr(r, "answer", str(r)), "citations": getattr(r, "citations", [])}

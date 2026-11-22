@@ -230,3 +230,78 @@ async def translate(texts: list[str]) -> list[str]:
                 for i in todo[s]:
                     out[i] = e
     return out
+
+
+# --- v3: the son asks about his parent, and who used which expert ---------------------------------
+
+ASK_SYS = ("You answer a grown-up son's question about his elderly parent, for the family app. Use ONLY the memory notes and "
+           "today's log given; never invent. Answer in 1-3 plain English sentences, calling the parent by name with the "
+           "pronouns given, and times in IST as written ('7:05 AM', 'yesterday at 11:40 AM'). If the answer isn't there, "
+           "say plainly that Maga doesn't know that yet. No medical advice; no app, package or severity words.")
+
+
+async def llm_ask(name: str, pronouns: str, question: str, notes: str, today: dict) -> str:
+    from brain import llm
+    fast, _ = llm.models()
+    msg = (f"Parent: {name} (pronouns {pronouns})\nQuestion from the son: {question}\n\nMemory notes:\n{notes or '(none)'}\n\n"
+           f"Today's log:\n{json.dumps(today, ensure_ascii=False)}")
+    text = ""
+    async for ev in llm.stream(fast, ASK_SYS, [{"role": "user", "content": [{"text": msg}]}], max_tokens=220):
+        text += ev if isinstance(ev, str) else ""
+    return text.strip()
+
+
+async def ask(v, tenant: str, user: str, question: str, asker: str = "") -> dict:
+    """The son's question: the engine's pack (traced, for 'What Maga looked at') + today's rows -> a short answer."""
+    import inspect
+    store.log_activity(tenant, user, "family_ask", f"{asker or 'family'}: {question}")
+    e = v.engine
+    kw = {"trace": True} if "trace" in inspect.signature(e.retrieve).parameters else {}
+    try:
+        pack = await e.retrieve(tenant, user, question, 800, **kw)
+    except Exception:
+        log.exception("ask: retrieve failed")
+        from core.contracts import ContextPack
+        pack = ContextPack()
+    trace_id, sources = None, [i.source for i in pack.items]
+    if callable(f := getattr(e, "traces", None)):
+        try:
+            t = (await asyncio.to_thread(f, tenant, user, 1) or [None])[0]
+            if t:
+                trace_id = t.get("id")
+                sources = [i.get("id") for i in t.get("items", []) if i.get("id") is not None] or sources
+        except Exception:
+            log.exception("ask: traces failed")
+    w = store.who(tenant, user)
+    answer = "Maga can't look that up right now. Please try again in a minute."
+    if v.real.get("brain"):
+        try:
+            text = await asyncio.wait_for(llm_ask(w["name"], f"{w['she'].lower()}/{w['him']}/{w['her']}", question,
+                                                  pack.render(), facts(v, tenant, user, midnight())), 8)
+            answer = re.sub(r"\bat today at\b", "at", text) or answer
+        except Exception as e_:
+            log.warning("ask LLM failed (%s)", type(e_).__name__)
+    return {"answer": answer, "trace_id": trace_id, "sources": sources}
+
+
+
+def log_expert_use(tenant: str, user: str, name: str, question: str, origin: str):
+    """One row per experts.ask call (her turns: 'parent'; the son's view and family tasks: 'family')."""
+    store.log_activity(tenant or "", user or "", "expert", json.dumps({"name": name, "question": question, "origin": origin},
+                                                                       ensure_ascii=False))
+
+
+def expert_uses(name: str, tenant: str | None, user: str | None, limit: int) -> list[dict]:
+    rows = store.rows("select tenant, user, text, ts from activity where kind='expert' order by ts desc")
+    out = []
+    for r in rows:
+        try:
+            d = json.loads(r["text"])
+        except ValueError:
+            continue
+        if d.get("name") != name or (tenant and r["tenant"] != tenant) or (user and r["user"] != user):
+            continue
+        out.append({"ts": r["ts"], "question": d.get("question", ""), "origin": d.get("origin", "parent")})
+        if len(out) >= limit:
+            break
+    return out
