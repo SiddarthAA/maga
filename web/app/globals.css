@@ -8,70 +8,73 @@
    sage for "all good", amber for "worth a look", soft red only for alerts. Light only.
    Primitives -> semantic tokens below; components use the semantic names only. */
 :root {
-  /* primitives (context/design/web-design-plan.md) */
-  --cotton: #faf7f1;
-  --paper: #ffffff;
-  --indigo-ink: #1f2547;
-  --muted-ink: #5d6280;
-  --marigold: #e39b2d;
-  --marigold-soft: #fbeed8;
-  --tulsi: #4e7b5b;
-  --tulsi-soft: #e8f0ea;
-  --sindoor: #b9402f;
-  --sindoor-soft: #f8e7e3;
-  --stone: #e6dfd3;
-  --stone-soft: #f2ede4;
+  /* v3 primitives (context/design/web-v3.md): white + apple green, forest ink */
+  --white: #ffffff;
+  --mint: #f7faf4;
+  --mint-2: #eef5e8;
+  --apple: #7cc242;
+  --apple-ink: #0f2418;
+  --forest: #1e3a2b;
+  --moss: #6b7b70;
+  --hairline: #e3ecdd;
+  --leaf: #4fa83a;
+  --amber: #f2a93b;
+  --tomato: #e5533d;
 
-  /* semantic (shadcn names) */
-  --background: var(--cotton);
-  --foreground: var(--indigo-ink);
-  --card: var(--paper);
-  --card-foreground: var(--indigo-ink);
-  --popover: var(--paper);
-  --popover-foreground: var(--indigo-ink);
-  --primary: var(--marigold);
-  --primary-foreground: var(--indigo-ink);
-  --secondary: var(--stone-soft);
-  --secondary-foreground: var(--indigo-ink);
-  --muted: var(--stone-soft);
-  --muted-foreground: var(--muted-ink);
-  --accent: var(--stone-soft);
-  --accent-foreground: var(--indigo-ink);
-  --destructive: var(--sindoor);
-  --border: var(--stone);
-  --input: #d6cdbd;
-  --ring: color-mix(in srgb, var(--marigold) 60%, transparent);
-  --chart-1: var(--marigold);
-  --chart-2: var(--stone);
-  --chart-3: var(--tulsi);
-  --chart-4: var(--muted-ink);
-  --chart-5: var(--sindoor);
-  --radius: 0.75rem; /* rows and inputs 12, panels 18, hero 28, chips full */
-  --sidebar: var(--cotton);
-  --sidebar-foreground: var(--indigo-ink);
-  --sidebar-primary: var(--indigo-ink);
-  --sidebar-primary-foreground: var(--paper);
-  --sidebar-accent: var(--stone-soft);
-  --sidebar-accent-foreground: var(--indigo-ink);
-  --sidebar-border: var(--stone);
-  --sidebar-ring: var(--marigold);
+  /* semantic (shadcn names): every page reads only these */
+  --background: var(--white);
+  --foreground: var(--forest);
+  --card: var(--mint);
+  --card-foreground: var(--forest);
+  --popover: var(--white);
+  --popover-foreground: var(--forest);
+  --primary: var(--apple);
+  --primary-foreground: var(--apple-ink); /* never white on green */
+  --secondary: var(--mint-2);
+  --secondary-foreground: var(--forest);
+  --muted: var(--mint-2);
+  --muted-foreground: var(--moss);
+  --accent: var(--mint-2);
+  --accent-foreground: var(--forest);
+  --destructive: var(--tomato);
+  --border: var(--hairline);
+  --input: #d5e2cc;
+  --ring: color-mix(in srgb, var(--apple) 60%, transparent);
+  --chart-1: var(--apple);
+  --chart-2: #cfdcc6;
+  --chart-3: var(--leaf);
+  --chart-4: var(--moss);
+  --chart-5: var(--tomato);
+  --radius: 0.875rem;
+  --sidebar: var(--white);
+  --sidebar-foreground: var(--forest);
+  --sidebar-primary: var(--apple);
+  --sidebar-primary-foreground: var(--apple-ink);
+  --sidebar-accent: var(--mint-2);
+  --sidebar-accent-foreground: var(--forest);
+  --sidebar-border: var(--hairline);
+  --sidebar-ring: var(--apple);
 
-  /* status */
-  --good: #3f6a4c; /* tulsi, darkened for AA text on its soft tint */
-  --good-dot: var(--tulsi);
-  --good-bg: var(--tulsi-soft);
-  --warn: #8a5a12;
-  --warn-bg: var(--marigold-soft);
-  --bad: var(--sindoor);
-  --bad-bg: var(--sindoor-soft);
-  --highlight: var(--marigold);
-  --highlight-bg: var(--marigold-soft);
-  --shadow-float: 0 12px 40px -12px rgba(31, 37, 71, 0.22);
+  /* status: dots/fills use the bright value, text uses the darker AA variant */
+  --ok: var(--leaf);
+  --warn-dot: var(--amber);
+  --alert: var(--tomato);
+  --good: #2f7a24;
+  --good-dot: var(--leaf);
+  --good-bg: #edf7e8;
+  --warn: #a15c07;
+  --warn-bg: #fdf3e2;
+  --bad: #c0392b;
+  --bad-bg: #fdecea;
+  --highlight: var(--amber);
+  --highlight-bg: #fdf3e2;
+  --glow: 0 0 0 1px #7cc24233, 0 8px 32px -8px #7cc24299;
+  --shadow-float: 0 12px 40px -12px rgba(30, 58, 43, 0.2);
 }
 
 @theme inline {
-  --font-heading: var(--font-newsreader), var(--font-mukta);
-  --font-sans: var(--font-instrument), var(--font-mukta);
+  --font-heading: var(--font-instrument-serif), var(--font-mukta);
+  --font-sans: var(--font-geist), var(--font-mukta);
   --font-mono: var(--font-geist-mono);
   --color-good: var(--good);
   --color-good-dot: var(--good-dot);
@@ -83,6 +86,10 @@
   --color-highlight: var(--highlight);
   --color-highlight-bg: var(--highlight-bg);
   --shadow-float: var(--shadow-float);
+  --color-ok: var(--ok);
+  --color-alert: var(--alert);
+  --color-warn-dot: var(--warn-dot);
+  --shadow-glow: var(--glow);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -131,7 +138,10 @@
 }
 
 /* Reusable pieces: radius by hierarchy, flat panels on cotton, shadows only on floating things */
-.font-display { font-family: var(--font-newsreader), var(--font-mukta), Georgia, serif; font-optical-sizing: auto; letter-spacing: -0.012em; }
+.font-display { font-family: var(--font-instrument-serif), var(--font-mukta), Georgia, serif; font-weight: 400 !important; letter-spacing: -0.01em; }
+.glow { box-shadow: var(--glow); }
+.hover-glow { transition: box-shadow 200ms, transform 200ms; }
+.hover-glow:hover { box-shadow: var(--glow); }
 .panel { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
 .hero { background: var(--card); border: 1px solid var(--border); border-radius: 28px; }
 .rows > * + * { border-top: 1px solid var(--border); }
