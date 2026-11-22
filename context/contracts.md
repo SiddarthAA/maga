@@ -178,3 +178,9 @@ Standard stage names: `stt_first_partial`, `stt_final`, `endpoint`, `guard`, `co
 - `POST /v1/translate {texts: [str], to: 'en'}` → `{texts: [str]}` in the same order. Hindi/Hinglish → plain English (brain.llm, fast model), cached in sqlite by sha1(text); text with no Devanagari comes back unchanged. Up to 40 texts per call.
 
 - **Turn-scoped listen (c310754, lead-approved):** the app may send `listen:{id}` with each listen; the server echoes `listen` on that listen's `listening` and `idle`. The app ignores an `idle` whose `listen` isn't its current one, so a late idle from an earlier turn never closes a newer mic. A listen with no words always ends with `idle` (12 s, or 4 s after end_of_speech with no transcript).
+
+## Son's app v3 data (context/design/web-v3.md, 2026-11-22)
+
+- `GET /v1/tenants/{t}/users/{u}/memory/graph` → `{nodes:[{id, label, kind, scope:'personal'|'household', facts:[{id, text, kind}]}], edges:[{src, dst, rel}], center: <node id of her>, stats:{facts, tokens, by_kind:{kind:n}, household, personal, growth:[{day:'YYYY-MM-DD', n}]}, fact_nodes:{<fact id>: [node ids]}}`. Nodes are the engine's entities (people, medicines, places, doctors, conditions, routines) plus her; `fact_nodes` maps every live fact id (the same ids as `/memory` and trace `items[].id`, e.g. `personal:12`, `household:18`) to the nodes it mentions, so the web lights up a trace's picked facts. Engine side: `engine.graph(tenant, user)` (context); HTTP: backend.
+- `POST /v1/tenants/{t}/users/{u}/ask {question, asker}` → `{answer, trace_id, sources:[fact ids]}`. The son asks about his parent; brain.llm answers in English from `engine.retrieve(..., trace=True)` + today's doses/alerts/tasks, never inventing; `trace_id` is the context-trace id for 'What Maga looked at'.
+- `GET /v1/experts/{name}/uses?tenant=&user=&limit=` → `[{ts, question, origin:'parent'|'family'}]`, newest first (from the activity log of experts.ask calls); `[]` when none.
