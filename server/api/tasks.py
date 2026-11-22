@@ -260,7 +260,9 @@ async def run(v, s, tid: str, action: str | None = None):
     except asyncio.CancelledError:
         if tid not in CANCELLED:
             raise  # her session went away, not the son
-        s.spawn(s.announce(s.fixed("cancelled", "ठीक है, मैंने रोक दिया।")))
+        ride_hi = t.get("expert") == "ride" and s.home_lang.startswith("hi")  # same words as Stop on her own voice ride
+        s.spawn(s.announce(f"ठीक है {session.address(t['tenant'], t['user'], 'hi-IN')}, {guardian_hi(t['tenant'], t['user'])} ने गाड़ी रोक दी है।"
+                           if ride_hi else s.fixed("cancelled", "ठीक है, मैंने रोक दिया।")))
     except Exception as e:
         log.exception("family task %s failed", tid)
         if tid not in CANCELLED:
