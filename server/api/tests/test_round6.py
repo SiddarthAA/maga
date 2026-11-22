@@ -152,3 +152,24 @@ def test_warm_up_is_not_traced(client, monkeypatch):
         speak(ws)
         frames(ws, idle)
     assert seen[-1] is True  # her real turn is traced
+
+
+def test_mode_toggle_wins_on_the_next_turn(client, monkeypatch):
+    from api.tests.test_session import frames, idle, speak
+    seen = []
+
+    async def respond(self, turn, context, mode, verdict):
+        rule = next(i.text for i in context.items if i.kind == "settings")
+        seen.append((mode, rule.endswith(f"mode: {mode}.")))
+        yield "ok"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        speak(ws)
+        frames(ws, idle)
+        client.patch(f"{B}/users/amma/settings", json={"mode": "auto"})  # the son flips the toggle mid-session
+        ws.send_json({"type": "listen"})
+        speak(ws)
+        frames(ws, idle)
+    assert seen == [("instruct", True), ("auto", True)]

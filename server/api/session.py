@@ -720,7 +720,8 @@ class Session:
         experts = s.get("experts_enabled") or []
         rule = (f"Family settings: auto mode may open only {', '.join(s.get('allowed_apps') or ['any app'])}; "
                 f"spend limit {s.get('spend_limit', 0)} rupees; payments always need her confirmation; "
-                f"enabled experts: {', '.join(experts) or 'none'}.")
+                f"enabled experts: {', '.join(experts) or 'none'}; mode: {s.get('mode') or self.mode}.")
+        self.mode = s.get("mode") or self.mode  # the son's Settings toggle wins on her very next turn
         if callable(f := getattr(self.v.brain, "set_experts", None)):
             f(self.id, experts)  # brain routes only to the experts the son enabled for this parent
         sit = self.sit.items()  # where she is, what's playing, what we just said and did (before this utterance)
