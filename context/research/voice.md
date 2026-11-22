@@ -139,3 +139,16 @@ Every failover logs a `stt_failover` stage with the error.
 - Live check: ElevenLabs warm for both voices took 0.7 s, then first audio 198 ms (George) and 184 ms (Alice). Sarvam rahul/kavya stream fine.
 - Offline test: `test_voice_per_parent`.
 - **Fixed-line pre-cache, measured:** the first `warm()` on Sarvam (acks plus 25 lines × 2 voices) takes 39 s; backend runs it as a background task at startup. A second `warm()` takes 46 ms, and a cached line plays in 0.4 ms ('…देखकर बताता हूँ।' / '…बताती हूँ।'). On ElevenLabs the same pre-cache costs about 1,000 credits once (≈1,021 characters per speaker at 0.5 per character).
+
+## 9. Listen windows (Pixel round 3)
+
+Two bugs from round 3:
+- **'मॉल।' was heard as 'मगा।'.** Backend passes seven forms of the assistant's name as keyterms (Maga, Hey Maga, मगा, नमस्ते मगा…), which pull a short answer toward the name.
+- **A previous 'नहीं' merged into her next sentence.** The window closed on 'नहीं' before Sarvam's final arrived. No audio flows while the mic is gated, so Sarvam never heard silence; when the next listen opened, its audio landed in the same pending utterance.
+
+**Fix:** `stt.stream(audio, lang, session=, keyterms=, listen=)`, where `listen` is an optional callable returning `(listen id, expects_reply)`.
+- **New listen id → fresh transcript.** Audio still pending from an older listen is dropped, including its Sarvam session, any held filler turn and the OpenAI fallback's buffer. The new utterance starts with the chunk that showed the change, and an `stt_listen_reset` mark is logged.
+- **expects_reply windows** (opened by Maga's question) use keyterms without the assistant's name (`STT_NAME_TERMS`, default `maga,मगा,मागा`, substring match). Tap-to-talk windows keep it.
+- Both keyterm sets get a warm spare at stream start. Live: socket wait 0 ms on a tap window and then on a reply window.
+- Saved places (names and aliases) belong in the keyterms; backend builds that list.
+- Offline test: `test_listen_windows`.

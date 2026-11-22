@@ -296,6 +296,53 @@ def test_voice_per_parent():
     os.environ.update(saved)
 
 
+def test_listen_windows():
+    """Pixel r3: (1) in a window opened by Maga's question the assistant's name is dropped from the keyterms, so
+    'मॉल।' isn't pulled to 'मगा।'; (2) a new listen id drops audio still pending from the old listen, so a
+    previous 'नहीं' is never merged into her next sentence."""
+    import voice.sarvam as sv
+    from core.contracts import Transcript  # noqa: F401
+    sv.PAIR_WAIT = 0.2
+    opened = []
+
+    @asynccontextmanager
+    async def connect(mode, **kw):
+        terms = json.loads(kw.get("keyterms") or "[]")
+        opened.append((mode, terms))
+        biased = any("मगा" in t or "Maga" in t for t in terms)
+        word = "मगा।" if biased else "मॉल।"
+        n = sum(1 for m, _ in opened if m == mode)
+        if script.get("stale") and n == 1:       # the first pair: she said 'नहीं', no final before the window closed
+            ev = [_ev("transcript.partial", 0, "नहीं")] if mode == "codemix" else []
+        else:
+            ev = [_ev("transcript.final", 0, script.get("text", word) if mode == "codemix" else "en")]
+        yield FakeWS(ev)
+
+    async def run(listen, gap_switch=None, terms=None):
+        stt = _fake_stt({})
+        stt.client = NS(speech_to_text_realtime_streaming=NS(connect=connect))
+        cur = {"lid": "l1"}
+
+        async def audio():
+            yield _tone(100)
+            await asyncio.sleep(0.3)
+            if gap_switch:
+                cur["lid"] = "l2"                 # backend opened a new listen
+                yield _tone(100)
+                await asyncio.sleep(0.3)
+        lf = (lambda: (cur["lid"], listen)) if listen is not None else None
+        return [t.text async for t in stt.stream(audio(), "hi-IN", session="test", keyterms=terms, listen=lf) if t.final]
+
+    script = {}
+    names = ["Maga", "Hey Maga", "मगा", "नमस्ते मगा", "Ravi", "Mall", "मॉल", "शरत सिटी"]
+    assert asyncio.run(run(True, terms=names)) == ["मॉल।"]      # a reply window: no name bias
+    assert asyncio.run(run(False, terms=names)) == ["मगा।"]     # a tap-to-talk window keeps the name (fake bias)
+    assert any(t == ["Ravi", "Mall", "मॉल", "शरत सिटी"] for _, t in opened)
+    opened.clear()
+    script.update(stale=True, text="कल रात की ली थी।")
+    assert asyncio.run(run(False, gap_switch=True)) == ["कल रात की ली थी।"], "the stale 'नहीं' must not merge in"
+
+
 def test():
     # first clause goes out at the first comma; later ones wait for sentence ends
     assert asyncio.run(_clauses(["हाँ माँ, ", "रवि का फ़ोन ", "आया था। ", "वो कल आएगा, शाम को, ", "पक्का।"])) == \
@@ -346,3 +393,5 @@ if __name__ == "__main__":
     print("elevenlabs key failover check ok")
     test_voice_per_parent()
     print("voice per parent check ok")
+    test_listen_windows()
+    print("listen window checks ok")

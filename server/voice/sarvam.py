@@ -43,6 +43,22 @@ def _client() -> AsyncSarvamAI:
     return AsyncSarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"], httpx_client=http)
 
 
+NAME_TERMS = [t.strip().lower() for t in os.environ.get("STT_NAME_TERMS", "maga,मगा,मागा").split(",") if t.strip()]
+
+
+def _name_term(t: str) -> bool:
+    """The assistant's own name in any form ('Maga', 'Hey Maga', 'नमस्ते मगा')."""
+    return any(n in t.lower() for n in NAME_TERMS)
+
+
+def kw_terms(kw: dict) -> list[str]:
+    return json.loads(kw["keyterms"]) if kw.get("keyterms") else []
+
+
+class ListenReset(Exception):
+    """A new listen window started while an utterance from the previous one was still pending."""
+
+
 class SessionLimit(RuntimeError):
     """Sarvam's 1800 s per-session cap (or a spare that died): reconnect and replay, don't fail over."""
 
@@ -157,19 +173,30 @@ class SarvamSTT:
     # --- the stream -----------------------------------------------------------------------------------------
 
     async def stream(self, audio: AsyncIterator[bytes], lang: Lang, session: str = "voice",
-                     keyterms: list[str] | None = None) -> AsyncIterator[Transcript]:
+                     keyterms: list[str] | None = None, listen=None) -> AsyncIterator[Transcript]:
         """16 kHz mono s16le in; partials (her words) and one final per turn (her words + English) out.
-        Runs for as long as `audio` yields; ending the iterator finalizes the last turn. `keyterms`: names and
-        medicines to bias recognition (up to 50). Each utterance gets its own Sarvam session (see the class doc)."""
-        kw = self._kw(lang, keyterms)
-        key = json.dumps(kw, sort_keys=True)
-        self._users[key] = self._users.get(key, 0) + 1
-        if key not in self._spares:
-            self._spare(key, kw)
-        upkeep = asyncio.create_task(self._maintain(key, kw))
+        Runs for as long as `audio` yields; ending the iterator finalizes the last turn. `keyterms`: names, places and
+        medicines to bias recognition (up to 50). Each utterance gets its own Sarvam session (see the class doc).
+        `listen`: optional callable -> (listen id, expects_reply). A new listen id starts a fresh transcript: audio
+        still pending from an older listen is dropped, never merged in ('नहीं' + her next sentence). In a window
+        opened by Maga's question (expects_reply) the assistant's own name is dropped from the keyterms, so a short
+        answer ('मॉल।') isn't pulled to 'मगा।'."""
+        terms = list(keyterms or [])
+        variants = {False: self._kw(lang, terms), True: self._kw(lang, [t for t in terms if not _name_term(t)])}
+        keys = {k: json.dumps(v, sort_keys=True) for k, v in variants.items()}
+        for k in set(keys.values()):     # both variants get a warm spare, so neither window pays a connect
+            self._users[k] = self._users.get(k, 0) + 1
+        for expecting, key in keys.items():
+            if key not in self._spares:
+                self._spare(key, variants[expecting])
+        upkeep = [asyncio.create_task(self._maintain(keys[e], variants[e])) for e in {keys[True]: True, keys[False]: False}.values()]
         src: asyncio.Queue = asyncio.Queue()
         turn = bytearray()               # this utterance's audio so far: replayed on reconnect or failover
-        state = {"eof": False, "cut": 0}
+        state = {"eof": False, "cut": 0, "lid": None, "reset": False, "carry": None, "q": None}
+
+        def now_listen():
+            r = listen() if listen else None
+            return r if isinstance(r, tuple) else (r, False)
 
         async def reader():              # the only consumer of `audio`, so a failover never cancels it mid-read
             try:
@@ -185,20 +212,31 @@ class SarvamSTT:
                 if (c := await src.get()) is None:
                     state["eof"] = True
                     break
+                if listen and now_listen()[0] != state["lid"]:   # a new listen began: this utterance is stale
+                    state["reset"], state["carry"] = True, c
+                    if state["q"]:
+                        state["q"].put_nowait(("reset", ListenReset()))
+                    return
                 turn.extend(c)
                 yield c
 
         task = asyncio.create_task(reader())
+        pending = None
         try:
             while not state["eof"]:
-                c = await src.get()      # no socket while she's silent: wait for the next utterance's first voice
-                if c is None:
+                c, pending = (pending, None) if pending is not None else (await src.get(), None)
+                if c is None:            # no socket while she's silent: wait for the next utterance's first voice
                     break
+                lid, expecting = now_listen()
+                if lid != state["lid"]:  # audio left over from an older listen is not part of this one
+                    turn.clear()
+                    state["lid"] = lid
                 turn.extend(c)
                 if peak(c) < LOUD // 2:  # silence or room noise: keep the last second as pre-roll and wait
                     del turn[:-32000]
                     continue
-                state["cut"] = 0
+                state.update(cut=0, reset=False, carry=None, q=None)
+                key, kw = keys[expecting], variants[expecting]
                 via = "sarvam"
                 if time.monotonic() < self._breaker_until:
                     via = "openai (breaker)"
@@ -208,6 +246,8 @@ class SarvamSTT:
                             async for tr in g:
                                 yield tr
                         self._fails = 0
+                    except ListenReset:
+                        pass
                     except Exception as e:
                         if not self.fallback:
                             raise
@@ -218,23 +258,32 @@ class SarvamSTT:
                         log.warning("sarvam stt failed (%s); OpenAI takes this utterance", err)
                         mark(session, "stt_failover", 0, provider="sarvam", to="openai", error=err, fails=self._fails)
                         via = "openai (failover)"
-                if via != "sarvam":      # OpenAI for this one utterance only
-                    async with aclosing(self.fallback.stream(chunks(), lang, session, keyterms)) as g:
+                if via != "sarvam" and not state["reset"]:  # OpenAI for this one utterance only
+                    async with aclosing(self.fallback.stream(chunks(), lang, session, kw_terms(kw))) as g:
                         async for tr in g:
+                            if state["reset"]:
+                                break
                             yield tr
                             if tr.final:
                                 mark(session, "stt_provider", 0, provider="openai", via=via)
                                 state["cut"] = len(turn)
                                 break
+                if state["reset"]:       # drop the stale utterance; the new listen starts with the chunk that showed it
+                    mark(session, "stt_listen_reset", 0, provider=via.split()[0], dropped_s=round(len(turn) / 32000, 2))
+                    turn.clear()
+                    pending = state["carry"]
+                    continue
                 del turn[:state["cut"] or len(turn)]   # keep only audio that arrived after the final
         finally:
             task.cancel()
-            upkeep.cancel()
-            self._users[key] -= 1
-            if not self._users[key]:     # the last stream on this config: drop its spare
-                spare = self._spares.pop(key, None)
-                if spare:
-                    spare.add_done_callback(lambda t: t.exception() or asyncio.ensure_future(t.result().close()))
+            for u in upkeep:
+                u.cancel()
+            for key in set(keys.values()):
+                self._users[key] -= 1
+                if not self._users[key]:  # the last stream on this config: drop its spare
+                    spare = self._spares.pop(key, None)
+                    if spare:
+                        spare.add_done_callback(lambda t: t.exception() or asyncio.ensure_future(t.result().close()))
 
     async def _sarvam_turn(self, key, kw, chunks, lang, session, state, turn) -> AsyncIterator[Transcript]:
         """One utterance on a fresh pair. Sarvam's session cap (or a spare that died before any output) reconnects
@@ -257,6 +306,7 @@ class SarvamSTT:
     async def _utterance(self, pair: _Pair, audio, lang, session, state, turn) -> AsyncIterator[Transcript]:
         t = {"voice": None, "last_voice": None, "end": None, "partial": False, "sent": time.monotonic(), "eos": False}
         q: asyncio.Queue = asyncio.Queue()
+        state["q"] = q                   # chunks() posts a ListenReset here when a new listen starts
         en, hi = both = pair.en, pair.hi
 
         async def push(pcm: bytes):
