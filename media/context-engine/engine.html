@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>maga · the context engine</title>
+<script src="pixel.js"></script>
+<!-- Maga's context engine as a motion-graphics explainer: 8 scenes on one deterministic timeline, plus the overview (cover).
+     Open it to watch the whole thing loop. ?present is the clicker version (present.html), ?overview plays the cover,
+     ?capture waits for render.mjs, which drives window.render(t) / renderOverview(t) frame by frame. -->
+<style>
+@font-face{font-family:"Pixelify Sans";src:url(fonts/pixelify-sans.woff2) format("woff2");unicode-range:U+0-34,U+36-FFFF}
+@font-face{font-family:"Inter";src:url(fonts/inter-regular.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";src:url(fonts/jetbrains-mono-regular.woff2) format("woff2")}
+@font-face{font-family:"Noto Sans Devanagari";src:url(fonts/noto-sans-devanagari.woff2) format("woff2")}
+html,body{margin:0;height:100%;background:#0a0c0b;overflow:hidden}
+body{font-variant-ligatures:none}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(var(--fit,1));overflow:hidden;
+  color:var(--body);font-family:Inter,"Noto Sans Devanagari",sans-serif;
+  background:radial-gradient(ellipse at 50% 50%,transparent 60%,rgba(0,0,0,.4) 100%),
+    linear-gradient(rgba(205,240,190,.035) 1px,transparent 1px) 0 0/96px 96px,linear-gradient(90deg,rgba(205,240,190,.035) 1px,transparent 1px) 0 0/96px 96px,
+    linear-gradient(rgba(205,240,190,.018) 1px,transparent 1px) 0 0/24px 24px,linear-gradient(90deg,rgba(205,240,190,.018) 1px,transparent 1px) 0 0/24px 24px,
+    radial-gradient(ellipse at 10% 5%,rgba(124,194,66,.085),transparent 60%),radial-gradient(ellipse at 92% 95%,rgba(124,194,66,.06),transparent 60%),
+    linear-gradient(180deg,#131714,#0f1210)}
+.scene{position:absolute;inset:0;display:none}
+.scene.show{display:block}
+.a{position:absolute}
+.mono{font-family:"JetBrains Mono","Noto Sans Devanagari",monospace}
+.px{font-family:"Pixelify Sans",Inter,sans-serif;font-weight:400}
+.dev{font-family:"Noto Sans Devanagari",Inter,sans-serif}
+.nw{white-space:nowrap}
+.cur{display:inline-block;width:.4em;height:.7em;margin-left:.14em;vertical-align:-.02em;background:var(--g);animation:led 1s step-end infinite}
+svg{display:block;overflow:visible}
+.title{left:120px;top:90px;margin:0;font-size:60px;line-height:1.1;color:var(--ink);white-space:nowrap}
+.cap{left:122px;top:178px;font-size:22px;color:var(--mute);letter-spacing:.02em;white-space:nowrap}
+#hdr{left:122px;top:56px;font-size:20px;letter-spacing:.04em;color:var(--mute);display:none}
+#count{right:40px;bottom:30px;font-size:15px;letter-spacing:.08em;color:#38423a;display:none}
+
+/* labels under props: name + muted lines, centred on left */
+.lbl{translate:-50% 0;text-align:center;font-family:"JetBrains Mono","Noto Sans Devanagari",monospace;white-space:nowrap}
+.lbl b{display:block;font-weight:400;font-size:21px;color:var(--ink)}
+.lbl span{display:block;font-size:16px;line-height:1.6;color:var(--mute)}
+
+/* boxes, chips, wires */
+.box{background:var(--panel);border:2px solid var(--edge);box-shadow:6px 6px 0 var(--shade)}
+.bar{position:absolute;left:0;right:0;top:0;height:4px;background:var(--edge)}
+.on>.bar,.bar.on{background:var(--g)}
+.chip{display:flex;align-items:center;gap:12px;padding:7px 14px 8px;border:2px solid var(--edge);background:#121613;font-size:22px;color:var(--ink);white-space:nowrap;font-family:"JetBrains Mono","Noto Sans Devanagari",monospace}
+.chip.g{border-color:var(--g);background:var(--gbg)}
+.chip.sm{font-size:17px;padding:4px 10px 5px;gap:8px}
+.ctr{translate:-50% -50%;left:0;top:0}
+.sq{display:inline-block;width:12px;height:12px;flex:none;background:var(--c,var(--g))}
+.wire{fill:none;stroke:var(--line);stroke-width:3;stroke-dasharray:3 9}
+.wire.on{stroke:var(--gdim)}
+.wire.dash{stroke-dasharray:10 8}
+.wire.red{stroke:#6a2d24;stroke-dasharray:10 8}
+.pk{position:absolute;left:0;top:0;width:10px;height:10px;background:var(--g);offset-rotate:0deg;opacity:0;animation:pk 1.5s steps(10,end) infinite}
+.pk.slow{animation-duration:3s;animation-timing-function:steps(20,end)}
+@keyframes pk{0%{offset-distance:0%;opacity:0}8%{opacity:1}92%{opacity:1}100%{offset-distance:100%;opacity:0}}
+
+
+
+/* scene 3: rows inside amma.db */
+.row{position:absolute;left:24px;right:24px;height:40px;display:flex;align-items:center;gap:16px;font-family:"JetBrains Mono","Noto Sans Devanagari",monospace;font-size:21px;color:var(--body);white-space:nowrap}
+.row .k{width:62px;color:var(--mute);font-size:17px}
+.row.on .v,.row.on .k{color:var(--dim)}
+.row.on .sq{opacity:.4}
+.strike{position:absolute;height:3px;background:var(--amber)}
+.badge{display:inline-block;padding:3px 9px 4px;border:2px solid var(--g);color:var(--g);font-size:16px;font-family:"JetBrains Mono",monospace}
+.bgm{border-style:dashed;border-color:#3a443c;background:#111411}
+.bgm .led{position:absolute;width:10px;height:10px;background:var(--amber);animation:led 1.5s step-end infinite}
+
+/* scene 4: lanes */
+.lane{width:1160px;height:128px}
+.lane .led{position:absolute;left:24px;top:28px;width:10px;height:10px;background:#29312b}
+.lane.on .led{background:var(--g);animation:led .75s step-end infinite}
+.lane.on{border-color:#34502a}
+.lname{position:absolute;left:46px;top:12px;font-size:34px;color:var(--ink);line-height:1.1}
+.lsub{position:absolute;left:24px;top:66px;font-size:16px;line-height:1.55;color:var(--mute);white-space:nowrap}
+.ticks{position:absolute;left:1010px;top:58px;display:flex;gap:4px}
+.ticks i{width:10px;height:10px;background:#222a24}
+.ticks i.on{background:var(--g)}
+.tlab{position:absolute;left:1010px;top:28px;font-size:15px;color:var(--mute)}
+.hbar{position:absolute;height:10px;background:var(--g)}
+.node{position:absolute;translate:0 -50%;padding:3px 9px 4px;border:2px solid var(--edge);background:#121613;font-size:16px;color:var(--body);white-space:nowrap;font-family:"JetBrains Mono",monospace}
+.node.on{border-color:var(--g);color:var(--ink);animation:wave 1.5s step-end infinite}
+.node.w1{animation-delay:.25s}.node.w2{animation-delay:.5s}
+@keyframes wave{0%{box-shadow:0 0 0 3px rgba(124,194,66,.35),0 0 14px rgba(124,194,66,.35)}33%{box-shadow:none}}
+.elab{position:absolute;font-size:14px;color:var(--mute);font-family:"JetBrains Mono",monospace}
+
+/* scene 5: lists, token bar, stats */
+.rl{position:absolute;width:110px}
+.rl i{display:block;height:20px;margin-bottom:9px;background:color-mix(in srgb,var(--c) 24%,transparent);border-left:4px solid var(--c)}
+.frow{position:absolute;left:20px;display:flex;align-items:center;gap:12px;font:14px "JetBrains Mono",monospace;color:var(--dim)}
+.frow b{display:block;height:8px;background:#38423a}
+.seg{position:absolute;top:0;height:100%;background:color-mix(in srgb,var(--c) 18%,transparent);border-top:4px solid var(--c);box-sizing:border-box}
+.seg span{position:absolute;left:12px;top:12px;font:19px "JetBrains Mono",monospace;color:var(--c);white-space:nowrap}
+.sdet{position:absolute;font:17px/1.6 "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+.stat{display:flex;gap:18px;align-items:center}
+.stat .px{font-size:58px;line-height:1;color:var(--g)}
+.stat .t{font-size:21px;line-height:1.4;color:#9aa39b}
+.out i{position:absolute;width:44px;height:16px;background:#262e28;border-left:4px solid #3a443c}
+
+/* scene 7: big numbers */
+.big{display:flex;align-items:baseline;gap:30px}
+.big .n{font-size:150px;line-height:1;color:var(--g)}
+.big .vs{font:26px "JetBrains Mono",monospace;color:var(--dim)}
+.big .m{font-size:72px;line-height:1;color:#7d877e}
+.bigt{font-size:30px;line-height:1.3;color:var(--body)}
+.bigt span{display:block;font:20px/1.7 "JetBrains Mono",monospace;color:var(--mute)}
+
+/* overview */
+.ov-st{font-size:58px}
+</style>
+</head>
+<body>
+<div id="stage">
+<div id="hdr" class="a mono">maga · builders '26 · the context engine</div>
+
+<!-- 0 · title -->
+<section class="scene" id="s0">
+  <div class="a mono nw" style="left:122px;top:368px;font-size:24px;letter-spacing:.04em;color:var(--mute)" data-at=".2">maga · builders '26 · the context engine</div>
+  <h1 class="a px nw" style="left:114px;top:404px;margin:0;font-size:112px;line-height:1.15;color:var(--ink)" data-type=".5,1.8,30">the right 300 tokens, in 10 ms<span class="cur"></span></h1>
+  <div class="a nw" style="left:122px;top:568px;font-size:36px;line-height:1.3;color:#929b93"><span data-at="2" style="display:inline-block;margin-right:.3em">remembering everything is easy.</span><span data-at="2.5" style="display:inline-block;color:var(--ink)">handing the model the right few facts is the hard part.</span></div>
+</section>
+
+<!-- 1 · amma asks -->
+<section class="scene" id="s1">
+  <h2 class="a px title" data-type="0,.45,9">amma asks</h2>
+  <div class="a mono cap" data-at="3.5">every turn, before the model says a word</div>
+  <svg class="a" style="left:0;top:0" width="1920" height="1080"><path class="wire" data-at="1.3" data-on="3.2" d="M392 720 H1462"/></svg>
+  <div class="pk" style="offset-path:path('M392 720 H1462');animation-delay:3.6s"></div>
+  <div class="pk" style="offset-path:path('M392 720 H1462');animation-delay:4.35s"></div>
+  <div class="a" style="left:200px;top:530px" data-sprite="amma" data-scale="10" data-at=".3"></div>
+  <div class="a lbl" style="left:275px;top:778px" data-at=".4"><b>amma</b><span>asks, in her own words</span></div>
+  <div class="a box bubble" style="left:388px;top:326px;padding:22px 30px 22px" data-at=".7">
+    <div class="dev nw" style="font-size:48px;line-height:1.3;color:var(--ink)" data-type=".8,1.5,12">मैंने आज की दवाई ली?</div>
+    <div class="mono nw" style="font-size:19px;color:var(--mute);margin-top:6px" data-at="1.6">did I take my medicine today?</div>
+    <div class="a tail" style="left:10px;top:100%"></div>
+  </div>
+  <div class="a chip g ctr" data-path="2,3.1,12" data-pts="610 720 1290 720" data-until="3.15"><i class="sq"></i><span class="dev">मैंने आज की दवाई ली?</span></div>
+  <div class="a orb" style="left:1470px;top:645px" data-at="1.4" data-on="3.15"><div class="spr" data-sprite="orb" data-scale="10"></div></div>
+  <div class="a lbl" style="left:1545px;top:822px" data-at="1.5"><b>maga</b><span>the context engine</span></div>
+</section>
+
+<!-- 2 · one file per person -->
+<section class="scene" id="s2">
+  <h2 class="a px title" data-type="0,.6,19">one file per person</h2>
+  <div class="a mono cap" data-at="3.9">sqlite · a hot copy in RAM · LRU</div>
+  <svg class="a" style="left:0;top:0" width="1920" height="1080">
+    <path class="wire" data-at="1.6" data-on="2.4" d="M930 348 L590 458"/>
+    <path class="wire" data-at="1.6" data-on="2.5" d="M990 348 L1330 458"/>
+    <path class="wire red" data-at="2.8" d="M960 348 V412"/>
+  </svg>
+  <div class="pk" style="offset-path:path('M930 348 L590 458');animation-delay:2.9s"></div>
+  <div class="pk" style="offset-path:path('M990 348 L1330 458');animation-delay:3.65s"></div>
+  <div class="a chip g ctr" style="left:960px;top:316px;translate:-50% -50%" data-at=".3"><i class="sq"></i><span class="dev">मैंने आज की दवाई ली?</span></div>
+  <div class="a pk1" data-path="1.8,2.4,6" data-pts="930 348 590 458" data-until="2.42" style="left:0;top:0;width:10px;height:10px;translate:-50% -50%;background:var(--g)"></div>
+  <div class="a pk1" data-path="1.9,2.5,6" data-pts="990 348 1330 458" data-until="2.52" style="left:0;top:0;width:10px;height:10px;translate:-50% -50%;background:var(--g)"></div>
+  <div class="a" data-path="2.9,3.5,9" data-pts="960 350 960 412 960 372" data-until="3.55" style="left:0;top:0;width:10px;height:10px;translate:-50% -50%;background:var(--tomato)"></div>
+  <div class="a" style="left:946px;top:410px" data-sprite="cross" data-scale="4" data-at="3.45"></div>
+  <div class="a mono nw" style="left:990px;top:409px;font-size:22px;color:var(--tomato)" data-at="3.6">0 leaks</div>
+  <div class="a cab" style="left:475px;top:470px" data-cab="amma" data-at=".7" data-on="2.42"></div>
+  <div class="a cab" style="left:875px;top:470px" data-cab="appa" data-at=".9"></div>
+  <div class="a cab" style="left:1275px;top:470px" data-cab="household" data-at="1.1" data-on="2.52"></div>
+  <div class="a lbl" style="left:560px;top:728px" data-at=".8"><b>amma.db</b><span>her medicines, doses, talks</span></div>
+  <div class="a lbl" style="left:960px;top:728px" data-at="1"><b>appa.db</b><span>his own file</span></div>
+  <div class="a lbl" style="left:1360px;top:728px" data-at="1.2"><b>household.db</b><span>family, places, shared</span></div>
+  <div class="a mono nw legend" style="left:960px;top:850px;translate:-50% 0;font-size:16px;color:var(--mute);display:flex;gap:28px" data-at="1.4"></div>
+</section>
+
+<!-- 3 · write path -->
+<section class="scene" id="s3">
+  <h2 class="a px title" data-type="0,.7,22">write path: think once</h2>
+  <div class="a mono cap" data-at="7.3">the thinking happens when facts are written</div>
+  <svg class="a" style="left:0;top:0" width="1920" height="1080">
+    <path class="wire" data-at=".3" data-on="1.2" d="M318 596 H400"/>
+    <path class="wire dash" data-at="2.6" d="M1182 452 H1210 V368 H1240"/>
+  </svg>
+  <div class="pk slow" style="offset-path:path('M1182 452 H1210 V368 H1240');animation-delay:3.4s;background:var(--conv)"></div>
+  <div class="a cab" style="left:140px;top:486px" data-cab="amma" data-at=".2" data-on="1.15"></div>
+  <div class="a lbl" style="left:225px;top:744px" data-at=".3"><b>amma.db</b></div>
+  <div class="a chip ctr" style="border-color:var(--conv)" data-path=".5,1.1,6" data-pts="225 300 225 470" data-until="1.15"><i class="sq" style="--c:var(--conv)"></i><span class="dev">हाँ, ले ली · 8:00 AM</span></div>
+
+  <div class="a box" style="left:400px;top:296px;width:768px;height:420px" data-at=".3">
+    <div class="bar on"></div>
+    <div class="a mono" style="left:24px;top:22px;font-size:20px;color:var(--ink)">amma.db</div>
+    <div class="a mono" style="right:24px;top:24px;font-size:16px;color:var(--mute)">rows</div>
+    <div class="a" style="left:0;right:0;top:62px;height:2px;background:#1f2621"></div>
+    <div class="row" style="top:80px" data-on="6.75"><i class="sq" style="--c:var(--dose)"></i><span class="k">dose</span><span class="v">Amlodipine <span style="color:var(--amber)">due 8:00</span></span></div>
+    <i class="strike" style="left:126px;top:99px;width:250px" data-type="6.7,6.95,6"></i>
+    <div class="a mono nw" style="left:400px;top:89px;font-size:17px;color:var(--amber)" data-at="7">← superseded, not overwritten</div>
+    <div class="row" style="top:136px" data-at="1.3"><i class="sq" style="--c:var(--conv)"></i><span class="k">conv</span><span class="v">हाँ, ले ली · 8:00 AM</span></div>
+    <div class="a" style="left:126px;top:186px;display:flex;gap:10px;align-items:center">
+      <span class="badge" data-at="1.55">+ fact</span><span class="badge" data-at="1.7">+ fts</span><span class="badge" data-at="1.85">+ entity</span><span class="badge" data-at="2">+ alias</span>
+    </div>
+    <div class="a mono nw" style="left:126px;top:238px;font-size:20px;color:var(--g)" data-at="2.3">✓ searchable now</div>
+    <div class="row" style="top:300px" data-at="6.3"><i class="sq" style="--c:var(--dose)"></i><span class="k">dose</span><span class="v">Amlodipine <span style="color:var(--g)">taken 8:00 ✓</span></span></div>
+  </div>
+
+  <div class="a box bgm" style="left:1240px;top:296px;width:560px;height:136px" data-at="2.6">
+    <div class="a" style="left:22px;top:22px" data-sprite="robot" data-scale="4"></div>
+    <div class="a mono nw" style="left:104px;top:28px;font-size:22px;color:#c3c9c1">background model</div>
+    <div class="a mono nw" style="left:104px;top:64px;font-size:18px;color:var(--mute)">off the clock</div>
+      </div>
+  <div class="a" style="left:1240px;top:470px;width:580px;display:flex;flex-wrap:wrap;gap:12px">
+    <span class="chip sm dev" data-at="3.6">ले ली</span><span class="chip sm" data-at="3.8">le li</span><span class="chip sm" data-at="4">took</span><span class="chip sm" data-at="4.2">Amlodipine</span><span class="chip sm dev" data-at="4.4">एम्लोडिपिन</span>
+  </div>
+  <div class="a mono nw" style="left:1242px;top:524px;font-size:16px;color:var(--mute)" data-at="4.6">keywords, in three scripts</div>
+  <div class="a chip g" style="left:1240px;top:588px" data-at="5" data-until="5.6"><i class="sq" style="--c:var(--dose)"></i><span>dose: Amlodipine taken 8:00</span></div>
+  <div class="a chip g ctr" data-path="5.6,6.25,10" data-pts="1438 612 750 616" data-until="6.3"><i class="sq" style="--c:var(--dose)"></i><span>dose: Amlodipine taken 8:00</span></div>
+</section>
+
+<!-- 4 · read path -->
+<section class="scene" id="s4">
+  <h2 class="a px title" data-type="0,.7,21">read path: 4 channels</h2>
+  <div class="a mono cap" data-at="6.4">no LLM · no network · all in RAM</div>
+  <div class="a chip g" style="left:120px;top:292px" data-at=".3"><i class="sq"></i><span class="dev">मैंने आज की दवाई ली?</span></div>
+  <div class="a box" style="left:120px;top:372px;width:420px;height:212px" data-at=".6">
+    <div class="a mono nw" style="left:20px;top:16px;font-size:16px;color:var(--mute)">fold · hinglish spellings</div>
+    <svg class="a" style="left:0;top:0" width="420" height="212">
+      <path class="wire" data-at="1.3" d="M128 76 H170 V128 H226 M128 128 H226 M128 180 H170 V128"/>
+    </svg>
+    <span class="a chip sm" style="left:20px;top:60px;color:var(--mute)" data-at=".8">dawai</span>
+    <span class="a chip sm" style="left:20px;top:112px;color:var(--mute)" data-at=".95">davaai</span>
+    <span class="a chip sm" style="left:20px;top:164px;color:var(--mute)" data-at="1.1">davai</span>
+    <span class="a chip g" style="left:236px;top:106px;font-size:24px" data-at="1.45">दवाई</span>
+  </div>
+  <div class="a chip" style="left:120px;top:620px;border-color:var(--g);color:var(--g)" data-at="4.6"><span>intent: medicine</span></div>
+  <svg class="a" style="left:0;top:0" width="1920" height="1080">
+    <path class="wire" data-at="1.7" data-on="2.2" d="M562 478 L632 354"/><path class="wire" data-at="1.7" data-on="2.2" d="M562 478 L632 502"/>
+    <path class="wire" data-at="1.7" data-on="2.2" d="M562 478 L632 650"/><path class="wire" data-at="1.7" data-on="2.2" d="M562 478 L632 798"/>
+  </svg>
+  <div class="pk" style="offset-path:path('M562 478 L632 354');animation-delay:2.3s"></div><div class="pk" style="offset-path:path('M562 478 L632 502');animation-delay:2.675s"></div>
+  <div class="pk" style="offset-path:path('M562 478 L632 650');animation-delay:3.05s"></div><div class="pk" style="offset-path:path('M562 478 L632 798');animation-delay:3.425s"></div>
+
+  <div class="a box lane" style="left:640px;top:290px" data-at="1" data-on="2.2">
+    <div class="bar"></div><i class="led"></i><div class="lname px">keyword</div><div class="lsub mono">BM25 over FTS5<br>“दवाई” hits</div>
+    <div class="a hit" style="left:300px;top:20px" data-at="2.4"></div>
+    <div class="a hit" style="left:300px;top:54px" data-at="2.6"></div>
+    <div class="a hit" style="left:300px;top:88px" data-at="2.8"></div>
+  </div>
+  <div class="a box lane" style="left:640px;top:438px" data-at="1.15" data-on="2.2">
+    <div class="bar"></div><i class="led"></i><div class="lname px">names</div><div class="lsub mono">aliases</div>
+    <div class="a mono nw" style="left:300px;top:42px;display:flex;gap:14px;align-items:center;font-size:20px;color:var(--mute)">
+      <span class="chip sm" style="font-size:19px" data-at="2.4">Amlodipine</span><span data-at="2.6">=</span><span class="chip sm dev" style="font-size:19px" data-at="2.7">एम्लोडिपिन</span><span data-at="2.9">=</span><span class="chip sm" style="font-size:19px" data-at="3">BP <span class="dev">की गोली</span></span>
+    </div>
+  </div>
+  <div class="a box lane" style="left:640px;top:586px" data-at="1.3" data-on="2.2">
+    <div class="bar"></div><i class="led"></i><div class="lname px">meaning</div><div class="lsub mono">local e5 model</div>
+    <div class="a cos" style="left:300px;top:20px"></div>
+    <div class="tlab mono" style="color:var(--g)">~3 ms</div><div class="ticks" data-ticks="2.2,2.6"></div>
+  </div>
+  <div class="a box lane" style="left:640px;top:734px" data-at="1.45" data-on="2.2">
+    <div class="bar"></div><i class="led"></i><div class="lname px">graph</div><div class="lsub mono">personalised<br>PageRank</div>
+    <svg class="a" style="left:0;top:0" width="1000" height="128">
+      <path class="wire on" d="M372 64 L512 34 M372 64 L512 94 M672 34 L812 34 M672 94 L812 94"/>
+    </svg>
+    <div class="node" style="left:300px;top:64px" data-on="2.3">Amma</div>
+    <div class="node w1" style="left:514px;top:34px" data-on="2.7">Amlodipine</div>
+    <div class="node w1" style="left:514px;top:94px" data-on="2.7">Metformin</div>
+    <div class="node w2" style="left:814px;top:34px" data-on="3.1">BP</div>
+    <div class="node w2" style="left:814px;top:94px" data-on="3.1">diabetes</div>
+    <div class="elab" style="left:420px;top:55px">takes</div>
+    <div class="elab" style="left:728px;top:55px">for</div>
+  </div>
+  <div class="a mono nw" style="left:642px;top:890px;font-size:19px;color:var(--mute)" data-at="3.6">all four in parallel · whole lookup <span style="color:var(--ink)">7.6 ms</span></div>
+</section>
+
+<!-- 5 · fuse + pack -->
+<section class="scene" id="s5">
+  <h2 class="a px title" data-type="0,.45,11">fuse + pack</h2>
+  <div class="a mono cap" style="color:var(--body)" data-at="2.4">score = Σ w / (10 + rank) × priors</div>
+  <div class="a lists" style="left:120px;top:288px"></div>
+  <svg class="a" style="left:0;top:0" width="1920" height="1080"><path class="wire" data-at="1.1" data-on="1.4" d="M676 400 H752"/></svg>
+  <div class="hops"></div>
+  <div class="a box" style="left:760px;top:282px;width:460px;height:240px" data-at="1">
+    <div class="bar" data-on="2.1"></div>
+    <div class="a mono" style="left:20px;top:16px;font-size:16px;color:var(--mute)">fused, one ranked list</div>
+    <div class="fused"></div>
+  </div>
+  <div class="a mono nw" style="left:1290px;top:300px;font-size:16px;line-height:1.7;color:var(--mute)" data-at="2.6">four ranked lists → one<br>reciprocal rank fusion, × priors:<br>recency, importance,<br>superseded facts sink</div>
+
+  <div class="a mono" style="left:122px;top:598px;font-size:16px;color:var(--mute)" data-at="3">the context pack</div>
+  <div class="a" style="left:120px;top:630px;width:1440px;height:60px;background:#121613;border:2px solid var(--edge);box-sizing:border-box" data-at="3"></div>
+  <div class="a" style="left:120px;top:630px;width:1440px;height:60px">
+    <div class="seg" style="--c:var(--medicine);left:0;width:250px" data-type="3.3,3.7,5"><span>profile</span></div>
+    <div class="seg" style="--c:var(--dose);left:250px;width:430px" data-type="3.7,4.3,8"><span>today's doses</span></div>
+    <div class="seg" style="--c:var(--conv);left:680px;width:370px" data-type="4.3,4.8,7"><span>recent</span></div>
+    <div class="seg" style="--c:var(--person);left:1050px;width:390px" data-type="4.8,5.3,7"><span>top facts</span></div>
+  </div>
+  <div class="sdet" style="left:132px;top:704px" data-at="3.7">her 3 medicines</div>
+  <div class="sdet" style="left:382px;top:704px" data-at="4.3">Amlodipine <span style="color:var(--g)">✓ 8:00</span><br>EUREPA <span style="color:var(--g)">✓ 8:00</span><br>Metformin <span style="color:var(--amber)">due 9 PM</span></div>
+  <div class="sdet" style="left:812px;top:704px" data-at="4.8">conversations</div>
+  <div class="sdet" style="left:1182px;top:704px" data-at="5.3">by fused score</div>
+  <svg class="a" style="left:0;top:0" width="1920" height="1080"><path data-at="5.6" d="M1574 612 V708" stroke="var(--ink)" stroke-width="3" stroke-dasharray="8 6"/></svg>
+  <div class="a mono" style="left:1574px;top:584px;translate:-50% 0;font-size:16px;color:var(--ink)" data-at="5.6">cut</div>
+  <div class="a out" style="left:1600px;top:626px;width:220px;height:80px" data-at="5.8" data-path="5.8,7,4" data-pts="0 0 40 0" data-fade="6.1,7,4,.75"></div>
+  <div class="a mono nw" style="left:1604px;top:708px;font-size:18px;line-height:1.5;color:var(--mute)" data-at="6.6"><span style="color:var(--ink)">38</span> candidates<br>left out</div>
+
+  <div class="a" style="left:120px;top:872px;display:flex;gap:80px">
+    <div class="stat" data-at="6.9"><span class="px" data-count="6.9,7.5,14">0</span><span class="t">of 44 facts</span></div>
+    <div class="stat" data-at="7.3"><span class="px" data-count="7.3,7.9,392">0</span><span class="t">of 1,016 tokens</span></div>
+    <div class="stat" data-at="7.7"><span class="px" data-count="7.7,8.3,7.6" data-fmt="{} ms">0</span><span class="t">retrieval</span></div>
+  </div>
+</section>
+
+<!-- 6 · the answer -->
+<section class="scene" id="s6">
+  <h2 class="a px title" data-type="0,.45,10">the answer</h2>
+  <svg class="a" style="left:0;top:0" width="1920" height="1080"><path class="wire on" data-at=".2" d="M392 720 H1462"/></svg>
+  <div class="pk" style="offset-path:path('M1462 720 H392');animation-delay:3s"></div>
+  <div class="pk" style="offset-path:path('M1462 720 H392');animation-delay:3.75s"></div>
+  <div class="a" style="left:200px;top:530px" data-sprite="amma" data-scale="10" data-at=".2" data-until="3.3"></div>
+  <div class="a" style="left:200px;top:530px" data-sprite="ammaSmile" data-scale="10" data-show="3.3"></div>
+  <div class="a" style="left:352px;top:516px" data-sprite="check" data-scale="6" data-at="3.5"></div>
+  <div class="a lbl" style="left:275px;top:778px" data-at=".2"><b>amma</b><span>hears it, in her words</span></div>
+  <div class="a rings" style="left:1408px;top:583px" data-sprite="rings" data-scale="5" data-at=".5"></div>
+  <div class="a orb on" style="left:1470px;top:645px" data-at=".2"><div class="spr" data-sprite="orb" data-scale="10"></div></div>
+  <div class="a lbl" style="left:1545px;top:858px" data-at=".2"><b>maga</b><span>answers</span></div>
+  <div class="a box bubble" style="left:540px;top:298px;padding:22px 30px 24px" data-at=".6">
+    <div class="dev nw" style="font-size:42px;line-height:1.45;color:var(--ink)" data-type=".8,2,16">हाँ माँ, सुबह आठ बजे एम्लोडिपिन और यूरीपा ले ली।</div>
+    <div class="dev nw" style="font-size:42px;line-height:1.45;color:var(--ink)" data-type="2,2.7,10">मेटफॉर्मिन रात नौ बजे लेनी है।</div>
+    <div class="mono nw" style="font-size:19px;color:var(--mute);margin-top:8px" data-at="2.9">yes maa, Amlodipine and EUREPA at 8 AM; Metformin is due at 9 PM</div>
+    <div class="a tail flip" style="right:24px;top:100%"></div>
+  </div>
+  <div class="a mono nw" style="left:927px;top:676px;translate:-50% 0;background:var(--bg);padding:6px 14px 7px;border:2px solid var(--g);color:var(--g);font-size:20px" data-at="3.9">retrieval 7.6 ms</div>
+</section>
+
+<!-- 7 · numbers -->
+<section class="scene" id="s7">
+  <h2 class="a px title" data-type="0,.45,11">the numbers</h2>
+  <div class="a big" style="left:116px;top:318px" data-at=".3"><span class="px n" data-count=".3,.9,10" data-fmt="{} ms">0 ms</span><span class="vs">vs</span><span class="px m" data-count=".8,1.4,333" data-fmt="{} ms">0 ms</span></div>
+  <div class="a bigt nw" style="left:980px;top:352px" data-at="1"><div>retrieval p50 · maga vs mem0</div><span>no network at read time</span></div>
+  <div class="a" style="left:120px;top:540px;width:1680px;height:2px;background:#1d241f" data-at="1.6"></div>
+  <div class="a big" style="left:116px;top:600px" data-at="1.8"><span class="px n" data-count="1.8,2.5,100" data-fmt="{}%">0%</span><span class="vs">vs</span><span class="px m" data-count="2.3,2.9,77" data-fmt="{}%">0%</span></div>
+  <div class="a bigt nw" style="left:980px;top:634px" data-at="2.5"><div>household answers · maga vs mem0</div><span>full context 85% · vector 81%</span></div>
+  <div class="a mono nw" style="left:122px;bottom:56px;font-size:20px;letter-spacing:.04em;color:var(--mute)" data-at="3.6">siddartha a y · maga · builders '26</div>
+</section>
+
+<!-- overview: the cover and the GIF -->
+<section class="scene" id="ov">
+  <div class="a mono nw" style="left:122px;top:64px;font-size:22px;letter-spacing:.04em;color:var(--mute)" data-at=".2">maga · builders '26 · the context engine</div>
+  <h1 class="a px nw" style="left:116px;top:100px;margin:0;font-size:92px;line-height:1.15;color:var(--ink)" data-type=".4,1.4,30">the right 300 tokens, in 10 ms<span class="cur"></span></h1>
+  <div class="a nw" style="left:122px;top:226px;font-size:32px;line-height:1.3;color:#929b93"><span data-at="1.5" style="display:inline-block;margin-right:.3em">remembering everything is easy.</span><span data-at="1.9" style="display:inline-block;color:var(--ink)">handing the model the right few facts is the hard part.</span></div>
+
+  <svg class="a" style="left:0;top:0" width="1920" height="1080">
+    <path class="wire" data-at="2.6" d="M330 560 H440"/>
+    <path class="wire" data-at="2.9" d="M690 560 H780"/>
+    <path class="wire" data-at="3.2" d="M1100 560 H1190"/>
+    <path class="wire" data-at="3.5" d="M1520 560 H1610"/>
+  </svg>
+  <div class="ovflow">
+    <div class="pk" style="offset-path:path('M330 560 H440');background:var(--ink);animation-delay:3.8s"></div><div class="pk" style="offset-path:path('M330 560 H440');background:var(--ink);animation-delay:4.55s"></div>
+    <div class="pk" style="offset-path:path('M690 560 H780');animation-delay:3.8s"></div><div class="pk" style="offset-path:path('M690 560 H780');animation-delay:4.55s"></div>
+    <div class="pk" style="offset-path:path('M1100 560 H1190');background:var(--dose);animation-delay:3.8s"></div><div class="pk" style="offset-path:path('M1100 560 H1190');background:var(--dose);animation-delay:4.55s"></div>
+    <div class="pk" style="offset-path:path('M1520 560 H1610');animation-delay:3.8s"></div><div class="pk" style="offset-path:path('M1520 560 H1610');animation-delay:4.55s"></div>
+  </div>
+
+  <div class="a" style="left:0;top:0" data-at="2.3">
+    <div class="a" style="left:180px;top:482px" data-sprite="amma" data-scale="7"></div>
+    <div class="a box" style="left:116px;top:356px;padding:10px 16px 12px"><div class="dev nw" style="font-size:25px;color:var(--ink)">मैंने आज की दवाई ली?</div><div class="a tail" style="left:56px;top:100%"></div></div>
+    <div class="a lbl" style="left:232px;top:676px"><b>amma</b><span>asks, in her words</span></div>
+  </div>
+  <div class="a" style="left:0;top:0" data-at="2.6">
+    <div class="a box" style="left:448px;top:470px;width:236px;height:176px">
+      <div class="bar on"></div>
+      <div class="a mono" style="left:18px;top:20px;font-size:16px;color:var(--ink)">query</div>
+      <i class="a ovled" style="right:18px;top:24px"></i>
+      <div class="a mono nw" style="left:18px;top:58px;font-size:15px;color:var(--mute)">dawai · davaai · davai</div>
+      <div class="a mono nw" style="left:18px;top:88px;font-size:16px;color:var(--mute)">→ <span class="dev" style="color:var(--g);font-size:20px">दवाई</span></div>
+      <div class="a mono nw" style="left:18px;top:128px;font-size:16px;color:var(--g)">intent: medicine</div>
+    </div>
+    <div class="a lbl" style="left:566px;top:676px"><b>query</b><span>folded, tagged</span></div>
+  </div>
+  <div class="a" style="left:0;top:0" data-at="2.9">
+    <div class="a box" style="left:788px;top:450px;width:304px;height:216px">
+      <div class="bar on"></div>
+      <div class="ovlane" style="top:22px"><i class="led"></i><span>keyword</span><b class="bars"></b></div>
+      <div class="ovlane" style="top:70px"><i class="led b"></i><span>names</span><b class="bars"></b></div>
+      <div class="ovlane" style="top:118px"><i class="led"></i><span>meaning</span><b class="bars"></b></div>
+      <div class="ovlane" style="top:166px"><i class="led b"></i><span>graph</span><b class="bars"></b></div>
+    </div>
+    <div class="a lbl" style="left:940px;top:676px"><b>4 channels</b><span>no LLM · all in RAM</span></div>
+  </div>
+  <div class="a" style="left:0;top:0" data-at="3.2">
+    <div class="a box" style="left:1198px;top:484px;width:314px;height:148px">
+      <div class="bar on"></div>
+      <div class="a mono" style="left:18px;top:20px;font-size:16px;color:var(--ink)">pack</div>
+      <div class="a" style="left:18px;top:60px;width:278px;height:30px;background:#121613">
+        <div class="seg" style="--c:var(--medicine);left:0;width:46px"></div><div class="seg" style="--c:var(--dose);left:46px;width:78px"></div>
+        <div class="seg" style="--c:var(--conv);left:124px;width:66px"></div><div class="seg" style="--c:var(--person);left:190px;width:60px"></div>
+      </div>
+      <div class="a" style="left:270px;top:52px;width:0;height:46px;border-left:2px dashed var(--ink)"></div>
+      <div class="a mono nw" style="left:18px;top:106px;font-size:15px;color:var(--mute)">14 of 44 facts</div>
+    </div>
+    <div class="a lbl" style="left:1355px;top:676px"><b>fuse + pack</b><span>392 of 1,016 tokens</span></div>
+  </div>
+  <div class="a" style="left:0;top:0" data-at="3.5">
+    <div class="a orb on" style="left:1620px;top:506px"><div class="spr" data-sprite="orb" data-scale="7"></div></div>
+    <div class="a box" style="left:1500px;top:340px;padding:10px 16px 12px"><div class="dev nw" style="font-size:22px;line-height:1.45;color:var(--ink)">हाँ माँ, सुबह आठ बजे<br>एम्लोडिपिन और यूरीपा ले ली।</div><div class="a tail flip" style="right:40px;top:100%"></div></div>
+    <div class="a lbl" style="left:1672px;top:676px"><b>maga</b><span>retrieval 7.6 ms</span></div>
+  </div>
+
+  <div class="a" style="left:120px;top:850px;display:flex;gap:96px;align-items:center">
+    <div class="stat" data-at="4.2"><span class="px" data-count="4.2,4.9,10" data-fmt="{} ms">0 ms</span><span class="t">retrieval p50, vs 333 ms (mem0).<br>no network at read time.</span></div>
+    <div class="stat" data-at="4.9"><span class="px" data-count="4.9,5.6,100" data-fmt="{}%">0%</span><span class="t">household answers,<br>vs 77% (mem0).</span></div>
+  </div>
+  <div class="a mono nw" style="left:122px;bottom:44px;font-size:20px;letter-spacing:.04em;color:var(--mute)" data-at="6">siddartha a y · maga · builders '26</div>
+</section>
+
+<div id="count" class="a mono"></div>
+</div>
+
+<style>
+/* overview bits */
+.ovled{width:10px;height:10px;background:var(--g);animation:led 1s step-end infinite}
+.ovlane{position:absolute;left:18px;right:18px;height:28px;display:flex;align-items:center;gap:12px;font:16px "JetBrains Mono",monospace;color:var(--body)}
+.ovlane .led{width:10px;height:10px;background:var(--g);animation:led .75s step-end infinite}
+.ovlane .led.b{animation-delay:-.375s}
+.ovlane span{width:84px}
+.ovlane .bars{display:flex;gap:4px;align-items:flex-end;height:20px}
+.ovlane .bars i{display:block;width:8px;background:var(--g);transform-origin:bottom;animation:obar 1.5s step-end infinite}
+@keyframes obar{0%{transform:scaleY(1)}33%{transform:scaleY(.6)}66%{transform:scaleY(.85)}}
+.hit{display:flex;gap:10px;align-items:center;height:24px}
+.hit b{display:block;height:8px;background:#38423a}
+.cos i{display:block;height:10px;margin-bottom:9px;background:var(--g)}
+</style>
+
+<script>
+// ---------- build the repetitive bits ----------
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+pixelMount(document);
+$$(".legend").forEach((el) => (el.innerHTML = Object.entries(KIND).map(([k, c]) => `<span style="display:flex;gap:10px;align-items:center"><i class="sq" style="--c:${c}"></i>${k}</span>`).join("")));
+$$("[data-ticks]").forEach((el) => {
+  const [a, b] = el.dataset.ticks.split(",").map(Number);
+  el.innerHTML = Array.from({ length: 8 }, (_, k) => `<i data-on="${(a + ((b - a) * (k + 1)) / 8).toFixed(3)}"></i>`).join("");
+});
+$$(".hit").forEach((el, i) => {
+  const w = [[150, 90], [70, 170], [210, 50]][i];
+  el.innerHTML = `<i class="sq" style="--c:${["var(--conv)", "var(--dose)", "var(--medicine)"][i]}"></i><b style="width:${w[0]}px"></b><span class="chip sm g dev" style="font-size:18px;padding:1px 9px 2px">दवाई</span><b style="width:${w[1]}px"></b>`;
+});
+$$(".cos").forEach((el) => {
+  el.innerHTML = [[460, 1], [380, 0.8], [300, 0.62], [210, 0.45], [120, 0.3]].map(([w, o], i) =>
+    `<i style="width:${w}px;opacity:${o}" data-type="${(2.3 + i * 0.08).toFixed(2)},${(2.9 + i * 0.08).toFixed(2)},6"></i>`).join("");
+});
+$$(".ovlane .bars").forEach((el, i) => {
+  el.innerHTML = [[14, 20, 10, 16, 8], [20, 12, 16, 8, 6], [18, 14, 12, 10, 8], [10, 18, 14, 20, 12]][i]
+    .map((h, k) => `<i style="height:${h}px;animation-delay:${(-0.3 * ((k + i) % 5)).toFixed(1)}s"></i>`).join("");
+});
+// scene 5: four ranked lists, the hop into one fused list, the facts that don't fit
+const LISTS = [["keyword", ["dose", "conversation", "medicine", "dose", "conversation", "place"]],
+  ["names", ["medicine", "medicine", "dose", "person", "medicine", "conversation"]],
+  ["meaning", ["dose", "conversation", "dose", "medicine", "conversation", "person"]],
+  ["graph", ["medicine", "medicine", "person", "place", "dose", "medicine"]]];
+$(".lists").innerHTML = LISTS.map(([name, ks], c) =>
+  `<div class="rl" style="left:${c * 140}px;top:0" data-at="${(0.3 + c * 0.12).toFixed(2)}"><div class="mono" style="font-size:16px;color:var(--mute);margin-bottom:14px">${name}</div>` +
+  ks.map((k) => `<i style="--c:${KIND[k]}"></i>`).join("") + "</div>").join("");
+$(".hops").innerHTML = LISTS.map(([, ks], c) =>
+  `<i class="a" style="left:0;top:0;width:60px;height:20px;translate:0 -50%;background:color-mix(in srgb,${KIND[ks[0]]} 30%,transparent);border-left:4px solid ${KIND[ks[0]]}" data-path="${(1.3 + c * 0.1).toFixed(2)},${(1.9 + c * 0.1).toFixed(2)},8" data-pts="${120 + c * 140} 340 ${780} ${330 + c * 24}" data-until="${(1.95 + c * 0.1).toFixed(2)}"></i>`).join("");
+const FUSED = [["dose", 300], ["medicine", 270], ["dose", 250], ["conversation", 210], ["medicine", 190], ["conversation", 150], ["person", 120], ["place", 90]];
+$(".fused").innerHTML = FUSED.map(([k, w], i) =>
+  `<div class="frow" style="top:${50 + i * 22}px" data-at="${(1.95 + i * 0.06).toFixed(2)}"><span style="width:12px">${i + 1}</span><i class="sq" style="--c:${KIND[k]};width:10px;height:10px"></i><b style="width:${w}px"></b></div>`).join("");
+$(".out").innerHTML = Array.from({ length: 9 }, (_, i) => `<i style="left:${(i % 3) * 56}px;top:${Math.floor(i / 3) * 26}px"></i>`).join("");
+
+// ---------- the timeline ----------
+const SCENES = [4, 5, 7, 9, 10, 10, 6, 6]; // seconds each, builds end ~1.5 s before
+const START = SCENES.map((_, i) => SCENES.slice(0, i).reduce((a, b) => a + b, 0));
+const DURATION = START.at(-1) + SCENES.at(-1);
+const OVERVIEW = 10;
+const clamp = (x) => Math.min(1, Math.max(0, x));
+const stepped = (t, a, b, n) => Math.floor(clamp((t - a) / (b - a)) * n) / n;
+const easeOut = (p) => 1 - Math.pow(1 - p, 3);
+const nums = (s) => s.trim().split(/[\s,]+/).map(Number);
+function along(pts, p) {
+  const seg = [];
+  let total = 0;
+  for (let i = 2; i < pts.length; i += 2) { const l = Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]); seg.push(l); total += l; }
+  let d = p * total;
+  for (let i = 0; i < seg.length; i++) {
+    if (d <= seg[i] || i === seg.length - 1) { const f = seg[i] ? Math.min(1, d / seg[i]) : 0; return [pts[2 * i] + (pts[2 * i + 2] - pts[2 * i]) * f, pts[2 * i + 1] + (pts[2 * i + 3] - pts[2 * i + 1]) * f]; }
+    d -= seg[i];
+  }
+}
+
+// every element's state is a pure function of its scene's local time t
+function apply(root, t) {
+  for (const el of $$("[data-at],[data-show],[data-until],[data-path],[data-fade]", root)) {
+    const d = el.dataset;
+    let op = 1, x = 0, y = 0;
+    if (d.at) { const dt = t - d.at; op = dt < 0 ? 0 : 1; y = dt < 0.05 ? 10 : dt < 0.1 ? 5 : 0; }  // pop in on a pixel grid
+    if (d.show && t < +d.show) op = 0;
+    if (d.path) { const [a, b, n] = nums(d.path); if (t < a) op = 0; [x, y] = along(nums(d.pts), stepped(t, a, b, n)); }
+    if (d.until && t >= +d.until) op = 0;
+    if (d.fade) { const [a, b, n, k = 1] = nums(d.fade); op *= 1 - k * stepped(t, a, b, n); }
+    el.style.opacity = op;
+    el.style.transform = x || y ? `translate(${x}px,${y}px)` : "";
+  }
+  for (const el of $$("[data-type]", root)) {
+    const [a, b, n] = nums(el.dataset.type);
+    el.style.clipPath = `inset(-40px ${100 - stepped(t, a, b, n) * 100}% -40px -40px)`;
+  }
+  for (const el of $$("[data-on]", root)) el.classList.toggle("on", t >= +el.dataset.on);
+  for (const el of $$("[data-count]", root)) {
+    const [a, b, v] = nums(el.dataset.count), dec = (el.dataset.count.split(",")[2].split(".")[1] ?? "").length;
+    const val = v * easeOut(clamp((t - a) / (b - a)));
+    el.textContent = (el.dataset.fmt ?? "{}").replace("{}", val.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }));
+  }
+}
+
+const sections = $$(".scene");
+function show(id, t, label = "") {
+  for (const s of sections) s.classList.toggle("show", s.id === id);
+  $("#hdr").style.display = /^s[1-7]$/.test(id) ? "block" : "none";
+  $("#count").textContent = label;
+  $("#count").style.display = label ? "block" : "none";
+  apply($("#" + id), t);
+  for (const a of document.getAnimations()) { a.pause(); a.currentTime = Math.max(0, t) * 1000; }
+}
+// full timeline (the MP4)
+window.render = (t) => {
+  let i = SCENES.length - 1;
+  while (i > 0 && t < START[i]) i--;
+  show("s" + i, t - START[i]);
+};
+window.renderScene = (i, t) => show("s" + i, t);
+
+// sound cues [time, kind, i], read off the same data-* timings as the picture, so they can't drift
+function cuesOf(root) {
+  const c = [];
+  for (const el of $$("h1[data-type],h2[data-type]", root)) {
+    const [a, b, n] = nums(el.dataset.type);
+    for (let k = 1; k <= n; k += 2) c.push([a + ((b - a) * k) / n, "key", k]);
+  }
+  for (const el of $$("[data-at]", root)) c.push([+el.dataset.at, "pop", 0]);
+  for (const el of $$("[data-path]", root)) c.push([nums(el.dataset.path)[0], "hop", 0]);
+  for (const el of $$(".orb[data-on],.cab[data-on],.lane[data-on]", root)) c.push([+el.dataset.on, "light", 0]);
+  for (const el of $$('[data-sprite="cross"]', root)) c.push([+el.dataset.at, "thud", 0]);
+  for (const el of $$('[data-sprite="check"]', root)) c.push([+el.dataset.at, "ding", 1]);
+  for (const el of $$("[data-count]", root)) {
+    const [a, b] = nums(el.dataset.count);
+    for (let x = a; x < b - 0.04; x += 0.06) c.push([x, "tick", 0]);
+    c.push([b, "ding", 0]);
+  }
+  c.sort((x, y) => x[0] - y[0]);
+  const last = {}, out = [];
+  let n = 0;
+  for (const x of c) {  // one pop/hop/light per 0.12 s, pops climb a pentatonic scale
+    if (x[1] !== "key" && x[1] !== "tick") { if (x[0] - (last[x[1]] ?? -1) < 0.12) continue; last[x[1]] = x[0]; }
+    if (x[1] === "pop") x[2] = n++ % 5;
+    out.push(x);
+  }
+  return out;
+}
+const SCENE_CUES = SCENES.map((_, i) => cuesOf($("#s" + i)));
+window.CUES = [[0, "pad", 0], ...SCENE_CUES.flatMap((c, i) => c.map(([t, k, j]) => [t + START[i], k, j]))];
+window.OVCUES = [[0, "pad", 0], ...cuesOf($("#ov"))];
+window.renderOverview = (t) => show("ov", t);
+window.SCENES = SCENES;
+window.DURATION = DURATION;
+window.OVERVIEW = OVERVIEW;
+window.ready = Promise.all(["Pixelify Sans", "Inter", "JetBrains Mono", "Noto Sans Devanagari"].map((f) => document.fonts.load(`40px "${f}"`, "aदवाई"))).then(() => document.fonts.ready);
+
+const fit = () => document.documentElement.style.setProperty("--fit", Math.min(innerWidth / 1920, innerHeight / 1080));
+addEventListener("resize", fit);
+fit();
+
+// live sound for the clicker: the same cues, synthesised with WebAudio (sfx.py does the files)
+let ac = null, bus = null;
+function play(cues) {
+  bus?.disconnect();
+  if (!ac) return;
+  bus = ac.createGain();
+  bus.connect(ac.destination);
+  const now = ac.currentTime + 0.02, PENTA = [523.25, 587.33, 659.25, 783.99, 880];
+  const tone = (t, f, dur, gain, glide = 1) => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.setValueAtTime(f, t);
+    if (glide !== 1) o.frequency.linearRampToValueAtTime(f * glide, t + dur);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(1e-4, t + dur);
+    o.connect(g).connect(bus);
+    o.start(t);
+    o.stop(t + dur);
+  };
+  const noise = (t, dur, gain, f0, f1 = f0) => {
+    const buf = ac.createBuffer(1, Math.ceil(dur * ac.sampleRate), ac.sampleRate), d = buf.getChannelData(0);
+    for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(), lp = ac.createBiquadFilter(), g = ac.createGain();
+    src.buffer = buf;
+    lp.frequency.setValueAtTime(f0, t);
+    lp.frequency.linearRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(1e-4, t + dur);
+    src.connect(lp).connect(g).connect(bus);
+    src.start(t);
+  };
+  for (const [ct, kind, i] of cues) {
+    const t = now + ct;
+    if (kind === "key") noise(t, 0.03, 0.12, 3200);
+    else if (kind === "tick") tone(t, 2400, 0.03, 0.04);
+    else if (kind === "pop") tone(t, PENTA[i], 0.2, 0.08, 1.25);
+    else if (kind === "hop") noise(t, 0.3, 0.08, 400, 2400);
+    else if (kind === "light") { tone(t, 523.25, 0.7, 0.05); tone(t, 783.99, 0.7, 0.04); }
+    else if (kind === "ding") tone(t, i ? 1318.5 : 1046.5, 0.9, 0.06);
+    else if (kind === "thud") tone(t, 160, 0.3, 0.16, 0.5);
+  }
+}
+
+const q = new URLSearchParams(location.search);
+if (q.has("present")) {
+  // the clicker: each scene builds, then holds on its end state (idle loops keep running) until the next key
+  let i = 0, t0 = performance.now();
+  const go = (k, held = false) => {
+    i = Math.max(0, Math.min(SCENES.length - 1, k));
+    t0 = performance.now() - (held ? SCENES[i] * 1000 : 0);
+    play(held ? [] : SCENE_CUES[i]);
+  };
+  addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    const k = e.key.toLowerCase();
+    if (["arrowright", " ", "pagedown", "enter"].includes(k)) { if (i < SCENES.length - 1) go(i + 1); }
+    else if (["arrowleft", "pageup", "backspace"].includes(k)) go(i - 1, true);
+    else if (k === "r") go(0);
+    else if (k === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    else if (k === "m") { if (ac) { ac.close(); ac = null; bus = null; } else ac = new AudioContext(); }
+    else return;
+    e.preventDefault();
+  });
+  addEventListener("click", () => { if (i < SCENES.length - 1) go(i + 1); });
+  const loop = () => {
+    show("s" + i, (performance.now() - t0) / 1000, `${i + 1}/${SCENES.length}${ac ? " · sfx" : ""}`);
+    requestAnimationFrame(loop);
+  };
+  window.ready.then(() => { t0 = performance.now(); loop(); });
+} else if (!q.has("capture")) {
+  const t0 = performance.now(), overview = q.has("overview");
+  const loop = () => {
+    const t = (performance.now() - t0) / 1000;
+    overview ? renderOverview(t % OVERVIEW) : render(t % DURATION);
+    requestAnimationFrame(loop);
+  };
+  window.ready.then(loop);
+}
+</script>
+</body>
+</html>
