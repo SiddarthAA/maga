@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Geist, Geist_Mono, Instrument_Serif, Mukta } from "next/font/google";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -25,7 +26,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <TooltipProvider>
           <ParentProvider>
             <SidebarProvider>
-              <AppSidebar />
+              <Suspense><AppSidebar /></Suspense>
               <SidebarInset className="bg-background">
                 <TopBar />
                 <ApprovalBanner />
