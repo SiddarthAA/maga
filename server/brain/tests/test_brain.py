@@ -1946,3 +1946,55 @@ def test_home_buttons(monkeypatch):
     scripted(monkeypatch, lambda *a: iter(()))
     out = _go(b, "Call the car", "गाड़ी बुला दो", "auto", RIDE_ON, lambda c: ToolResult(c.id, True))
     assert out == ["माँ, कहाँ जाना है?"] and "call_contact" not in names(out) and b.expects_reply("s1"), out
+
+
+def test_pixel_r3_batch(monkeypatch):
+    scripted(monkeypatch, lambda *a: iter(()))
+    # 'बंद करो' over a bhajan Maga played: close (even when the situation item lost the media line), never pause
+    b = brain()
+    b.actions[("maga", "amma")].append((ToolCall("y1", "play_youtube", {"query": "Hanuman Chalisa"}), {}))
+    out = _go(b, "Turn it off", "बंद करो", "auto", ContextPack(), lambda c: ToolResult(c.id, True))
+    assert [x.args for x in out if isinstance(x, ToolCall)] == [{"action": "close"}] and out[-1] == "ठीक है माँ, बंद कर दिया।", out
+    assert not B.PAUSE_BARE.search("बंद करो") and B.PAUSE_BARE.search("रोको")
+    # (a) 'चलाओ' and the phone says stopped: never 'फिर से चला रहा हूँ'
+    playing = ContextPack([ContextItem("Media: 'Bhajan' in com.google.android.youtube is paused", "situation", "situation", 1.0)])
+    out = _go(brain(), "Play it", "चलाओ", "auto", playing, lambda c: ToolResult(c.id, True, {"state": "stopped"}))
+    assert "फिर से चला रहा हूँ, माँ।" not in out and out[-1] == "अभी कुछ नहीं चल रहा, माँ। भजन लगा दूँ?", out
+    # (b) a greeting at the red-flag 'call?' card is not a NO: the turn ends quietly, her words come back as a new turn
+    def fn(model, tools, force, msgs):
+        yield "माँ, आराम से बैठ जाइए।"
+    scripted(monkeypatch, fn)
+    out = run(brain(), "auto", lambda c: ToolResult(c.id, True, {"confirmed": None, "heard": "नमस्ते"} if c.name == "confirm" else {}),
+              text="My chest hurts", verdict=Verdict("emergency", "chest pain"))
+    assert names(out)[-1] == "confirm" and not any(isinstance(x, str) and "ठीक है" in x for x in out[out.index(
+        next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm")):]), out
+    assert B.unanswered(ToolResult("x", True, {"confirmed": None, "heard": "नमस्ते"}))
+    assert not B.unanswered(ToolResult("x", True, {"confirmed": None, "heard": "ऑटो नहीं, कैब"}))
+    assert not B.unanswered(ToolResult("x", True, {"confirmed": False, "heard": "नहीं"}))
+    # (c) 'सुबह और रात दोनों ले लीं': both open slots in one question, one dose_event each
+    scripted(monkeypatch, lambda *a: iter(()))
+    two = ContextPack([ContextItem("Today (amma): Amlodipine 5 mg - not taken yet, due 08:00.", "dose_status", "d1", 1.0),
+                       ContextItem("Today (amma): Metformin 500 mg - not taken yet, due 21:00.", "dose_status", "d2", 1.0)])
+    out = _go(brain(), "I took both, morning and night", "मैंने सुबह और रात दोनों ले लीं", "auto", two,
+              lambda c: ToolResult(c.id, True, {"confirmed": True} if c.name == "confirm" else {}))
+    q = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm").args["question"]
+    assert "एम्लोडिपिन" in q and "मेटफॉर्मिन" in q, q  # both, in Devanagari
+    assert [x.args.get("medication") for x in out if isinstance(x, ToolCall) and x.name == "remember"] == ["Amlodipine 5 mg", "Metformin 500 mg"]
+    # 'Uber Go AC' keeps its case and reads 'उबर गो एसी'
+    assert B.row_name("selected, Uber Go AC, Fare ₹59", case=True) == "Uber Go AC"
+    assert B.deva("Uber Go AC", B.persona("maga")) == "उबर गो एसी"
+
+
+def test_ride_first_item_is_instant_and_son_sees_no_house_numbers(monkeypatch):
+    import sys
+
+    class Slow(FakeRide):
+        async def ask(self, *a, **k):
+            await asyncio.to_thread(__import__("time").sleep, 0.4)  # (asyncio.sleep is patched here) the experts. transliteration (~0.7 s on the Pixel)
+            return self.r
+    where = Slow({**TEMPLE, "drop": None, "place": None}, risk="caution", spoken="माँ, कहाँ जाना है?")
+    monkeypatch.setitem(sys.modules, "experts", where)
+    scripted(monkeypatch, lambda *a: iter(()))
+    out = _go(brain(), "Call the car", "गाड़ी बुला दो", "auto", RIDE_ON, lambda c: ToolResult(c.id, True))
+    assert out == ["ठीक है माँ।", "माँ, कहाँ जाना है?"], out
+    assert B.landmark("204, Road Number 55, CBI Colony, Jubilee Hills, Hyderabad, Telangana 500033", False) == "CBI Colony, Jubilee Hills"

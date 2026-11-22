@@ -100,8 +100,9 @@ def place_hi(context, name: str, p: dict) -> str:
     return deva(str(name), p)
 
 
-def row_name(label: str) -> str:
-    return re.split(r"₹|\d+\s*min|/", re.sub(r"^\s*selected\s*,?\s*", "", label, flags=re.I).split(",")[0])[0].strip().lower()
+def row_name(label: str, case: bool = False) -> str:
+    name = re.split(r"₹|\d+\s*min|/", re.sub(r"^\s*selected\s*,?\s*", "", label, flags=re.I).split(",")[0])[0].strip()
+    return name if case else name.lower()
 
 
 def selected_row(s: dict, want: str, picked: str = "") -> dict | None:
@@ -418,7 +419,7 @@ def _latin_name(name: str, p: dict) -> str | None:
 PLAY_BARE = re.compile(r"^\W*(please\s+)?(play|resume|continue|start)(\s+(it|that|this|the video|the song))?(\s+again)?\W*$|"
                        r"^\W*((इसे|उसे|वो|वही|फिर से|दोबारा)\s*)*(चलाओ|चला दो|चलाइए|लगाओ|लगा दो|लगाइए|चालू करो|चालू कर दो|शुरू करो)\W*$", re.I)
 PAUSE_BARE = re.compile(r"^\W*(please\s+)?(pause|stop)(\s+(it|that|this|the video|the song))?\W*$|"
-                        r"^\W*((इसे|उसे|वो)\s*)*(रोको|रोक दो|रोक दीजिए|रोकिए|बंद करो|बंद कर दो|पॉज़ करो)\W*$", re.I)
+                        r"^\W*((इसे|उसे|वो)\s*)*(रोको|रोक दो|रोक दीजिए|रोकिए|रुको|रुक दो|पॉज़ करो)\W*$", re.I)  # बंद = close
 
 
 def media_state(context: ContextPack) -> str | None:
@@ -426,7 +427,7 @@ def media_state(context: ContextPack) -> str | None:
     text = " ".join(i.text for i in (context.items if context else []) if i.kind == "situation")
     if m := re.search(r"\b(paused|playing)\b", text, re.I):
         return m.group(1).lower()
-    return "opened" if re.search(r"play_youtube|played .{0,80}youtube|youtube.{0,40}(opened|played)", text, re.I) else None
+    return "opened" if re.search(r"play_youtube|played .{0,200}?youtube|youtube.{0,40}(opened|played)", text, re.I) else None
 
 
 PLAY_VERB = re.compile(r"\b(play|resume|continue|start|put on)\b|चलाओ|चला दो|चलाइए|लगाओ|लगा दो|लगाइए|प्ले कर|चालू कर|शुरू कर|"
@@ -460,7 +461,7 @@ MEDIA_CMD = [
 ]
 
 
-def media_command(turn: Turn, context: ContextPack | None) -> str | None:
+def media_command(turn: Turn, context: ContextPack | None, played: bool = False) -> str | None:
     """close | pause | next | previous | volume_up | volume_down | another, from her words; None if it's not about media.
     A bare control phrase counts when something is playing (or was just played); a phrase naming the video always does.
     'WiFi बंद करो' / 'how do I close…' are phone tasks, never media."""
@@ -470,7 +471,7 @@ def media_command(turn: Turn, context: ContextPack | None) -> str | None:
     app = target_app(None, re.sub(r"\bvolume\b", "", text, flags=re.I)) if vol else target_app(None, text)
     if HOWTO.search(text) or (app and app[0] != "com.google.android.youtube"):
         return None
-    has_media = media_state(context) or re.search(MEDIA_WORD, text, re.I)
+    has_media = played or media_state(context) or re.search(MEDIA_WORD, text, re.I)
     for t in [turn.native, turn.text]:  # her own words first ('रोक दो' = pause, even if the pivot says 'stop it')
         for name, rx in MEDIA_CMD:
             if t and rx.search(t) and (has_media or name in ("another", "volume_up", "volume_down", "next", "previous")):
@@ -625,6 +626,14 @@ def took_dose(turn: Turn, context: ContextPack | None = None) -> bool:
 
 YES = re.compile(r"\b(haan|haa|han|ha|yes|yeah|yep|ok|okay|sure|done|ji)\b|हाँ|हां|हा\b|जी|ठीक है|कर दो|लगा दो", re.I)
 NO = re.compile(r"\b(nahi|nahin|nai|no|nope|not yet|cancel|don'?t|mat|forgot)\b|नहीं|नही|ना\b|मत|रहने दो|अभी नहीं|भूल", re.I)
+
+
+def unanswered(r: ToolResult) -> bool:
+    """A confirm result whose words weren't an answer (a greeting, a new request): {confirmed: null, heard}. A fare question
+    or a vehicle switch ('कितना लगेगा?', 'ऑटो नहीं, कैब') is handled where the question was asked, so it isn't one."""
+    heard = str(r.data.get("heard") or r.data.get("text") or "").strip()
+    return bool(r.ok and r.data.get("confirmed") is None and (heard or r.data.get("unanswered"))
+                and not FARE_Q.search(heard) and not switch_vehicle(heard) and confirm_answer(heard) is None)
 
 
 def confirm_answer(text: str) -> bool | None:
@@ -1477,10 +1486,10 @@ class LLMBrain:
         self._expect[turn.session] = False
         p = persona(turn.tenant)
         hi = turn.lang.startswith("hi")
+        gen = self._mark_hindi(self._turn(turn, context, mode, verdict), p, turn, {**self._dev_names, **names_hi(context, p)})
         try:
             self._learn_names(context, p)
-            async for x in self._mark_hindi(self._turn(turn, context, mode, verdict), p, turn,
-                                            {**self._dev_names, **names_hi(context, p)}):
+            async for x in gen:
                 if isinstance(x, ToolCall):
                     em = em or (x.name == "alert_family" and x.args.get("severity") == "critical")  # incl. an expert red flag
                     if x.name in ACTION_TOOLS:
@@ -1489,6 +1498,12 @@ class LLMBrain:
                         yield (last := (prev := _spaced(prev, out)))
                     buf = ""
                     yield (last := x)
+                    if x.name == "confirm" and (r_ := self._results.get(x.id)) and unanswered(r_):
+                        self._results.pop(x.id, None)  # no 'ठीक है, नहीं किया' for a greeting: backend runs her words as a new turn
+                        log.info("confirm %s unanswered: %r", x.id, r_.data.get("heard"))
+                        last = None
+                        await gen.aclose()
+                        return
                     continue
                 buf += x.replace("*", "")  # models sometimes bold words; TTS would read the stars
                 if (cut := _cut(buf)) and (out := ANYTAG.sub("", buf[:cut])).strip():  # a pointer tag is never spoken
@@ -1640,7 +1655,9 @@ class LLMBrain:
                     said += line
                 did.append("ride")
                 return
-            if verdict.risk == "safe" and (cmd := media_command(turn, context)):  # close/next/volume/'not this one': never a search
+            last_media = next((c for c, _ in reversed(self.actions[key]) if c.name in ("play_youtube", "media_control")), None)
+            played = bool(last_media) and not (last_media.name == "media_control" and last_media.args.get("action") == "close")
+            if verdict.risk == "safe" and (cmd := media_command(turn, context, played)):  # close/next/volume/'not this one': never a search
                 async for x in self._media(turn, context, cmd, lines):
                     said += x if isinstance(x, str) else ""
                     yield x
@@ -1664,7 +1681,9 @@ class LLMBrain:
                 call = ToolCall(_id(), "media_control", {"action": act})
                 yield call
                 r_ = await self._wait(call)  # speak after the phone's answer, never before
-                yield (line := (lines["resume"] if act == "play" else lines["paused"]) if r_.ok else lines["nothing_playing"])
+                st_ = str(r_.data.get("state") or "").lower()  # the phone's own state: 'stopped' is never 'फिर से चला रहा हूँ'
+                good = r_.ok and (act != "play" or st_ in ("", "playing"))
+                yield (line := (lines["resume"] if act == "play" else lines["paused"]) if good else lines["nothing_playing"])
                 said += line
                 did.append(call.name)
                 return
@@ -1683,7 +1702,12 @@ class LLMBrain:
                     dest = re.sub(r"^(to|till|until|for|i want to go to|take me to|मुझे)\s+", "", (turn.text or turn.native).strip(" .?!।"), flags=re.I)
                     rq = Turn(turn.tenant, turn.user, turn.session, f"{slot['request']} Destination: {dest}", turn.lang, turn.ts,
                               f"{slot.get('native', '')} {turn.native}".strip(), speaker=speaker(turn))
-                r = await self._ask_expert(ex, "ride", rq, ctx={"destination": dest} if dest else None)
+                job = asyncio.ensure_future(self._ask_expert(ex, "ride", rq, ctx={"destination": dest} if dest else None))
+                done_, _ = await asyncio.wait({job}, timeout=0.25)
+                if not done_:  # the first item stays instant; the plan's line follows
+                    yield (line := lines["ride_ack"])
+                    said += line
+                r = await job
                 if r and not (r.get("plan") or {}).get("drop"):
                     if slot or dest:  # never ask 'where' twice: say back the best guess and confirm it
                         guess = dest or (turn.native or turn.text)
@@ -1993,12 +2017,15 @@ class LLMBrain:
         taken = [r for r in pick if r["status"] == "taken"]
         open_ = [r for r in pick if r["status"] != "taken"]
         hindi = lang_key(turn.lang) == "hi-IN"
+        both = len(open_) > 1 and (len(slots) > 1 or re.search(r"दोनों|सारी|सब|\b(both|all)\b", text, re.I))
         if (pending and DOSE_TAKEN.search(text)) or (not rows and DOSE_TAKEN.search(text) and not DOSE_STATUS.search(text)):
-            yield lines["dose_noted"]  # the answer to the reminder (or no log to check): note it
-            c = ToolCall(_id(), "remember", {"fact": f"{turn.user} took their medicine at {time.strftime('%H:%M')} "
-                                                     f"(said: \"{turn.native or turn.text}\")", "kind": "dose_event", "taken": True})
-            yield c
-            await self._wait(c)
+            yield lines["dose_noted"]  # the answer to the reminder (or no log to check): note it (each slot she named)
+            for r in (open_ if both else [None]):
+                c = ToolCall(_id(), "remember", {"fact": f"{turn.user} took {r['med'] if r else 'their medicine'} at {time.strftime('%H:%M')} "
+                                                         f"(said: \"{turn.native or turn.text}\")", "kind": "dose_event", "taken": True,
+                                                 **({"medication": r["med"]} if r else {})})
+                yield c
+                await self._wait(c)
             return
         at_ = lambda r: (hindi_time(r["at"]) if hindi else r["at"]) or ""  # noqa: E731
         if taken and not open_:
@@ -2017,18 +2044,19 @@ class LLMBrain:
             med = open_[0]["med"] if len(open_) == 1 else ""
         else:
             med = pick[0]["med"] if len(pick) == 1 else ""
-            shown = med or ("दवाई" if hindi else "it")
+            shown = med or (" और ".join(r["med"] for r in open_) if both else "") or ("दवाई" if hindi else "it")
             missed = bool(pick) and all(r["status"] == "missed" for r in pick)
             question = lines["dose_missed" if missed else "dose_not_logged"].format(med=shown)
         q = ToolCall(_id(), "confirm", {"question": question})
         yield q
         if (a := await self._wait(q)).ok and a.data.get("confirmed"):
             yield lines["dose_noted"]
-            c = ToolCall(_id(), "remember", {"fact": f"{turn.user} took {med or 'their medicine'} at {time.strftime('%H:%M')} "
-                                                     f"(said: \"{turn.native or turn.text}\")", "kind": "dose_event", "taken": True,
-                                             **({"medication": med} if med else {})})
-            yield c
-            await self._wait(c)
+            for m_ in ([r["med"] for r in open_] if both else [med]):  # one dose_event per slot she took
+                c = ToolCall(_id(), "remember", {"fact": f"{turn.user} took {m_ or 'their medicine'} at {time.strftime('%H:%M')} "
+                                                         f"(said: \"{turn.native or turn.text}\")", "kind": "dose_event", "taken": True,
+                                                 **({"medication": m_} if m_ else {})})
+                yield c
+                await self._wait(c)
         else:
             yield lines["cancelled"]
 
@@ -2101,7 +2129,8 @@ class LLMBrain:
                 else:  # not her place: the typing path with her words
                     res, drop_set = ToolResult("", False), False
             if res.ok:
-                await _call(on_step, f"Opened {app_name} with the drop set to {res.data.get('address') or dq}")
+                await _call(on_step, f"Opened {app_name} with the drop set to " + (f"{place} ({landmark(dq, False)})" if saved else
+                                                                                  landmark(str(res.data.get('address') or dq), False)))
             else:  # nothing resolved: the screen-driving path (open the app FRESH so no old drop lingers, type the drop)
                 ride_args = None
                 call = ToolCall(_id(), "open_app", {"package": pkg, "fresh": True, **({"uri": deeplink} if deeplink else {})})
@@ -2506,7 +2535,7 @@ class LLMBrain:
                     seen_fare = screen_fare(target) or (fare if forced else "") or \
                         screen_fare(" | ".join(scr.label(n) for n in s.get("nodes", []))) or fare
                 if confirm_line and bookish:  # the ride's 'बुक कर दूँ? लगभग ₹95' only at Book/Choose/Confirm/₹
-                    sel_name = row_name(sel["label"]).title() if ride_vehicle and sel and sel["matches"] else ""
+                    sel_name = row_name(sel["label"], case=True) if ride_vehicle and sel and sel["matches"] else ""
                     sel_name = sel_name if not sel_name or sel_name.lower().startswith(("uber", "ola", "rapido")) else \
                         f"{app_label(s.get('app') or app)} {sel_name}"
                     q = confirm_line.get("fare" if seen_fare else "nofare", "").replace("{fare}", seen_fare) \
