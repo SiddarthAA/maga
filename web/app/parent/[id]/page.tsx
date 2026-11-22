@@ -6,7 +6,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api, clock, clockOf, dueOf, istNow, loadBrief, loadDay, loadTraces, pronoun, slots, useParents, type Brief, type Day, type Dose, type Trace } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { DayPath, DidRow, late, MedRing, rowsOf, sentence } from "../../day";
-import { FamilyTasks } from "../../tasks";
 
 const dayIdx = (ts: number) => Math.floor((ts + 5.5 * 3600) / 86400);
 
@@ -120,7 +119,10 @@ function ParentPage() {
         <Link href="/conversations" className="mt-2 inline-block px-2 text-[14px] text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground">See earlier conversations</Link>
       </section>
 
-      <div className="mt-10 border-t border-border pt-8"><FamilyTasks p={parent} /></div>
+      <p className="mt-10 border-t border-border pt-6 text-[15px] text-muted-foreground">
+        Want something done for {parent.name}?{" "}
+        <button className="font-medium text-good underline decoration-primary/40 underline-offset-4" onClick={() => document.querySelector<HTMLInputElement>('input[aria-label="Ask Maga anything"]')?.focus()}>Ask Maga anything from the bar below.</button>
+      </p>
       <span className="sr-only">{her}</span>
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { BookHeart, House, SlidersHorizontal, Sparkles } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
@@ -24,8 +24,8 @@ export function ParentAvatar({ p, className }: { p: Parent; className?: string }
   );
 }
 
-export function AppSidebar() {
-  const path = usePathname();
+/** The rail's links. Reads the pathname, so it renders inside its own Suspense (see AppSidebar). */
+function RailItems({ path }: { path: string }) {
   const { parents, status } = useParents();
   const { setOpenMobile } = useSidebar();
   const item = (href: string, label: ReactNode, Icon: typeof House | null, active: boolean, extra?: ReactNode) => (
@@ -36,6 +36,31 @@ export function AppSidebar() {
     </SidebarMenuItem>
   );
   return (
+    <>
+      <SidebarGroup>
+        <SidebarGroupContent>
+          <SidebarMenu className="gap-1">
+            {item("/", "Home", House, path === "/")}
+            {(parents ?? []).map((p) => item(`/parent/${p.id}`, p.name, null, path === `/parent/${p.id}`,
+              <span className={cn("dot size-2", STATUS_DOT[status[p.id] ?? "ok"])} aria-label={status[p.id] ? STATUS_WORDS[status[p.id]] : undefined} />))}
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+      <SidebarGroup>
+        <SidebarGroupContent>
+          <SidebarMenu className="gap-1">{NAV.map(([href, label, Icon]) => item(href, label, Icon, !!path && path.startsWith(href)))}</SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+    </>
+  );
+}
+function ActiveRail() { return <RailItems path={usePathname()} />; }
+
+/** The rail itself stays outside Suspense: the sidebar switches to a sheet on phones after hydration, and doing that
+ *  inside a not-yet-hydrated boundary is what caused the 390 px hydration error. Only the links wait for the pathname. */
+export function AppSidebar() {
+  const { setOpenMobile } = useSidebar();
+  return (
     <Sidebar className="[--sidebar-width:13.75rem]">
       <SidebarHeader className="px-4 pb-3 pt-6">
         <Link href="/" className="flex items-baseline gap-2" onClick={() => setOpenMobile(false)}>
@@ -44,20 +69,7 @@ export function AppSidebar() {
         </Link>
       </SidebarHeader>
       <SidebarContent className="px-1">
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu className="gap-1">
-              {item("/", "Home", House, path === "/")}
-              {(parents ?? []).map((p) => item(`/parent/${p.id}`, p.name, null, path === `/parent/${p.id}`,
-                <span className={cn("dot size-2", STATUS_DOT[status[p.id] ?? "ok"])} aria-label={status[p.id] ? STATUS_WORDS[status[p.id]] : undefined} />))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu className="gap-1">{NAV.map(([href, label, Icon]) => item(href, label, Icon, path.startsWith(href)))}</SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        <Suspense fallback={<RailItems path="" />}><ActiveRail /></Suspense>
       </SidebarContent>
     </Sidebar>
   );
