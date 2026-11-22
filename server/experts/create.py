@@ -12,6 +12,7 @@ backend's event loop, and the child gets its own loop, embedder and memory, all 
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import re
@@ -190,3 +191,93 @@ def create(spec: dict, on_progress=None) -> dict:
         raise RuntimeError(err or f"expert build exited with code {p.returncode}")
     load_card.cache_clear()  # this process sees the new card on its next ask/list
     return row
+
+
+# --- draft: one line from the son -> a spec he can edit (DECISIONS 50) ---------------------------------------------
+
+TRUSTED = ("nhs.uk", "medlineplus.gov", "who.int", "cdc.gov", "nih.gov", "mayoclinic.org", "diabetes.org.uk",
+           "heart.org", "arthritis.org", "versusarthritis.org", "bhf.org.uk", "aiims.edu", "icmr.gov.in", "wikipedia.org")
+DRAFT_TOOL = {"name": "draft", "description": "A draft expert card", "parameters": {
+    "type": "object", "required": ["title", "goal", "may", "never", "wikipedia", "urls"], "properties": {
+        "title": {"type": "string", "description": "2-4 words"},
+        "goal": {"type": "string", "description": "one sentence: what it helps her with"},
+        "may": {"type": "array", "items": {"type": "string"}, "description": "3 things it may do, plain words"},
+        "never": {"type": "array", "items": {"type": "string"},
+                  "description": "3 things it must never do, specific to HER medicines and conditions"},
+        "wikipedia": {"type": "array", "items": {"type": "string"}, "description": "2 English Wikipedia article titles"},
+        "urls": {"type": "array", "items": {"type": "object", "required": ["title", "url"], "properties": {
+            "title": {"type": "string"}, "url": {"type": "string"}}},
+            "description": "2-3 real patient pages on nhs.uk, medlineplus.gov or who.int"}}}}
+
+
+async def _draft_llm(line: str, who: str, profile: list[str]) -> dict:
+    from brain import llm
+    prof = "\n".join(f"- {r}" for r in profile) or "(none known)"
+    return await llm.structured(
+        llm.models()[0], "You draft expert cards for an elder-care assistant. Be specific and safe; plain words a "
+        "72-year-old understands. The never-rules must fit HER profile: e.g. knee pain + a BP medicine -> 'never "
+        "suggests painkillers like ibuprofen without Dr. Sharma'.",
+        [{"role": "user", "content": [{"text": f"The son asks for: {line}\n\n{who}'s profile (medicines, conditions, "
+                                                f"doctor):\n{prof}"}]}], DRAFT_TOOL, max_tokens=700)
+
+
+async def _wiki(titles: list[str]) -> list[dict]:
+    import httpx
+    from .build import UA
+
+    async def one(c, t):
+        try:
+            r = await c.get("https://en.wikipedia.org/w/api.php", params=dict(
+                action="opensearch", search=t, limit=1, namespace=0, format="json"))
+            hit = r.json()[1][:1]
+            return {"title": f"{hit[0]} (Wikipedia)", "url": r.json()[3][0]} if hit else None
+        except Exception:
+            return None
+    async with httpx.AsyncClient(headers=UA, timeout=3) as c:
+        return [x for x in await asyncio.gather(*(one(c, t) for t in titles)) if x]
+
+
+async def _verify(urls: list[dict]) -> list[dict]:
+    """Keep only trusted hosts that answer 200 (the model sometimes invents a path)."""
+    import httpx
+
+    async def ok(c, u):
+        host = (urlparse(u.get("url") or "").hostname or "").lower()
+        if not any(host == d or host.endswith("." + d) for d in TRUSTED):
+            return None
+        try:
+            r = await c.get(u["url"])
+            return {"title": u.get("title") or host, "url": str(r.url)} if r.status_code == 200 else None
+        except Exception:
+            return None
+    async with httpx.AsyncClient(headers={"User-Agent": "Mozilla/5.0"}, timeout=3.5, follow_redirects=True) as c:
+        return [x for x in await asyncio.gather(*(ok(c, u) for u in urls)) if x]
+
+
+async def draft(line: str, tenant: str, user: str) -> dict:
+    """experts.draft: the son's one line ('help Amma with her knee pain') -> a spec to show and edit, then pass to
+    create(). Her profile shapes the never-rules. ~3-6 s (fast model + parallel source checks); raises on failure.
+    -> {name, title, goal, may:[3], never:[3], may_do, sources:[{title, url, kind, ref}] (2-4), users:[user]}"""
+    from .runtime import _mine
+    t0 = time.perf_counter()
+    line = (line or "").strip()
+    if not line:
+        raise ValueError("draft needs a line")
+    who = (user or "her").capitalize()
+    profile = await _mine(load_card("health"), line, tenant, user)
+    d = await asyncio.wait_for(_draft_llm(line, who, profile), 6)
+    if not d.get("title"):
+        raise RuntimeError("the model returned no draft")
+    wiki, web = await asyncio.wait_for(asyncio.gather(_wiki(d.get("wikipedia") or [line]), _verify(d.get("urls") or [])), 4)
+    seen, sources = set(), []
+    for s in web + wiki:  # trusted patient pages first, then Wikipedia
+        if s["url"] not in seen and len(sources) < 4:
+            seen.add(s["url"])
+            kind = "wikipedia" if "wikipedia.org" in s["url"] else "web"
+            sources.append(dict(s, kind=kind, ref=s["title"].removesuffix(" (Wikipedia)") if kind == "wikipedia" else s["url"]))
+    if len(sources) < 2:
+        raise RuntimeError(f"found only {len(sources)} trusted source(s) for {line!r}")
+    name = re.sub(r"[^a-z0-9]+", "-", d["title"].lower()).strip("-")[:24].strip("-")
+    may, never = [str(x) for x in d.get("may") or []][:3], [str(x) for x in d.get("never") or []][:3]
+    return {"name": name, "title": d["title"].strip(), "goal": (d.get("goal") or "").strip(), "may": may, "may_do": may,
+            "never": never, "sources": sources, "users": [user], "ms": round((time.perf_counter() - t0) * 1000)}

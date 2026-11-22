@@ -372,3 +372,43 @@ def test_ride_no_empty_fare_key(monkeypatch):
     monkeypatch.setattr(actions, "profile_meta", meta)
     r = asyncio.run(actions.ride(runtime.load_card("ride"), "मंदिर के लिए ऑटो बुला दो", tenant="e2e", user="amma", hour=10))
     assert "est_fare" not in r["plan"] and r["plan"]["fare_from_app"] and "लगभग" not in r["spoken"] and "  " not in r["spoken"]
+
+
+def test_draft_spec(monkeypatch):
+    import pytest
+
+    from experts import create as cr
+
+    async def llm(line, who, profile):
+        assert any("Amlodipine" in r or "Amlong" in r for r in profile)  # her profile reaches the model
+        return {"title": "Knee Pain Help", "goal": "Ease her knee pain safely.", "may": ["a", "b", "c", "d"],
+                "never": ["Never suggests ibuprofen without Dr. Sharma (BP tablet)", "x", "y"], "wikipedia": ["Knee pain"],
+                "urls": [{"title": "NHS: Knee pain", "url": "https://www.nhs.uk/symptoms/knee-pain/"}]}
+
+    async def wiki(titles):
+        return [{"title": "Knee pain (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Knee_pain"}]
+
+    async def verify(urls):
+        return [dict(u) for u in urls]
+
+    async def no_rows(*a, **k):
+        return ContextPack()
+    monkeypatch.setattr(cr, "_draft_llm", llm)
+    monkeypatch.setattr(cr, "_wiki", wiki)
+    monkeypatch.setattr(cr, "_verify", verify)
+    monkeypatch.setattr(runtime, "household", no_rows)
+    d = asyncio.run(cr.draft("help Amma with her knee pain", "maga", "amma"))
+    assert d["name"] == "knee-pain-help" and len(d["name"]) <= 24 and d["users"] == ["amma"]
+    assert len(d["may"]) == 3 and "ibuprofen" in d["never"][0]
+    assert [s["kind"] for s in d["sources"]] == ["web", "wikipedia"] and d["sources"][1]["ref"] == "Knee pain"
+    cr.card_from_spec({**d, "sources": [{"kind": s["kind"], "ref": s["ref"]} for s in d["sources"]]})  # create() accepts it
+
+    async def none(urls):
+        return []
+
+    async def nowiki(titles):
+        return []
+    monkeypatch.setattr(cr, "_verify", none)
+    monkeypatch.setattr(cr, "_wiki", nowiki)
+    with pytest.raises(RuntimeError):
+        asyncio.run(cr.draft("help Amma with her knee pain", "maga", "amma"))
