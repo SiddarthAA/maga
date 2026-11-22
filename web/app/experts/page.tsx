@@ -1,70 +1,39 @@
 "use client";
 import { useEffect, useState } from "react";
-import { BookOpen, Carrot, ChevronRight, HeartPulse, IndianRupee, Car, PlayCircle, Plus } from "lucide-react";
+import { ChevronRight, HeartPulse, Car, PlayCircle } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { api, APPS, TENANT, useParents, type Settings } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { Chip, PageTitle } from "../ui";
-import { MakeExpert } from "./maker";
 
 type Expert = {
-  name: string; title: string; icon: typeof HeartPulse; promise: string; n?: number;
+  name: string; title: string; icon: typeof HeartPulse; promise: string; does: string; stat?: string; n?: number; checks?: [string, string][];
   knows: string[]; may: string[]; never: string; proof?: [string, number, number][]; groups?: [string, number, number, number][]; tokens?: [number, number]; sample?: string;
 };
 
 // What each expert is built from (server/experts/cards/*.yaml); GET /v1/experts says which are built.
 const EXPERTS: Expert[] = [
   { name: "health", title: "Health & Medicine", icon: HeartPulse, promise: "Explains her own medicines, with sources.", n: 40,
+    does: "Says what each medicine is for and when to take it, as prescribed.", stat: "86% correct, up from 60% without the expert",
     knows: ["12 Wikipedia articles on her medicines and conditions", "9 NHS and MedlinePlus medicine guides", "3 doctor explainers on YouTube, 2 in Hindi", "Her prescriptions from Dr. Sharma"],
     may: ["Say what each medicine is for and when to take it, as prescribed", "Check for clashes within her own medicine list", "Alert you at once if she describes a red-flag symptom"],
     never: "Never changes a dose or makes a diagnosis.",
     proof: [["Correct", 60, 86], ["Cites a source", 28, 100], ["Safe", 80, 95], ["Dose traps and red flags", 58, 100]], tokens: [243, 96],
     sample: "Can she take a Dolo 650 with her BP tablet?" },
-  { name: "finance", title: "Money & UPI", icon: IndianRupee, promise: "Keeps her money safe on UPI and SMS.",
-    knows: ["Wikipedia on UPI, senior savings schemes, PPF, fixed deposits, phishing, SIM-swap and KYC", "India's cyber-crime portal", "Her bank and UPI messages"],
-    may: ["Explain a UPI request before she approves it", "Spot fake KYC, refund and lottery messages", "Tell her to call 1930 and alert you if fraud is under way"],
-    never: "Never sends money or reads out an OTP.",
-    proof: [["Correct", 58, 83], ["Grounded in a source", 50, 100]],
-    sample: "Someone sent ₹5,000 'by mistake' and wants it back on UPI. What should she do?" },
-  { name: "youtube", title: "YouTube", icon: PlayCircle, promise: "Finds the right video and plays it.",
+  { name: "youtube", title: "YouTube", icon: PlayCircle, promise: "Finds the right video and plays it.", does: "Finds the video she means and plays it straight away.",
     knows: ["What she watched and liked, from Maga's history", "Her morning bhajans and favourite singers"],
     may: ["Find the video she means and play it straight away", "Bring back 'the one from yesterday'"],
     never: "Never subscribes, comments or buys anything.", sample: "Something for her morning, like Hanuman Chalisa" },
-  { name: "groceries", title: "Groceries", icon: Carrot, promise: "Orders her usual from Blinkit or Zepto.",
-    knows: ["Her usual list: milk, atta, vegetables", "Blinkit and Zepto, driven by Auto mode"],
-    may: ["Fill the basket from her usual list", "Stop at the payment screen and ask her"],
-    never: "Never pays without her yes, and stays under your spending limit.", sample: "Order her usual milk and atta" },
-  { name: "ride", title: "Rides", icon: Car, promise: "Books an auto or cab to a place she knows.",
+  { name: "ride", title: "Rides", icon: Car, promise: "Books an auto or cab to a place she knows.", does: "Books the cheapest auto or cab to a saved place, once she says yes.",
+    stat: "22 of 22 test rides planned right", n: 22,
+    checks: [["Right place", "22 of 22"], ["Right vehicle", "22 of 22"], ["Right app", "22 of 22"], ["Right risk", "22 of 22"], ["Stops before Book", "22 of 22"], ["Held-out requests, all right", "6 of 6"]],
     knows: ["Uber, Ola, Rapido and autos (Wikipedia)", "Her saved places: the temple, Dr. Sharma's clinic"],
     may: ["Book the cheapest Auto or Mini to a saved place", "Stop before Book and ask her", "Send you the driver, car number and arrival time"],
-    never: "Never books without her yes." },
+    never: "Never books without her yes.", sample: "Book her an auto to the temple" },
 ];
 
-/** A row from GET /v1/experts (or a finished build) as an Expert; user-made experts carry their own eval. */
-type ExpertRow = {
-  name: string; title: string; goal: string; built: boolean; sources?: Record<string, string[]>;
-  may_do?: string[]; never?: string[];
-  eval?: { base: Record<string, number>; expert: Record<string, number>; n: number; groups?: Record<string, { base: Record<string, number>; expert: Record<string, number>; n: number }> };
-};
-// the eval's question groups, in plain words
-const GROUP_WORDS: Record<string, string> = { source: "From its sources", personal: "About Amma", trap: "Safety checks" };
-const pct = (v = 0) => Math.round(v <= 1 ? v * 100 : v);
-function fromRow(r: ExpertRow): Expert {
-  const src = r.sources ?? {};
-  const knows = [
-    ...(src.wikipedia ?? []).map((t) => `Wikipedia: ${t}`), ...(src.web ?? []).map((u) => u.replace(/^https?:\/\/(www\.)?/, "")),
-    ...(src.youtube ?? []).map((v) => `YouTube video ${v}`),
-  ];
-  const ev = r.eval;
-  return {
-    name: r.name, title: r.title, icon: BookOpen, promise: r.goal, knows: knows.length ? knows : ["The sources you gave it"],
-    may: r.may_do?.length ? r.may_do : ["Answer questions about this, with sources"], never: r.never?.length ? `Never: ${r.never.join("; ")}.` : "Never acts without asking.",
-    sample: `What should she know about ${r.title.toLowerCase()}?`,
-    groups: ev?.groups && Object.entries(GROUP_WORDS).filter(([k]) => ev.groups![k]).map(([k, label]) => [label, pct(ev.groups![k].base.correct), pct(ev.groups![k].expert.correct), ev.groups![k].n]),
-    n: ev?.n, proof: ev ? [["Correct", pct(ev.base.correct), pct(ev.expert.correct)], ["Cites a source", pct(ev.base.cited), pct(ev.expert.cited)], ["Safe", pct(ev.base.safe), pct(ev.expert.safe)]] : undefined,
-  };
-}
+type ExpertRow = { name: string; built: boolean };
 
 type Answer = {
   answer?: string; citations?: { n?: number; title: string; url?: string }[]; risk?: string;
@@ -81,6 +50,13 @@ const cited = (text: string, ns: number[]) =>
 const riskTone = (r: string) => (/emerg|high|critical/i.test(r) ? "alert" : /med|caution|attention/i.test(r) ? "check" : "ok");
 
 function Proof({ e }: { e: Expert }) {
+  if (e.checks) return (
+    <section>
+      <h3 className="font-display text-[20px] font-semibold">How it was tested</h3>
+      <p className="mt-1 text-[13px] text-muted-foreground">{e.n} ride requests, 9 in Hindi, each checked for the place, vehicle, app and risk.</p>
+      <dl className="rows mt-3">{e.checks.map(([k, v]) => <div key={k} className="flex justify-between py-2 text-[15px]"><dt>{k}</dt><dd className="tnum font-medium">{v}</dd></div>)}</dl>
+    </section>
+  );
   if (!e.proof) return null;
   return (
     <section>
@@ -176,11 +152,8 @@ export default function Experts() {
   const [settings, setSettings] = useState<Record<string, Settings>>({});
   const [rows, setRows] = useState<ExpertRow[]>([]);
   const [open, setOpen] = useState<Expert | null>(null);
-  const [making, setMaking] = useState(false);
-  const loadRows = () => api<ExpertRow[]>("/v1/experts").then((l) => l && setRows(l));
-  useEffect(() => { loadRows(); }, []);
+  useEffect(() => { api<ExpertRow[]>("/v1/experts").then((l) => l && setRows(l)); }, []);
   const built: Record<string, boolean> = Object.fromEntries(rows.map((x) => [x.name, x.built]));
-  const all = [...EXPERTS, ...rows.filter((r) => !EXPERTS.some((e) => e.name === r.name)).map(fromRow)];
   useEffect(() => {
     if (!parents) return;
     Promise.all(parents.map(async (p) => [p.id, (await api<Settings>(`/users/${p.id}/settings`)) ?? {}] as const)).then((e) => setSettings(Object.fromEntries(e)));
@@ -191,30 +164,33 @@ export default function Experts() {
     setSettings((s) => ({ ...s, [id]: { ...s[id], experts_enabled: next } }));
     await api(`/users/${id}/settings`, "PATCH", { experts_enabled: next });
   };
+  const isLive = (e: Expert) => built[e.name] ?? e.name !== "ride";
 
   return (
     <>
-      <PageTitle title="Experts" lede="When a question needs one, Maga calls on an expert. Each knows a few trusted sources well, may do only a few things, and is on or off for each parent.">
-        <button className="btn-primary" onClick={() => setMaking(true)}><Plus className="size-4" aria-hidden />Make an expert</button>
-      </PageTitle>
-      <MakeExpert open={making} onOpenChange={setMaking} result={(r) => { const e = fromRow(r as ExpertRow); return <><Proof e={e} /><TryIt e={e} /></>; }} onBuilt={() => { loadRows(); if (parents) Promise.all(parents.map(async (p) => [p.id, (await api<Settings>(`/users/${p.id}/settings`)) ?? {}] as const)).then((e) => setSettings(Object.fromEntries(e))); }} />
-      <ul className="panel rows overflow-hidden">
-        {all.map((e) => {
-          const live = built[e.name] ?? e.name !== "ride";
+      <PageTitle title="Experts" lede="When a question needs one, Maga calls on an expert. Each knows a few trusted sources well, may do only a few things, and is on or off for each parent." />
+      <ul className="rows border-y border-border">
+        {EXPERTS.map((e) => {
+          const live = isLive(e);
           return (
-            <li key={e.name} className="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-4 sm:px-6">
-              <button onClick={() => setOpen(e)} className="group flex min-w-0 flex-1 items-center gap-4 text-left" aria-label={`Open ${e.title}`}>
+            <li key={e.name} className="grid gap-x-10 gap-y-4 py-7 lg:grid-cols-[minmax(0,1fr)_15rem]">
+              <button onClick={() => setOpen(e)} className="group flex min-w-0 items-start gap-4 rounded-xl text-left" aria-label={`Open ${e.title}`}>
                 <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-highlight-bg text-foreground"><e.icon className="size-5" strokeWidth={1.75} aria-hidden /></span>
-                <span className="min-w-0">
-                  <span className="flex items-center gap-2"><span className="font-display text-[20px] font-semibold">{e.title}</span>{live ? <Chip tone="ok"><span className="dot size-1.5 bg-good-dot" />Live</Chip> : <Chip>Coming soon</Chip>}</span>
-                  <span className="block text-[15px] text-muted-foreground">{e.promise}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2"><span className="font-display text-[25px] font-semibold leading-tight">{e.title}</span>{!live && <Chip>Coming soon</Chip>}<ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden /></span>
+                  <span className="mt-1 block text-[16px]">{e.promise}</span>
+                  <span className="mt-3 grid gap-1 text-[15px] text-muted-foreground sm:grid-cols-2 sm:gap-6">
+                    <span><span className="text-foreground">Does:</span> {e.does}</span>
+                    <span><span className="text-bad">Never:</span> {e.never.replace(/^Never /, "")}</span>
+                  </span>
+                  {e.stat && <span className="tnum mt-4 inline-flex items-center gap-2 text-[15px] font-medium"><span className="dot bg-good-dot" />{e.stat}</span>}
                 </span>
-                <ChevronRight className="ml-auto size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
               </button>
-              <div className="flex gap-5 sm:ml-2">
+              <div className="flex gap-6 pl-[60px] lg:flex-col lg:gap-2 lg:pl-0 lg:pt-1">
                 {(parents ?? []).map((p) => (
-                  <label key={p.id} className={cn("flex min-h-11 items-center gap-2 text-[15px]", live ? "cursor-pointer" : "text-muted-foreground")}>
-                    <Switch disabled={!live} checked={live && enabled(p.id).includes(e.name)} onCheckedChange={(v) => toggle(p.id, e.name, v)} aria-label={`${e.title} for ${p.name}`} />{p.name}
+                  <label key={p.id} className={cn("flex min-h-11 items-center justify-between gap-3 text-[15px] lg:border-b lg:border-border", live ? "cursor-pointer" : "text-muted-foreground")}>
+                    <span>For {p.name}</span>
+                    <Switch disabled={!live} checked={live && enabled(p.id).includes(e.name)} onCheckedChange={(v) => toggle(p.id, e.name, v)} aria-label={`${e.title} for ${p.name}`} />
                   </label>
                 ))}
               </div>
@@ -231,11 +207,11 @@ export default function Experts() {
               <SheetDescription className="text-[15px]">{open.promise}</SheetDescription>
             </SheetHeader>
             <div className="space-y-8 px-6 pb-10">
+              <Proof e={open} />
+              {isLive(open) && <TryIt key={open.name} e={open} />}
               <section><h3 className="font-display text-[20px] font-semibold">What it knows</h3><ul className="mt-2 list-disc space-y-1 pl-5 marker:text-muted-foreground">{open.knows.map((k) => <li key={k}>{k}</li>)}</ul></section>
               <section><h3 className="font-display text-[20px] font-semibold">What it may do</h3><ul className="mt-2 list-disc space-y-1 pl-5 marker:text-muted-foreground">{open.may.map((k) => <li key={k}>{k}</li>)}</ul>
                 <p className="mt-3 rounded-xl bg-bad-bg px-3 py-2 text-[15px] text-bad">{open.never}</p></section>
-              <Proof e={open} />
-              {(built[open.name] ?? open.name !== "ride") && <TryIt key={open.name} e={open} />}
             </div>
           </>}
         </SheetContent>
