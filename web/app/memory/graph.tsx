@@ -24,10 +24,18 @@ export default function MemoryGraph({ g, lit, onPick, height = 560 }: { g: Graph
     return { primary: v("--primary", "#7CC242"), ink: v("--foreground", "#1E3A2B"), muted: v("--muted-foreground", "#6B7B70"), font: getComputedStyle(document.body).fontFamily };
   }, []);
   const still = useMemo(() => matchMedia("(prefers-reduced-motion: reduce)").matches, []);
-  const data = useMemo(() => ({
-    nodes: g.nodes.map((n) => (n.id === g.center ? { ...n, fx: 0, fy: 0 } : { ...n })) as N[],
-    links: g.edges.map((e) => ({ source: e.src, target: e.dst, rel: e.rel })) as L[],
-  }), [g]);
+  const data = useMemo(() => {
+    // one link per pair, edges to her turned outward (replay particles flow from her), none to unknown nodes
+    const ids = new Set(g.nodes.map((n) => n.id)), seen = new Set<string>();
+    const links = g.edges.flatMap((e) => {
+      const [s, t] = e.dst === g.center ? [e.dst, e.src] : [e.src, e.dst];
+      const k = [s, t].sort().join("|");
+      if (s === t || seen.has(k) || !ids.has(s) || !ids.has(t)) return [];
+      seen.add(k);
+      return [{ source: s, target: t, rel: e.rel }];
+    });
+    return { nodes: g.nodes.map((n) => (n.id === g.center ? { ...n, fx: 0, fy: 0 } : { ...n })) as N[], links: links as L[] };
+  }, [g]);
 
   useEffect(() => {
     const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
@@ -42,13 +50,27 @@ export default function MemoryGraph({ g, lit, onPick, height = 560 }: { g: Graph
       for (const n of data.nodes) {
         if (n.id === g.center) continue;
         const a = (ORDER.indexOf(kindOf(n.kind)) / ORDER.length) * 2 * Math.PI;
-        n.vx = (n.vx ?? 0) + (Math.cos(a) * 150 - (n.x ?? 0)) * 0.06 * alpha;
-        n.vy = (n.vy ?? 0) + (Math.sin(a) * 150 - (n.y ?? 0)) * 0.06 * alpha;
+        n.vx = (n.vx ?? 0) + (Math.cos(a) * 190 - (n.x ?? 0)) * 0.05 * alpha;
+        n.vy = (n.vy ?? 0) + (Math.sin(a) * 190 - (n.y ?? 0)) * 0.05 * alpha;
+      }
+    };
+    // ponytail: O(n^2) collision with room for the label; fine for the ~20-60 nodes one person has
+    const collide = () => {
+      const ns = data.nodes;
+      for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) {
+        const a = ns[i], b = ns[j];
+        const dx = (b.x ?? 0) - (a.x ?? 0), dy = (b.y ?? 0) - (a.y ?? 0), d = Math.hypot(dx, dy) || 1;
+        const min = radius(a, g.center) + radius(b, g.center) + 56;
+        if (d >= min) continue;
+        const k = ((min - d) / d) * 0.5;
+        a.vx = (a.vx ?? 0) - dx * k; a.vy = (a.vy ?? 0) - dy * k;
+        b.vx = (b.vx ?? 0) + dx * k; b.vy = (b.vy ?? 0) + dy * k;
       }
     };
     f.d3Force("cluster", cluster as never);
-    (f.d3Force("charge") as unknown as { strength: (v: number) => void } | undefined)?.strength(-90);
-    (f.d3Force("link") as unknown as { distance: (v: number) => void } | undefined)?.distance(70);
+    f.d3Force("collide", collide as never);
+    (f.d3Force("charge") as unknown as { strength: (v: number) => void } | undefined)?.strength(-240);
+    (f.d3Force("link") as unknown as { distance: (v: number) => void } | undefined)?.distance(105);
     fitted.current = false;
     f.d3ReheatSimulation();
   }, [data, g.center, w]);
@@ -64,7 +86,7 @@ export default function MemoryGraph({ g, lit, onPick, height = 560 }: { g: Graph
           height={height}
           graphData={data}
           cooldownTicks={140}
-          onEngineStop={() => { if (!fitted.current) { fitted.current = true; fg.current?.zoomToFit(500, 48); } }}
+          onEngineStop={() => { if (!fitted.current) { fitted.current = true; fg.current?.zoomToFit(500, 72); } }}
           nodeLabel={(n) => `${n.label}: ${n.facts.length} ${n.facts.length === 1 ? "fact" : "facts"}${n.scope === "household" ? ", shared with the household" : ""}`}
           onNodeHover={(n) => setHover(n ? n.id : null)}
           onNodeClick={(n) => onPick(n)}
@@ -83,8 +105,12 @@ export default function MemoryGraph({ g, lit, onPick, height = 560 }: { g: Graph
             const fs = (c ? 13 : hover === n.id ? 12.5 : 11) / Math.max(scale, 0.6);
             ctx.font = `${c || hover === n.id ? 600 : 500} ${fs}px ${css.font}`;
             ctx.textAlign = "center"; ctx.textBaseline = "top";
-            ctx.fillStyle = on ? css.ink : css.muted;
-            ctx.fillText(n.label, x, y + r + 4 + (n.scope === "household" ? 2 : 0));
+            // during a replay, dimmed nodes keep their label only while hovered
+            if (on || hover === n.id) {
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = on ? css.ink : css.muted;
+              ctx.fillText(n.label, x, y + r + 4 + (n.scope === "household" ? 2 : 0));
+            }
             ctx.restore();
           }}
           nodePointerAreaPaint={(n, color, ctx) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(n.x ?? 0, n.y ?? 0, radius(n, g.center) + 4, 0, 2 * Math.PI); ctx.fill(); }}

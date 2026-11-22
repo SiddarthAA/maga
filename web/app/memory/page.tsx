@@ -5,10 +5,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { api, clock, dayName, istNow, loadTraces, translate, useParents, type Memory, type Parent, type Row, type Trace } from "@/lib/maga";
 import { cn } from "@/lib/utils";
+import { X } from "lucide-react";
 import { TraceNumbers, WhyChip } from "../xray";
 import { KINDS, kindOf, type GFact, type GNode, type Graph } from "./kinds";
 
@@ -141,6 +143,47 @@ function Distribution({ g, known }: { g: Graph; known?: number }) {
   );
 }
 
+/** Places she goes (Rides finds 'the temple' or 'Dr. Sharma's clinic' here): add and remove. */
+function Places({ user, name, onChange }: { user: string; name: string; onChange: () => void }) {
+  const [list, setList] = useState<Row[] | null>(null);
+  const [f, setF] = useState({ name: "", address: "" });
+  const [err, setErr] = useState("");
+  const base = `/users/${user}/profile/places`;
+  const load = useCallback(() => api<Row[]>(base).then((r) => setList(r ?? [])), [base]);
+  useEffect(() => { load(); }, [load]);
+  const add = async () => {
+    const ok = await api(base, "POST", { name: f.name.trim(), address: f.address.trim(), aliases: [] });
+    if (!ok) { setErr("Couldn't save the place. Try again."); return; }
+    setF({ name: "", address: "" }); setErr(""); load(); onChange();
+  };
+  const remove = async (r: Row) => {
+    if (!confirm(`Remove ${String(r.data.name)}? Maga won't book rides there by name any more.`)) return;
+    await api(`${base}/${r.id}`, "DELETE"); load(); onChange();
+  };
+  return (
+    <Card className="gap-3 p-5">
+      <h3 className="text-[13px] font-medium text-muted-foreground">Places {name} goes</h3>
+      {list === null ? <Skeleton className="h-16" /> : (
+        <ul className="divide-y divide-border">
+          {list.map((r) => (
+            <li key={r.id} className="flex items-start gap-2 py-2">
+              <div className="min-w-0 flex-1"><p className="text-[15px] leading-snug">{String(r.data.name)}</p>{r.data.address ? <p className="truncate text-[12px] text-muted-foreground">{String(r.data.address)}</p> : null}</div>
+              <Button variant="ghost" size="icon-sm" aria-label={`Remove ${String(r.data.name)}`} onClick={() => remove(r)}><X /></Button>
+            </li>
+          ))}
+          {!list.length && <li className="py-2 text-[13px] text-muted-foreground">No places yet. Add the temple or the clinic, and Maga can book a ride there.</li>}
+        </ul>
+      )}
+      <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) add(); }}>
+        <Input value={f.name} placeholder="Place, e.g. Temple" aria-label="Place name" onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <Input value={f.address} placeholder="Address" aria-label="Address" onChange={(e) => setF({ ...f, address: e.target.value })} />
+        {err && <p role="alert" className="text-[13px] text-destructive">{err}</p>}
+        <Button type="submit" size="sm" disabled={!f.name.trim()}>Add a place</Button>
+      </form>
+    </Card>
+  );
+}
+
 export default function MemoryPage() {
   const { parent } = useParents();
   const [g, setG] = useState<Graph | null | undefined>(undefined);
@@ -149,6 +192,8 @@ export default function MemoryPage() {
   const [pick, setPick] = useState("");
   const [en, setEn] = useState<Map<string, string>>(new Map());
   const [open, setOpen] = useState<GNode | null>(null);
+  const [guardian, setGuardian] = useState("");
+  useEffect(() => { api<{ name: string }[]>("/users?role=guardian").then((x) => setGuardian(x?.[0]?.name ?? "")); }, []);
 
   const load = useCallback(async () => {
     if (!parent) return;
@@ -185,24 +230,26 @@ export default function MemoryPage() {
   };
   // one row per distinct question, newest first (an older duplicate opened by ?trace= still shows as picked)
   const questions = (traces ?? []).filter((x, i, a) => a.findIndex((y) => y.query === x.query) === i);
-  const name = parent?.name ?? "her";
+  const name = parent?.name ?? "Her";
+  // her questions vs the family's /ask: only the family calls her by name or 'she' (cheap heuristic, no origin field yet)
+  const asker = (x: Trace) => (parent && [parent.name, ...parent.aliases].some((a) => a && mentions(x.query, [a])) || /\b(she|her|he|his)\b/i.test(x.query) ? guardian || "Family" : name);
 
   return (
     <>
       <div className="mb-6 mt-4 max-w-[680px]">
         <h1 className="font-heading text-[40px] italic leading-tight sm:text-[52px]">What Maga remembers</h1>
-        <p className="mt-2 text-[15px] text-muted-foreground">Everything Maga knows about {name}, as the graph it thinks with. Pick one of {name}&apos;s questions to see which few facts it used.</p>
+        <p className="mt-2 text-[15px] text-muted-foreground">Everything Maga knows about {name}, as the graph it thinks with. Replay a question to see which few facts it used.</p>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <Card className="relative overflow-hidden p-0">
+        <Card className="relative overflow-hidden p-0 lg:self-start">
           {g === undefined ? <Skeleton className="h-[560px] w-full" /> : g === null ? (
             <p className="grid h-[560px] place-items-center text-muted-foreground">Couldn&apos;t reach Maga&apos;s memory. Try again in a minute.</p>
           ) : <MemoryGraph g={g} lit={lit} onPick={setOpen} />}
           {g && t && (
             <div className="pointer-events-none absolute inset-x-4 top-4 flex flex-col items-start gap-2">
               <div className="max-w-[440px] rounded-xl bg-background/85 px-4 py-3 shadow-sm ring-1 ring-border backdrop-blur">
-                <p className="text-[12px] text-muted-foreground">{name} asked, {when(t.ts)}</p>
+                <p className="text-[12px] text-muted-foreground">{asker(t)} asked, {when(t.ts)}</p>
                 <p className="font-heading text-[22px] leading-snug">&ldquo;{t.query}&rdquo;</p>
                 {en.get(t.query) && <p className="text-[13px] text-muted-foreground">{en.get(t.query)}</p>}
               </div>
@@ -222,13 +269,16 @@ export default function MemoryPage() {
             </ul>
           )}
         </Card>
-        {g ? <Distribution g={g} known={traces?.[0]?.known_tokens} /> : <Skeleton className="h-[560px] rounded-2xl" />}
+        <div className="space-y-6">
+          {g ? <Distribution g={g} known={traces?.[0]?.known_tokens} /> : <Skeleton className="h-[560px] rounded-2xl" />}
+          {parent && <Places key={parent.id} user={parent.id} name={name} onChange={load} />}
+        </div>
       </div>
 
       <section aria-labelledby="replay-h" className="mt-10 grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
         <div>
-          <h2 id="replay-h" className="font-heading text-[28px]">Replay a question</h2>
-          <p className="mt-1 text-[13px] text-muted-foreground">{name}&apos;s recent questions to Maga.</p>
+          <h2 id="replay-h" className="font-heading text-[28px]">Recent questions to Maga</h2>
+          <p className="mt-1 text-[13px] text-muted-foreground">Pick one to replay which facts Maga used.</p>
           {traces === null ? <Skeleton className="mt-4 h-40" /> : !questions.length ? (
             <p className="mt-4 text-muted-foreground">When {name} next asks Maga something, you&apos;ll see here how it found the answer.</p>
           ) : (
@@ -240,7 +290,7 @@ export default function MemoryPage() {
                     <button onClick={() => choose(String(x.id))} aria-pressed={on}
                       className={cn("w-full rounded-xl px-3 py-2 text-left ring-1 ring-border transition hover:bg-card", on && "bg-card ring-primary shadow-[var(--glow,0_8px_32px_-8px_var(--primary))]")}>
                       <span className="block text-[15px] leading-snug">{x.query}</span>
-                      <span className="tnum block text-[12px] text-muted-foreground">{when(x.ts)}{en.get(x.query) ? ` · ${en.get(x.query)}` : ""}</span>
+                      <span className="tnum block text-[12px] text-muted-foreground">{asker(x)} asked, {when(x.ts)}{en.get(x.query) ? ` · ${en.get(x.query)}` : ""}</span>
                     </button>
                   </li>
                 );
@@ -279,7 +329,7 @@ export default function MemoryPage() {
             <SheetHeader>
               <div className="flex items-center gap-2">
                 <span className="size-3 rounded-full" style={{ background: KINDS[kindOf(open.kind)]?.[1] ?? "var(--primary)" }} />
-                <Badge variant="secondary">{KINDS[kindOf(open.kind)]?.[0] ?? cap(open.kind === "her" ? name : open.kind)}</Badge>
+                <Badge variant="secondary">{KINDS[kindOf(open.kind)]?.[0] ?? cap(open.id === g?.center ? name : open.kind)}</Badge>
                 {open.scope === "household" && <Badge variant="outline">Shared with the household</Badge>}
               </div>
               <SheetTitle className="font-heading text-[28px] font-normal">{open.label}</SheetTitle>
