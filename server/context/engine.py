@@ -1204,6 +1204,94 @@ class Engine:
             ns.dirty = True
         return n > 0
 
+    def graph(self, tenant: str, user: str, max_nodes: int = 150, facts_per_node: int = 30) -> dict:
+        """The son's Memory graph (contracts: 'Son's app v3 data'): her entities across her own file and her
+        household's, merged by name, plus a centre node for her; edges from relations and her->entity; every live fact
+        id mapped to the nodes it mentions; and stats. Synchronous, reads only, a few ms."""
+        hid, h = self.household_of(tenant, user)
+        me = next((m for m in (h or {}).get("members", []) if m["user"] == user), {"user": user})
+        my_names = {" ".join(fold(x)) for x in (user, me.get("name") or "", *(me.get("aliases") or [])) if x}
+        center = "me"
+        nodes: dict[str, dict] = {center: {"id": center, "label": me.get("name") or user, "kind": "self",
+                                           "scope": "personal", "facts": []}}
+        edges, fact_nodes, live = [], {}, []
+        rel_of: dict[str, str] = {}
+        day0 = _local(time.time()).date()
+        for owner, scope in self._files(tenant, user):
+            ns = self.ns(tenant, owner)
+            with ns.lock:
+                rows = ns.db.execute("select id, kind, text, observed, meta from fact where superseded_by is null "
+                                     "order by id desc").fetchall()
+                ents = ns.db.execute("select id, name, type from entity").fetchall()
+                mentions = ns.db.execute("select entity, fact from mention").fetchall()
+                rels = ns.db.execute("select src, rel, dst from edge").fetchall()
+            node_of = {}
+            for eid, name, typ in ents:
+                key = " ".join(fold(name)) or f"e{eid}"
+                nid = center if key in my_names else f"n:{key}"
+                node_of[eid] = nid
+                if nid not in nodes:
+                    nodes[nid] = {"id": nid, "label": name, "kind": typ or "", "scope": scope, "facts": []}
+                elif scope == "household":
+                    nodes[nid]["scope"] = "household"
+            facts = {fid: (kind, text, observed, json.loads(meta or "{}")) for fid, kind, text, observed, meta in rows}
+            for fid, (kind, text, observed, meta) in facts.items():
+                live.append((scope, fid, kind, text, observed))
+                fact_nodes[f"{scope}:{fid}"] = []
+            for eid, fid in mentions:
+                if fid in facts and eid in node_of:
+                    nid = node_of[eid]
+                    fid_s = f"{scope}:{fid}"
+                    if nid not in fact_nodes[fid_s]:
+                        fact_nodes[fid_s].append(nid)
+                    kind, text, _, meta = facts[fid]
+                    n = nodes[nid]
+                    if len(n["facts"]) < facts_per_node:
+                        n["facts"].append({"id": fid_s, "text": text, "kind": kind})
+                    k = {"medication": "medicine", "place": "place", "doctor": "doctor", "condition": "condition",
+                         "routine": "routine", "person": "person"}.get(kind)
+                    named = " ".join(fold(str(meta.get("name") or meta.get("title") or ""))) == nid[2:]
+                    if k and named:  # the fact that defines it ("Metformin 500 mg", "Dr. Sharma") says what it is
+                        n["kind"], n["_typed"] = k, True
+                    elif not n["kind"] and not n.get("_typed") and kind in ("medication", "dose_event", "place"):
+                        n["kind"] = "medicine" if kind != "place" else "place"
+                    if kind in ("person", "doctor") and meta.get("relation") and (meta.get("by") in (None, user)):
+                        rel_of.setdefault(nid, str(meta["relation"]))
+            for a, rel, b in rels:
+                if a in node_of and b in node_of and node_of[a] != node_of[b]:
+                    edges.append({"src": node_of[a], "dst": node_of[b], "rel": str(rel or "related")})
+        for fid_s, nids in fact_nodes.items():
+            if not nids:
+                fact_nodes[fid_s] = [center]  # a fact about her day with no named entity lights her node
+        for n in nodes.values():
+            n["kind"] = {"medication": "medicine", "drug": "medicine", "location": "place", "organization": "thing",
+                         "": "thing"}.get(n["kind"], n["kind"])
+            n.pop("_typed", None)
+        keep = sorted((n for n in nodes.values() if n["id"] != center), key=lambda n: -len(n["facts"]))[:max_nodes - 1]
+        kept = {center} | {n["id"] for n in keep}
+        for n in keep:
+            if n["facts"]:
+                edges.append({"src": center, "dst": n["id"],
+                              "rel": rel_of.get(n["id"]) or {"medicine": "takes", "doctor": "sees", "place": "goes to",
+                                                             "condition": "has", "routine": "does"}.get(n["kind"], "knows")})
+        seen = set()
+        edges = [e for e in edges if e["src"] in kept and e["dst"] in kept
+                 and (k := (e["src"], e["dst"], e["rel"])) not in seen and not seen.add(k)]
+        fact_nodes = {f: [x for x in nids if x in kept] or [center] for f, nids in fact_nodes.items()}
+        by_kind: dict[str, int] = defaultdict(int)
+        growth = {day0 - timedelta(days=i): 0 for i in range(6, -1, -1)}
+        for scope, fid, kind, text, observed in live:
+            by_kind[kind] += 1
+            d = _local(observed).date()
+            if d in growth:
+                growth[d] += 1
+        stats = {"facts": len(live), "tokens": sum(_tokens(t) for _, _, _, t, _ in live), "by_kind": dict(by_kind),
+                 "household": sum(1 for x in live if x[0] == "household"),
+                 "personal": sum(1 for x in live if x[0] == "personal"),
+                 "growth": [{"day": d.isoformat(), "n": n} for d, n in growth.items()]}
+        return {"nodes": [nodes[center], *keep], "edges": edges, "center": center, "stats": stats,
+                "fact_nodes": fact_nodes}
+
     # the names backend feature-detects (board, round 5)
     def list_facts(self, tenant: str, user: str, kind: str | None = None, q: str | None = None, limit: int = 100):
         return self.list(tenant, user, kind, q, limit)

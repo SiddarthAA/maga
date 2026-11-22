@@ -343,3 +343,34 @@ def test_took_it_routes_to_medicine_and_maga_lines_are_not_learned(tmp_path, mon
     extract.enrich(eng, "t", "amma", fid)
     assert "amma: Who sent this message?" in seen["text"] and "Action: read_screen" in seen["text"]
     assert "Maga:" not in seen["text"] and "Ravi" not in seen["text"]  # her words and actions only
+
+
+def test_memory_graph_for_the_sons_app(tmp_path):
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    eng.set_household("t", "home", [{"user": "amma", "name": "Amma"}, {"user": "appa", "name": "Appa"},
+                                    {"user": "sid", "name": "Siddarth"}])
+    w = eng.write_sync
+    w("t", "amma", "", "person", {"id": 1, "name": "Siddarth", "relation": "son", "phone": "+91 90000 00001"})
+    w("t", "appa", "", "person", {"id": 2, "name": "Amma", "relation": "wife", "phone": "+91 90000 00003"})
+    w("t", "amma", "", "medication", {"id": 3, "name": "Metformin", "dose": "500 mg", "times": ["21:00"]})
+    w("t", "amma", "", "medication", {"id": 3, "name": "Metformin", "dose": "1000 mg", "times": ["21:00"]})  # supersedes
+    w("t", "amma", "", "relation", {"src": "Siddarth", "rel": "son-of", "dst": "Amma"})
+    w("t", "amma", "Amma felt better after the walk.", "episode")
+    gone = w("t", "amma", "A test fact to forget.", "fact")
+    eng.forget_id("t", "amma", f"personal:{gone}")
+    g = eng.graph("t", "amma")
+    labels = {n["label"]: n for n in g["nodes"]}
+    assert g["center"] == "me" and g["nodes"][0]["label"] == "Amma" and "Siddarth" in labels and "Metformin" in labels
+    assert labels["Metformin"]["kind"] == "medicine" and labels["Siddarth"]["scope"] == "household"
+    assert {"src": "me", "dst": labels["Siddarth"]["id"], "rel": "son"} in g["edges"]
+    assert any(e["rel"] == "son-of" and e["dst"] == "me" for e in g["edges"])  # 'Amma' entity merged into her node
+    texts = [f["text"] for f in labels["Metformin"]["facts"]]
+    assert any("1000 mg" in t for t in texts) and not any("500 mg" in t for t in texts)  # superseded skipped
+    live = {r["id"] for r in eng.list("t", "amma", limit=100)}
+    assert set(g["fact_nodes"]) == live and f"personal:{gone}" not in g["fact_nodes"]
+    assert all(g["fact_nodes"][i] for i in live)  # every live fact lights at least one node
+    st = g["stats"]
+    assert st["facts"] == len(live) and st["tokens"] > 0 and sum(st["by_kind"].values()) == st["facts"]
+    assert st["household"] + st["personal"] == st["facts"] and len(st["growth"]) == 7 and st["growth"][-1]["n"] >= 4
