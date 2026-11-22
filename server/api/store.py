@@ -33,6 +33,7 @@ create table if not exists tasks(
   id text primary key, tenant text not null, user text not null, expert text not null, request text not null,
   asker text not null default '', state text not null, steps text not null default '[]', approval text, result text,
   error text, created real not null, updated real not null);
+create table if not exists translations(key text primary key, src text not null, en text not null, ts real not null);
 create table if not exists doses(
   id integer primary key, tenant text not null, user text not null, medication text not null,
   status text not null check(status in ('taken','missed')), slot text not null default '', ts real not null,

@@ -20,7 +20,7 @@ from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, WebSocket
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import proactive, store, stubs, tasks
+from . import family, proactive, store, stubs, tasks
 from .session import CONNECTED, Session, keep_warm, warm
 
 log = logging.getLogger("api")
@@ -742,6 +742,24 @@ def _onboarding(tenant: str, user: str) -> dict:
     saved = store.settings(tenant, user).get("onboarding") or {}
     old = {new: old for old, new in ONBOARD_ALIASES.items()}
     return {k: bool(saved.get(k, saved.get(old.get(k), False))) for k in ONBOARD_STEPS}
+
+
+# --- son's app v2: the day brief and translation (contracts, end of file) ------------------------
+
+@app.get("/v1/tenants/{tenant}/users/{user}/brief")
+async def day_brief(tenant: str, user: str):
+    get_user(tenant, user)
+    return await family.brief(app.state.v, tenant, user)
+
+
+class TranslateIn(BaseModel):
+    texts: list[str] = Field(max_length=40)
+    to: Literal["en"] = "en"
+
+
+@app.post("/v1/translate")
+async def translate(body: TranslateIn):
+    return {"texts": await family.translate([t[:2000] for t in body.texts])}
 
 
 # --- context X-ray: what the engine fetched for each turn (round 6) -------------------------
