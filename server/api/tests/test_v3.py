@@ -81,3 +81,21 @@ def test_expert_draft(client, monkeypatch):
     r = client.post("/v1/experts/draft", json={"line": "x"})
     assert r.status_code == 502 and "model said no" in r.json()["detail"]
     assert client.post("/v1/experts/draft", json={"line": ""}).status_code == 422
+
+
+def test_expert_draft_async_errors(client, monkeypatch):
+    import asyncio
+    from api import app as appmod
+
+    async def draft(line, tenant=None, user=None):
+        if line == "bad":
+            raise ValueError("Tell me what the expert should help with.")
+        if line == "slow":
+            await asyncio.sleep(5)
+        return {"name": "walks", "title": "Walks", "goal": "g", "sources": [], "may_do": [], "never": [], "users": []}
+    monkeypatch.setitem(sys.modules, "experts", SimpleNamespace(draft=draft))
+    monkeypatch.setattr(appmod, "DRAFT_TIMEOUT_S", 0.2)
+    assert client.post("/v1/experts/draft", json={"line": "evening walks"}).json()["name"] == "walks"
+    r = client.post("/v1/experts/draft", json={"line": "bad"})
+    assert r.status_code == 422 and "what the expert" in r.json()["detail"]
+    assert client.post("/v1/experts/draft", json={"line": "slow"}).status_code == 504

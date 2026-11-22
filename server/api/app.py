@@ -785,6 +785,9 @@ async def ask_about(tenant: str, user: str, body: FamilyAskIn):
     return await family.ask(app.state.v, tenant, user, body.question, body.asker)
 
 
+DRAFT_TIMEOUT_S = 12  # experts.draft takes ~6 s cold
+
+
 class DraftIn(BaseModel):
     line: str = Field(min_length=1, max_length=500)  # the son's one line: 'an expert for Amma's knee exercises'
     tenant: str | None = None
@@ -803,7 +806,12 @@ async def draft_expert(body: DraftIn):
         raise HTTPException(503, "experts.draft isn't available yet (the experts session is building it)")
     kw = {k: v for k, v in (("tenant", body.tenant), ("user", body.user)) if k in inspect.signature(f).parameters}
     try:
-        spec = await f(body.line, **kw) if inspect.iscoroutinefunction(f) else await asyncio.to_thread(f, body.line, **kw)
+        call = f(body.line, **kw) if inspect.iscoroutinefunction(f) else asyncio.to_thread(f, body.line, **kw)
+        spec = await asyncio.wait_for(call, DRAFT_TIMEOUT_S)  # async: awaited on the loop (brain's shared LLM client)
+    except ValueError as e:  # the line can't become an expert
+        raise HTTPException(422, str(e)[:200] or "That line can't become an expert.")
+    except TimeoutError:
+        raise HTTPException(504, "Maga took too long to draft that expert. Please try again.")
     except Exception as e:
         log.exception("experts.draft failed")
         raise HTTPException(502, f"Maga couldn't draft that expert: {str(e)[:200] or type(e).__name__}")
