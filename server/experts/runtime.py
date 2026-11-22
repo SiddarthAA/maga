@@ -276,6 +276,38 @@ VOICE = {  # DECISIONS 54: per parent, Maga speaks as her son or her daughter; H
     "daughter": "You are Maga and speak as her daughter: in Hindi always use feminine forms for yourself (मैं बता "
                 "सकती हूँ, कर रही हूँ, बताती हूँ, पूछूँगी); never सकता / रहा / पूछूँगा for yourself.",
 }
+# How EVERY expert talks to her (shared, so cards made from the web form inherit it); overrides the card persona
+SPEAK = ("HOW TO SPEAK (these override anything above): you are Maga speaking in the FIRST PERSON straight to her "
+         "('मैं' / 'I', 'आप' / 'you'); never call yourself Maga or मगा. Plain words a 72-year-old understands: 'दर्द की "
+         "गोली' / 'pain tablet', 'BP की दवाई', 'शुगर की दवाई', 'सूजन', never jargon (NSAID, एनएसएआईडी, antihypertensive, "
+         "analgesic, hepatic, renal, contraindicated, osteoarthritis-type terms without a plain word). At most 3 short "
+         "sentences in ONE paragraph, plus one 'please ask Dr. Sharma' line when it's needed.")
+# jargon the model still lets through -> plain words (Hindi lines first, then English)
+PLAIN = [(r"एनएसएआईडी(ज़|स)?|एन\.?एस\.?ए\.?आई\.?डी\.?", "दर्द की गोली"), (r"NSAIDs?\b(?=[^\u0900-\u097F]*[\u0900-\u097F])", "दर्द की गोली"),
+         (r"एंटी-?हाइपरटेंसिव", "BP की दवाई"), (r"एनाल्जेसिक", "दर्द की दवा"), (r"हाइपरटेंशन", "हाई BP"),
+         (r"\bNSAIDs\b", "pain tablets like ibuprofen"), (r"\bNSAID\b", "pain tablet like ibuprofen"),
+         (r"\bantihypertensives?\b", "BP tablet"), (r"\banalgesics?\b", "pain tablet"), (r"\bcontraindicated\b", "not safe")]
+_DOC = re.compile(r"\bDr\b|डॉ|doctor", re.I)
+
+
+def plain_voice(text: str, max_sentences: int = 3) -> str:
+    """Cheap post-check for every expert's answer to her: jargon -> plain words; one paragraph; at most 3 sentences
+    plus a final 'ask the doctor' line."""
+    for pat, plain in PLAIN:
+        text = re.sub(pat, plain, text)
+    text = re.sub(r"\s*\n+\s*", " ", text).strip()
+    text = re.sub(r"(डॉ|Dr|Mr|Mrs|Ms|St|मि\.ग्रा|No)\.", "\\1\u2024", text)  # abbreviations aren't sentence ends
+    text = re.sub(r"(\d)\.(\d)", "\\1\u2024\\2", text)  # nor decimals (3.3%)
+    sents = re.findall(r"[^।.!?]+[।.!?]*(?:\s*\[\d+(?:,\s*\d+)*\])*", text)
+    sents = [x.strip() for x in sents if x.strip()]
+    if len(sents) <= max_sentences + 1:
+        out = " ".join(sents) if sents else text
+    else:
+        doc = next((x for x in sents[max_sentences:] if _DOC.search(x)), None)
+        out = " ".join(sents[:max_sentences] + ([doc] if doc else []))
+    return out.replace("\u2024", ".")
+
+
 _SENT = re.compile(r"[^।.!?\n]+")
 _SELF = {  # first-person forms of the WRONG gender for each speaker
     "son": (re.compile(r"(सकती|रही|करती|बताती|देती|चाहती|पाती|लेती|समझती|देखती)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)"),
@@ -402,7 +434,7 @@ def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, fla
     g = card.get("guardrails") or {}
     rules = "\n".join(f"- {r}" for r in g.get("rules") or [])
     ud = card.get("user_data") or {}
-    system = (f"{card['persona'].strip()}\n{VOICE.get(speaker, VOICE['son'])}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
+    system = (f"{card['persona'].strip()}\n{SPEAK}\n{VOICE.get(speaker, VOICE['son'])}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
               f"Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: "
               f"{g.get('caution_when', 'not in the sources')}) or [RISK:emergency] ({g.get('emergency_when', 'a red flag')}), "
               "then the answer. Cite the numbered sources you used like [2]. Never put a marker on the personal list; "
@@ -518,6 +550,8 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
             raw = fix_her_voice(raw, addr, female, others, speaker)
     elif user and not (asker and asker.lower() != user.lower()):  # English: Maga speaks as 'I'
         raw = re.sub(r"\bMaga is\b", "I am", re.sub(r"\bMaga will\b", "I will", raw))
+    if not flags:  # emergency lines stay as the model wrote them (short already)
+        raw = plain_voice(raw)
     n_src = len(kb.items)  # a ref past the last source ('[7]' of 6) is dropped
     answer = _REF.sub(lambda m: m.group(0) if all(1 <= int(x) <= n_src for x in m.group(1).split(",")) else "",
                       clean(raw)).strip()

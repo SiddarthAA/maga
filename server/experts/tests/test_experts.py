@@ -446,3 +446,18 @@ def test_ride_uber_deeplink(monkeypatch):
                              "&dropoff%5Bnickname%5D=Temple&dropoff%5Bformatted_address%5D=Sri+Venkateswara+Temple%2C+Malleswaram")
     assert "deeplink" not in asyncio.run(actions.ride(ride, "प्रिया के घर जाना है", tenant="e2e", user="amma", hour=10))["plan"]
     assert "deeplink" not in asyncio.run(actions.ride(ride, "Phoenix Mall jaana hai", tenant="e2e", user="amma", hour=10))["plan"]
+
+
+def test_plain_voice_for_every_expert():
+    t = ("माँ, घुटने के दर्द में एनएसएआईडी जैसी दवाएँ खुद से न लें [1]।\n\nआप रोज़ हल्की कसरत कर सकती हैं [2]। "
+         "दस मिनट टहलना अच्छा है। सीढ़ियाँ धीरे चढ़ें। गर्म सिकाई भी मदद करती है। कोई दवा लेने से पहले डॉ. शर्मा से पूछ लीजिए।")
+    out = runtime.plain_voice(t)
+    assert "एनएसएआईडी" not in out and "दर्द की गोली" in out and "\n" not in out
+    assert out.count("।") == 4 and out.endswith("डॉ. शर्मा से पूछ लीजिए।") and "[1]" in out
+    assert runtime.plain_voice("Avoid NSAIDs with your BP tablet [1].") == "Avoid pain tablets like ibuprofen with your BP tablet [1]."
+    assert runtime.plain_voice("Dolo 650 is paracetamol. Your BP tablet is Amlong. No problem is listed [1]. Take it as the "
+                               "packet says. If unsure, ask Dr. Sharma.").endswith("listed [1]. If unsure, ask Dr. Sharma.")
+    assert runtime.plain_voice("About 3.3% of people have it [1].") == "About 3.3% of people have it [1]."
+    sys_made, _ = runtime.prompt({"name": "x", "persona": "You are Maga's knee expert.", "guardrails": {}}, "q", ContextPack(),
+                                 [], "amma", [])
+    assert "HOW TO SPEAK" in sys_made and "एनएसएआईडी" in sys_made  # every card, made ones included
