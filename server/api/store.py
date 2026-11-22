@@ -178,6 +178,7 @@ def set_settings(tenant: str, user: str, vals: dict) -> None:
 SEED = {
     "users": [
         dict(id="amma", name="Amma", role="elder", lang="hi-IN", mode="instruct"),
+        dict(id="appa", name="Appa", role="elder", lang="hi-IN", mode="instruct"),
         dict(id="ravi", name="Ravi", role="guardian", lang="en-IN", mode="instruct"),
     ],
     "people": [
@@ -191,10 +192,23 @@ SEED = {
              notes="Lives next door and keeps a spare key."),
     ],
     "households": [dict(id="home", name="Home")],
-    "profile": [],  # {user, kind: medication|relation|condition|doctor|preference, data: {...}}
+    "profile": [  # {user, kind: medication|relation|condition|doctor|preference, data: {...}}
+        dict(user="amma", kind="medication", data=dict(name="Metformin", dose="500 mg", times=["21:00"], food="after dinner",
+             purpose="diabetes", prescribed_by="Dr. Sharma", spoken="मेटफॉर्मिन पाँच सौ")),
+        dict(user="amma", kind="medication", data=dict(name="Amlodipine", dose="5 mg", times=["08:00"], food="after breakfast",
+             purpose="blood pressure", prescribed_by="Dr. Sharma", spoken="एम्लोडिपिन पाँच")),
+        dict(user="appa", kind="medication", data=dict(name="Aspirin", dose="75 mg", times=["14:00"], food="after lunch",
+             purpose="heart", prescribed_by="Dr. Sharma", spoken="एस्पिरिन")),
+        dict(user="amma", kind="condition", data=dict(name="Type 2 diabetes", since="", notes="")),
+        dict(user="amma", kind="condition", data=dict(name="High blood pressure", since="", notes="")),
+        dict(user="amma", kind="place", data=dict(name="Temple", address="Shiva Temple, MG Road, Bengaluru",
+             aliases=["mandir", "मंदिर"], lat=None, lng=None, notes="Goes every Tuesday.")),
+        dict(user="amma", kind="place", data=dict(name="Dr. Sharma's clinic", address="Jayanagar, Bengaluru",
+             aliases=["clinic", "doctor", "डॉक्टर"], lat=None, lng=None, notes="")),
+    ],
     "routines": [
         dict(title="Metformin 500 mg", kind="medicine", schedule="every night after dinner", details="Diabetes tablet."),
-        dict(title="BP tablet", kind="medicine", schedule="every morning", details="Blood pressure tablet."),
+        dict(title="Amlodipine 5 mg", kind="medicine", schedule="every morning after breakfast", details="Blood pressure tablet."),
         dict(title="Morning bhajans", kind="habit", schedule="daily at 7:00 AM", details="Likes to listen to bhajans on YouTube."),
         dict(title="Temple visit", kind="event", schedule="every Tuesday", details="Goes to the temple."),
     ],
@@ -222,7 +236,7 @@ def init() -> list[tuple[str, int]]:
                 c.execute(f"alter table doses add column {col} {ddl}")
     local = PATH.parent / "seed.local.json"
     raw = local.read_bytes() if local.exists() else b""
-    src = f"local:{hashlib.sha1(raw).hexdigest()[:12]}" if raw else "fake"
+    src = f"local:{hashlib.sha1(raw).hexdigest()[:12]}" if raw else "fake-v2"
     if (one("select value from settings where tenant='maga' and user='' and key='seed'") or {}).get("value") == src:
         return []
     seed = SEED | (json.loads(raw) if raw else {})

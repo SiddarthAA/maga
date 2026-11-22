@@ -2,6 +2,8 @@
 
 `load()` imports the real factories and falls back to these per vertical.
 MAGA_STUBS=all (or a comma list like "stt,brain") forces stubs, e.g. in tests.
+A vertical whose provider key is missing from the environment is stubbed too (mock mode for keyless review);
+MAGA_STUBS=none turns that off.
 """
 from __future__ import annotations
 
@@ -97,8 +99,21 @@ FACTORIES = {  # name -> (module, factory, stub)
 }
 
 
+def keyless() -> set[str]:
+    """The verticals whose selected provider has no key in the environment (aws uses ~/.aws, so never counted)."""
+    e = os.environ.get
+    key = {"openai": e("OPENAI_API_KEY"), "sarvam": e("SARVAM_API_KEY"),
+           "elevenlabs": e("ELEVENLABS_API_KEY") or e("ELEVENLABS_API_KEYS")}
+    pick = {"brain": e("LLM_PROVIDER", "openai"), "guard": e("LLM_PROVIDER", "openai"),
+            "stt": e("STT_PROVIDER", "sarvam"), "tts": e("TTS_PROVIDER", "sarvam")}
+    return {v for v, p in pick.items() if p in key and not key[p]}
+
+
 def load() -> SimpleNamespace:
     forced = {s.strip() for s in os.environ.get("MAGA_STUBS", "").split(",") if s.strip()}
+    if "none" not in forced and (missing := keyless()):
+        log.warning("mock mode: no key for %s, using stubs (set the keys in .env, or MAGA_STUBS=none)", sorted(missing))
+        forced |= missing
     out = {}
     for name, (mod, fn, stub) in FACTORIES.items():
         if "all" in forced or name in forced:

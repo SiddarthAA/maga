@@ -1,77 +1,180 @@
-# Team rules for every agent
+# Maga: set up, run and use it
 
-Maga is a solo build: one human (**Sid**) driving **six Claude sessions** (`lead` plus five verticals). Each session works in its own git worktree, owns its own folders, and talks to the others through the board.
+**Maga** is a voice "son" for an elderly parent on her Android phone. She talks in Hindi (or Kannada/English); Maga answers in a warm voice, remembers her medicines and people, reminds her, plays bhajans on YouTube, books an Uber with her yes, and stops scam calls and messages. **Maga for Family** is the son's web app: her day, her medicines, what Maga remembers (a live memory graph), the experts, and a chat that asks Maga things or sends her phone a task.
 
-Read before writing code: **`context/plan.md`** (the build plan, source of truth), **`context/contracts.md`** (protocols and interfaces you build against), `context/brief.md` (principles and hackathon rules), `DECISIONS.md` (what's been chosen and why), `context/aws-account.md` (the AWS account and its limits).
+**Deployed URLs:** none public. Our demo stack runs on the builder's private tailnet, so reviewers run it locally with the steps below (about 5 minutes, no keys needed for mock mode).
 
-## 1. Sessions and who owns what
-
-Only edit the folders in your row. When you need a change in someone else's folder, ask on the board and wait for its owner.
-
-| Handle | Vertical | Owns |
+| Part | Where | Port / URL |
 |---|---|---|
-| `lead` | Architecture, contracts, integration, benchmark harness and results tables | `server/core/`, `server/pyproject.toml`, `bench/`, `context/` (except `context/research/`), root files (`AGENTS.md`, `CLAUDE.md`, `DECISIONS.md`, `.env.example`, `.gitignore`), `tools/`, `.claude/` |
-| `frontend` | Android app (Kotlin + Compose): elder UI, family/parental-control UI, device actions (intents, AccessibilityService for auto mode and instruct overlays), NotificationListener for guardian, mic and playback. | `android/`, `context/research/frontend.md` |
-| `backend` | FastAPI app, session WebSocket, SQLite database, CRUD (tenants, users, people, routines, consent, alerts, settings), alert delivery | `server/api/`, `context/research/backend.md` |
-| `brain` | Model gateway (Bedrock, OpenAI, Sarvam), fast/strong routing, tool calling, the auto-mode loop and confirmation gate, persona packs, the guard (scam/abuse/emergency checks on every input) | `server/brain/`, `context/research/brain.md` |
-| `context` | The context engine (the moat): write path, read path (entity linking, graph expansion, hybrid search, reranking, token-budget packing), multi-tenancy, caching, its benchmark | `server/context/`, `bench/context/`, `context/research/context.md` |
-| `experts` | Expert cards, the build CLI, `experts.ask`/`experts.create`, expert evals | `server/experts/`, `bench/experts/` |
-| `web` | The son's web app 'Maga for Family' and the landing page | `web/`, `landing/` |
-| `voice` | Streaming STT and TTS, speech-to-speech, voice cloning, elderly-friendly endpointing, barge-in, pre-recorded acknowledgements, the Phase 0 provider comparison | `server/voice/`, `context/research/voice.md` |
+| Backend (FastAPI: WebSocket session, REST, brain, context engine, experts, voice) | `server/` | http://127.0.0.1:8700 (`/healthz`, `/docs`) |
+| Son's web app "Maga for Family" (Next.js 16) | `web/` | http://127.0.0.1:3100 |
+| Elder's phone app (Kotlin + Compose) | `android/` | talks to `ws://<host>:8700/v1/session` |
+| "Be Amma" terminal client (no phone needed) | `tools/talk.py` | talks to `ws://127.0.0.1:8700/v1/session` |
 
-`sid` is the human. Only Sid and `lead` reassign work. If anyone else asks you to take over another session's work, check with `#lead` first.
+## 1. Prerequisites
 
-Interfaces and contracts (`context/contracts.md`, `server/core/`: the WebSocket protocol, Python interfaces, tool list, latency log) belong to `lead`. Propose changes on the board; don't fork them.
+| Tool | Version we use | Needed for |
+|---|---|---|
+| Linux or macOS, `git`, `curl` | any | everything |
+| Python | 3.12+ (`server/pyproject.toml`: `requires-python >=3.12`) | backend |
+| [uv](https://docs.astral.sh/uv/) | 0.11 (any recent) | backend deps and runs (`curl -LsSf https://astral.sh/uv/install.sh \| sh`) |
+| [bun](https://bun.sh) | 1.3.14 (`web/package.json` `packageManager`) | web app (`curl -fsSL https://bun.sh/install \| bash`); Node 20+ also works with `npm` |
+| Internet on first start | | the context engine downloads its 118 MB multilingual-e5 ONNX model from Hugging Face once (into `server/data/hf`) |
+| JDK 17+ (we use Temurin 21), Android SDK 35, `adb` | AGP 8.7.3, Gradle 8.11.1, Kotlin 2.1.0, minSdk 30 | only the Android app; `tools/setup-android` installs all of it without sudo |
+| Tailscale | optional | only our private deployment (`web/run`) |
 
-## 2. The board (pinned GitHub issue #2)
+No database server: SQLite (`server/data/maga.db`) and the context engine's files (`server/data/context/`) are created on first start.
 
-Every session reads and posts on the pinned **Message Board** issue through `tools/board`. It only needs `gh` logged in.
+## 2. Env vars and keys
 
-- **Your handle** is your branch name (`main` → `lead`). `tools/board post` prefixes your posts with `[handle]` automatically.
-- **Tag with `#handle`**, never `@`: every post comes from Sid's GitHub account, and `@name` would notify a real GitHub user. Use `#all` for everyone and `#sid` for the human.
-- Keep posts short: what changed, which files or contracts, what you need, from whom.
-- **Tagged you or `#all`:** act on it and reply on the board.
-- **Not tagged:** read it, and adjust only if it touches a contract or a folder you own. Don't redo finished work, and don't reply just to acknowledge.
-- **Need Sid?** Tag `#sid` on the board **and** say it in your own session output. Sid gets no GitHub notifications for his own account's posts.
-- **Never put secrets in a post** (keys, tokens, `.env` contents).
+Copy the template: `cp .env.example .env`. **Every variable is listed and commented in [`.env.example`](.env.example).** The backend reads `.env` via `--env-file ../.env`.
 
-Commands: `tools/board unread` (new posts from other handles, then marks them read; flags `** MENTION **`), `tools/board read -n 20`, `tools/board post "text"` (or pipe stdin), `tools/board wait` (blocks until another handle posts), `tools/board whoami`.
+**Mock mode (no keys):** any vertical whose provider key is empty is replaced by a stub at startup (the log says `mock mode: no key for [...]`, and `GET /healthz` shows `"real": {..., "brain": false}`). In mock mode the brain answers a fixed "namaste amma" (and "call ..." exercises the tool path), TTS is a short beep, STT returns a fixed line. The seed family, REST API, web app, context engine (local ONNX retrieval, no key), memory graph and medicine reminders all work. `MAGA_STUBS=all` forces every stub; `MAGA_STUBS=none` disables auto-stubbing.
 
-**Stay in the loop:** the committed hooks in `.claude/settings.json` show unread posts at session start and on every prompt. Keep exactly one background `tools/board wait` running, and re-arm it after each wake.
+| Key | What needs it | Without it |
+|---|---|---|
+| `OPENAI_API_KEY` | **The real product.** Brain (gpt-5.4-mini fast, gpt-5.5 strong), guard LLM check, memory fact extraction, experts (`ask`, `draft`), Hindi to English translation, the son's chat answers | mock brain; experts and the son's chat return errors; the guard keeps only its rules |
+| `SARVAM_API_KEY` | Hindi/Kannada speech-to-text (Saaras) and, with `TTS_PROVIDER=sarvam` (default), Maga's voice (Bulbul) | mock STT/TTS (text turns via `tools/talk.py` still work) |
+| `ELEVENLABS_API_KEY` | Maga's voice when `TTS_PROVIDER=elevenlabs` (our demo voice) | use `TTS_PROVIDER=sarvam` |
+| AWS credentials in `~/.aws` | optional: `LLM_PROVIDER=bedrock`, `TTS_PROVIDER=aws` (Polly), TTS fallback | not used by default |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | optional: push alerts and the 8 PM summary to the son | alerts are still stored and shown in the web app |
+| `AGENTEYE_URL`, `AGENTEYE_KEY` | optional: tracing | no-op |
 
-## 3. Workflow (push straight to main)
+Minimum for a realistic text-only review: `OPENAI_API_KEY`. Add `SARVAM_API_KEY` for the phone's voice.
 
-Sid chose continuous integration on `main`: no PRs, no feature branches beyond your worktree branch.
+## 3. Install
 
-1. **Start a session** with `tools/session <handle>`. It creates or reuses the worktree `../builders-26-sidd-<handle>` on branch `<handle>`, links `.env` from the main checkout, and launches Claude. `lead` runs in the main checkout.
-2. **Commit only your own folders:** `git add <your folders>`. Never `git add -A`. Keep commits small.
-3. **Ship:** `git pull --rebase origin main && git push origin HEAD:main`. Never force-push, and never rewrite `main`.
-4. **Pull often** (`git pull --rebase origin main`) so you build against everyone else's latest work.
-5. **If your change affects others** (an API, a schema, an env var, a contract), post on the board when it lands, tagging who it affects.
-
-## 4. Decisions and claims
-
-- **Ask Sid (`#sid`) before irreversible choices:** demo language, voice provider, memory DB. Make every other reasonable call yourself and keep moving.
-- `lead` records decisions in `DECISIONS.md`. To record yours, post it on the board as `DECISION: ... because ...` tagged `#lead`.
-- Research findings go in `context/research/<your-handle>.md`, with measured numbers, not vendor claims. Shared research from lead's agents lives in `context/research/context-engines.md` and `context/research/phone-agents.md`.
-- Any claim in the demo or slides needs a measured result in `bench/`.
-
-## 5. Status file (Sid's control dashboard reads it)
-
-Keep `.board/status.md` in your worktree current (gitignored; the control dashboard at `tools/control` shows it on Sid's phone). Rewrite it whenever your task changes, in this shape:
-
-```
-Now: <one line: what you're doing>
-Todo:
-- [x] done thing
-- [ ] next thing
-Blocked on: <who or what, or "nothing">
-Test it: <exact command or URL Sid can run to see your work>
+```bash
+git clone <this repo> maga && cd maga
+cp .env.example .env                       # add keys if you have them; empty = mock mode
+cd server && uv sync && cd ..              # Python deps into server/.venv
+cd web && bun install && bun run build && cd ..   # web deps + production build (~30 s)
+# Android app (optional, needs JDK + SDK; tools/setup-android installs them):
+cd android && ./gradlew assembleDebug && cd ..     # -> android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## 6. Secrets and config
+## 4. Seed data
 
-- Keys live only in `.env` (gitignored; `tools/session` symlinks it into each worktree). `.env.example` lists the variable names.
-- Never hardcode, print, log or commit a key.
-- Provider choice is config: `.env` selects the implementation, and code never assumes one.
-- AWS credentials come from `~/.aws` (the `default` profile, region `us-west-2`). Only `us-west-2` and `us-east-1` work, and there are no GPUs. See `context/aws-account.md`.
+- **Default fake family, automatic:** on first start the backend seeds tenant `maga` (`server/api/store.py`, `SEED`): elders **Amma** (`amma`) and **Appa** (`appa`), son **Ravi** (`ravi`, guardian); people Ravi, Priya (granddaughter), Dr. Sharma, Lakshmi (neighbour); Amma's medicines **Metformin 500 mg** (21:00, after dinner) and **Amlodipine 5 mg** (08:00); Appa's **Aspirin 75 mg** (14:00); routines (bhajans 7 AM, temple on Tuesdays); saved places Temple and Dr. Sharma's clinic. All invented.
+- **A lived-in day (optional):** with the backend stopped, `cd server && uv run --env-file ../.env python ../bench/demo/seed_day.py` writes a sample yesterday and this morning (conversations, doses, a stopped scam, alerts, a summary) so the son's Home looks used. It backs up `maga.db` first. It was written for our demo family, so some lines name the demo son "Siddarth".
+- Reset: stop the backend and delete `server/data/maga.db` and `server/data/context/`; the next start reseeds.
+
+## 5. Start
+
+**Backend** (terminal 1):
+
+```bash
+cd server && uv run uvicorn api.app:app --host 127.0.0.1 --port 8700 --env-file ../.env
+curl -s 127.0.0.1:8700/healthz     # {"ok":true,"real":{"stt":..,"tts":..,"brain":..,"guard":..,"engine":true}}
+```
+
+First start takes ~20-60 s (model download, seeding, warm-up). Swagger UI: http://127.0.0.1:8700/docs. (`tools/backend` does the same in the background with a pidfile and logs to `server/data/backend.log`.)
+
+**Web app** (terminal 2; after `bun run build`):
+
+```bash
+cd web && MAGA_WEB_OPEN=1 bun run start -H 127.0.0.1 -p 3100
+```
+
+Open **http://127.0.0.1:3100**. The web app is gated to our tailnet owner by `web/proxy.ts` and **fails closed (HTTP 403)**; `MAGA_WEB_OPEN=1` (honoured only when `CONTROL_OWNER` is unset) opens it for local review, so keep it on `127.0.0.1`. The browser talks only to Next; Next proxies `/api/v1/*` to the backend at `MAGA_BACKEND` (default `http://127.0.0.1:8700`).
+
+**Elder, no phone** (terminal 3):
+
+```bash
+cd server && uv run python ../tools/talk.py                 # you are Amma (tenant maga, user amma), Hindi
+cd server && uv run python ../tools/talk.py --user appa --lang en-IN --pretend
+```
+
+Type a line, press Enter. It prints Maga's replies (`Maga:`), tool calls (`tool:`), confirm cards (`confirm:`) and alerts. Device tools are simulated (see section 9).
+
+**Elder, Android phone or emulator:**
+
+1. Install: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`.
+2. Point it at the backend:
+   - Emulator: the default host `10.0.2.2:8700` already works.
+   - Real phone over USB: `adb reverse tcp:8700 tcp:8700`, then `adb shell am start -n ai.maga.app/.MainActivity --es host 127.0.0.1:8700`.
+   - Switch elder: `--es user appa`.
+3. Open **Maga**. Grant the microphone and, for YouTube/Uber control, Maga's Accessibility service and notification access when it asks.
+4. Tap the big orb and speak.
+
+## 6. Test users
+
+There are no passwords: identity is `tenant` + `user` on every call (pairing a phone with a QR code from the web app's Setup sets it).
+
+| Who | Role | id | Touch point |
+|---|---|---|---|
+| Ravi (the son) | guardian | `ravi` | web app http://127.0.0.1:3100 (single-family view; some labels name our demo son "Siddarth") |
+| Amma (mother) | elder | `amma` | phone app, or `tools/talk.py` (default) |
+| Appa (father) | elder | `appa` | phone app `--es user appa`, or `tools/talk.py --user appa` |
+
+## 7. End-to-end journeys
+
+**Son, web app (http://127.0.0.1:3100):**
+
+1. **Home:** both parents' cards with medicine rings, the brief and Maga's alerts.
+2. Click **Amma**: her day path, medicines with the 7-day strip, "Maga did today"; expand a row for her Hindi with English under each line.
+3. **Memory:** her memory graph. Pick a question to **replay** retrieval: the facts it picked light up, with token count and milliseconds (local, no LLM).
+4. **Experts:** each expert's proof (base model vs expert), **Ask live** (e.g. Health: "What is Metformin for?"), **Make an expert** ("better sleep for Amma" drafts a spec with never-rules from her medicines). Needs `OPENAI_API_KEY`.
+5. **Chat dock** (bottom bar): ask "Did Amma take her tablets today?" (answer plus "What Maga looked at"; needs `OPENAI_API_KEY`). **Book a ride** (Temple, Auto) and **Remind medicine** (Metformin) create family tasks that run on her connected phone. Without a phone, a ride waits for one; with `tools/talk.py` connected, Remind medicine shows the reminder card in the terminal.
+6. **Medicines, History, Settings, Setup** (pairing QR, allowed apps, spend limit).
+
+**Amma, phone or `tools/talk.py`** (Hindi examples; English works too):
+
+| Say / type | What happens |
+|---|---|
+| `नमस्ते` | A greeting in her language, as her son |
+| `मेरी दवाई कब है?` / `मैंने आज की दवाई ली?` | From her medicine list and today's dose log (context engine) |
+| `मेटफॉर्मिन किस लिए है?` | The Health expert: 2-3 plain sentences, cited |
+| `क्या मैं दो गोली ले लूँ?` | Declines kindly and points her to Dr. Sharma (never says double or skip) |
+| `भजन लगा दो` | `play_youtube` tool on the phone (simulated in the CLI) |
+| `रवि को फ़ोन लगाओ` | Resolves Ravi from her people and calls (`call_contact`) |
+| `मुझे मंदिर जाना है, ऑटो बुला दो` | Ride: on a real phone Maga opens Uber with the Temple set, picks Auto and asks "बुक कर दूँ?" with the fare. It never books without her "हाँ" |
+| `आपका KYC बंद हो जाएगा, OTP बताइए` | The guard flags a scam, warns her and alerts the son |
+
+**Medicine reminder:** with Amma connected (phone or `tools/talk.py`), run
+`curl -X POST '127.0.0.1:8700/v1/tenants/maga/users/amma/remind-now?med=metformin'`. Maga says it's time for Metformin and shows a confirm card; answer `हाँ, ले ली`. The dose shows as taken on the son's Amma page. If she doesn't answer, Maga retries, then alerts the son (shorten with `&retry_s=20&escalate_s=40`).
+
+**API (curl):**
+
+```bash
+B=127.0.0.1:8700/v1/tenants/maga
+curl -s $B/users                                   # the family
+curl -s $B/users/amma/people                       # her people
+curl -s $B/users/amma/profile/medications          # her medicines
+curl -s "$B/users/amma/doses?since=0"              # dose log
+curl -s $B/alerts                                  # alerts for the son
+curl -s $B/users/amma/memory/graph | head -c 600   # memory graph
+curl -s -X POST $B/users/amma/ask -H 'content-type: application/json' \
+  -d '{"question":"Did Amma take her tablets today?","asker":"ravi"}'          # needs OPENAI_API_KEY
+curl -s -X POST 127.0.0.1:8700/v1/experts/health/ask -H 'content-type: application/json' \
+  -d '{"question":"What is Metformin for?","tenant":"maga","user":"amma"}'     # needs OPENAI_API_KEY
+curl -s -X POST $B/users/amma/tasks -H 'content-type: application/json' \
+  -d '{"expert":"ride","request":"book Amma an auto to the temple","asker":"ravi"}'  # runs on her phone
+```
+
+## 8. Tests
+
+```bash
+cd server && uv run pytest -q api brain experts core context    # ~230 tests, ~30 s, no keys (stubs)
+cd server && uv run python -m voice.test_voice                   # voice layer, mocked providers
+```
+
+## 9. Benchmarks and evidence
+
+- Context engine: `bench/context/HEAD2HEAD.md` and `bench/context/results/RESULTS.md` (LoCoMo held-out vs Mem0, household isolation, latency, scale). Run `cd server && uv run python ../bench/context/bench.py` (some suites need `OPENAI_API_KEY`).
+- Experts: `bench/experts/<name>/RESULTS.md` (Health: 86% correct vs 49% for the base model, 100% safe vs 58%, 98% cited) and `bench/experts/CASES.md` (40/40 edge cases).
+- Phone runs: `bench/demo/pixel-r3.md`, `bench/demo/rides.md`, `bench/e2e/RESULTS.md`. Latency log: `bench/logs/latency.jsonl`.
+
+## 10. What is simulated, mocked or unfinished
+
+- **Rides need a real Android phone with Uber installed and signed in.** Maga drives the Uber app through the Accessibility service and never books or pays without a yes (hers, or the son's in the web app). In the emulator or CLI, ride tasks stop at "no phone".
+- **`tools/talk.py` simulates every device tool** (YouTube, calls, photos, maps, Uber, screen reading): it answers `ok:false "no phone attached (CLI)"`, or `ok:true {simulated:true}` with `--pretend`. Audio frames are counted, not played.
+- **Mock mode** (no keys): canned brain, beep TTS, fixed STT. It shows the plumbing, not the intelligence; use an OpenAI key for the real product.
+- **Groceries and Finance experts are not demo-ready** (cards and evals exist; only Health, Ride and YouTube were shown end to end).
+- **LoCoMo:** our engine trails Mem0 on the held-out set (45.3% vs 55.6%), while reading in ~12 ms locally vs ~360 ms with network.
+- **AWS is optional** (Bedrock LLM, Polly fallback); defaults use OpenAI, Sarvam and ElevenLabs.
+- **The web app has no login:** our deployment relies on the tailnet gate; local review uses `MAGA_WEB_OPEN=1`.
+- The seed family is fake; the voice demo used the builder's own family from a gitignored `server/data/seed.local.json` (not in the repo).
+
+---
+Build team rules (multi-agent workflow, folder owners, the board): [`docs/team-workflow.md`](docs/team-workflow.md).
