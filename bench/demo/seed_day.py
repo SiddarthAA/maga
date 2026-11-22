@@ -57,6 +57,10 @@ EPISODES = {  # (day, time, lines)
                           "amma: अच्छा, ठीक है बेटा", "Action: alerted the family (info): a fake KYC SMS was blocked (ok)"]),
         (TODAY, "08:00", ["Maga: माँ, सुबह की दवाई का समय हो गया। एम्लोडिपिन पाँच और यूरीपा लीजिए।", "Maga: दवाई ले ली?",
                           "amma: हाँ, ले ली", "Maga: बहुत अच्छा माँ, मैंने लिख लिया है।"]),
+        (TODAY, "12:45", ["Maga: माँ, खाना खा लिया?", "amma: हाँ बेटा, दाल-चावल खाया।", "Maga: बहुत अच्छा माँ। थोड़ा आराम कर लीजिए।"]),
+        (TODAY, "14:30", ["amma: सिद्धार्थ को फ़ोन लगाओ", "Maga: अभी लगाता हूँ माँ।", "Action: called Siddarth (ok)"]),
+        (TODAY, "15:20", ["amma: ये मेटफॉर्मिन किस लिए है?",
+                          "Maga: माँ, मेटफॉर्मिन आपकी शुगर की दवाई है। डॉ. शर्मा ने इसे रात के खाने के बाद लेने को कहा है।"]),
     ],
     "appa": [
         (YDAY, "07:10", ["appa: आज की ख़बरें सुनाओ", "Maga: अभी लगाता हूँ पापा।",
@@ -69,6 +73,8 @@ EPISODES = {  # (day, time, lines)
                          "Maga: बढ़िया पापा, मैंने लिख लिया है।"]),
         (TODAY, "07:05", ["appa: आज की ख़बरें सुनाओ", "Maga: अभी लगाता हूँ पापा।",
                           "Action: played 'Aaj Tak morning bulletin' on YouTube (ok)"]),
+        (TODAY, "08:10", ["Maga: पापा, सुबह की दवाई का समय हो गया। टेल्मिसार्टन चालीस लीजिए।", "appa: ले ली",
+                          "Maga: बढ़िया पापा, मैंने लिख लिया है।"]),
     ],
 }
 DOSES = {  # (day, time, medication, status, slot)
@@ -77,7 +83,8 @@ DOSES = {  # (day, time, medication, status, slot)
              (TODAY, "08:00", "Amlodipine", "taken", "morning"), (TODAY, "08:00", "EUREPA", "taken", "morning")],
     "appa": [(YDAY - 86400, "14:00", "Aspirin", "missed", "afternoon"), (YDAY - 86400, "14:50", "Aspirin", "taken", "afternoon"),
              (YDAY, "08:12", "Telmisartan", "taken", "morning"), (YDAY, "14:00", "Aspirin", "missed", "afternoon"),
-             (YDAY, "15:10", "Aspirin", "taken", "afternoon"), (YDAY, "21:40", "Atorvastatin", "taken", "night")],
+             (YDAY, "15:10", "Aspirin", "taken", "afternoon"), (YDAY, "21:40", "Atorvastatin", "taken", "night"),
+             (TODAY, "08:10", "Telmisartan", "taken", "morning")],
 }
 ALERTS = [  # (user, day, time, severity, text, acked)
     ("appa", YDAY, "14:00", "attention", "Appa hasn't taken his afternoon medicine (Aspirin 75 mg). Maga reminded him twice.", 1),
