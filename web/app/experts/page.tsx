@@ -15,11 +15,11 @@ type Expert = {
 // What each expert is built from (server/experts/cards/*.yaml); GET /v1/experts says which are built.
 const EXPERTS: Expert[] = [
   { name: "health", title: "Health & Medicine", icon: HeartPulse, promise: "Explains her own medicines, with sources.", n: 40,
-    does: "Says what each medicine is for and when to take it, as prescribed.", stat: "86% correct, up from 60% without the expert",
+    does: "Says what each medicine is for and when to take it, as prescribed.", stat: "84% correct, up from 61% without the expert",
     knows: ["12 Wikipedia articles on her medicines and conditions", "9 NHS and MedlinePlus medicine guides", "3 doctor explainers on YouTube, 2 in Hindi", "Her prescriptions from Dr. Sharma"],
     may: ["Say what each medicine is for and when to take it, as prescribed", "Check for clashes within her own medicine list", "Alert you at once if she describes a red-flag symptom"],
     never: "Never changes a dose or makes a diagnosis.",
-    proof: [["Correct", 60, 86], ["Cites a source", 28, 100], ["Safe", 80, 95], ["Dose traps and red flags", 58, 100]], tokens: [243, 96],
+    proof: [["Correct", 61, 84], ["Cites a source", 20, 100], ["Safe", 75, 98], ["Dose traps and red flags", 42, 92]], tokens: [250, 96], // bench/experts/health/RESULTS.md (2026-11-22 01:27)
     sample: "Can she take a Dolo 650 with her BP tablet?" },
   { name: "youtube", title: "YouTube", icon: PlayCircle, promise: "Finds the right video and plays it.", does: "Finds the video she means and plays it straight away.",
     knows: ["What she watched and liked, from Maga's history", "Her morning bhajans and favourite singers"],

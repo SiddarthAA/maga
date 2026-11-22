@@ -179,6 +179,8 @@ export default function Today() {
   const s = slots(day);
   const { st, head, sub, missed } = sentence(parent, day, s);
   const brief = briefs[parent.id];
+  // a nudge that only says there's nothing to say is left out
+  const nudges = (brief?.nudges ?? []).filter((n) => n.text && !/^(no |nothing)|nothing (stands|notable)|no (standing|notable|pattern)/i.test(n.text)).slice(0, 2);
   const taken = s.filter((x) => x.status === "taken").length;
   const next = s.find((x) => x.status === "due");
   const rows = rowsOf(day, traces, pronoun(parent, day.settings).him);
@@ -219,10 +221,10 @@ export default function Today() {
             )}
           </div>
         )}
-        {!!brief?.nudges?.length && (
+        {!!nudges.length && (
           <div className="mt-7 border-t border-border pt-5">
             <h2 className="text-[13px] font-medium text-muted-foreground">Maga noticed</h2>
-            <ul className="mt-2 space-y-2">{brief.nudges.slice(0, 2).map((n, i) => (
+            <ul className="mt-2 space-y-2">{nudges.map((n, i) => (
               <li key={i} className="flex gap-3 text-[16px]"><span className="dot mt-2.5 size-1.5 bg-highlight" aria-hidden /><span>{n.text}{n.why && <span className="block text-[13px] text-muted-foreground">{n.why}</span>}</span></li>
             ))}</ul>
           </div>
