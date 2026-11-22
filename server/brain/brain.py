@@ -29,7 +29,57 @@ from . import llm, screen as scr
 
 BUDGET = 12  # steps per instruct guide
 AUTO_BUDGET = 22  # steps per auto task: the real Uber flow (Pixel round 3) needs ~15-20
-NEVER_TAP = re.compile(r"different city|search in a different city|change (the )?city|select city", re.I)  # ride apps
+NEVER_TAP = re.compile(r"different city|search in a different city|change (the )?city|select city|or similar|fare breakdown|"
+                       r"^inbox$|^\s*inbox\b", re.I)  # ride apps: never these rows/buttons
+PRODUCT = re.compile(r"\b(uber ?)?(auto|moto|go|go sedan|sedan|premier|xl|comfort|intercity|outstation|rentals?|bike|green|pet)\b", re.I)
+FAR = re.compile(r"intercity|outstation|rental", re.I)
+WANT = {"auto": re.compile(r"\b(uber ?)?auto\b|\bmoto\b|rickshaw", re.I),
+        "mini": re.compile(r"\b(uber ?)?go\b|\bgo sedan\b|\bsedan\b|\bpremier\b|\bcomfort\b|\bmini\b", re.I)}
+
+
+def product_rows(s: dict) -> list[dict]:
+    """Uber's product list, read deterministically: [{node, label, fare (float), far (intercity/outstation/rental)}]."""
+    rows = []
+    for n in s.get("nodes", []):
+        lab = str(n.get("text") or n.get("desc") or "")
+        if PRODUCT.search(lab) and (m := FARE.search(lab)) and not NEVER_TAP.search(lab) and not BOOKISH_BTN.search(lab):
+            rows.append({"node": n, "label": lab, "fare": float(m.group(1).replace(",", "")), "far": bool(FAR.search(lab)),
+                         "selected": bool(re.search(r"\bselected\b", lab, re.I))})
+    return rows
+
+
+BOOKISH_BTN = re.compile(r"^\s*(choose|book|confirm|request)\b", re.I)
+
+
+def booking_button(n: dict) -> bool:
+    lab = str(n.get("text") or n.get("desc") or "")
+    return bool(n.get("clickable")) and bool(BOOKISH_BTN.search(lab)) and "₹" not in lab and not re.search(r"promotion|promo|offer", lab, re.I)
+
+
+def drop_on_screen(s: dict, drop: str) -> bool:
+    """Is her destination what Uber shows? Fuzzy: a name/address word of the drop (4+ letters) in a non-product label."""
+    # ponytail: word overlap; a pickup in the same area as the drop could pass. Compare against Uber's drop field if it gets an id.
+    want = {w for w in re.findall(r"[a-z\u0900-\u097f]{4,}", (drop or "").lower())} - {
+        "road", "cross", "main", "near", "temple", "mall", "layout", "nagar", "city", "india", "bengaluru", "bangalore", "karnataka"}
+    if not want:
+        want = {w for w in re.findall(r"[a-z\u0900-\u097f]{4,}", (drop or "").lower())}
+    rows = {id(r_["node"]) for r_ in product_rows(s)}
+    labels = " ".join(scr.label(n).lower() for n in s.get("nodes", []) if id(n) not in rows)
+    return any(w in labels for w in want)
+
+
+def row_name(label: str) -> str:
+    return re.split(r"₹|\d+\s*min|/", re.sub(r"^\s*selected\s*,?\s*", "", label, flags=re.I).split(",")[0])[0].strip().lower()
+
+
+def selected_row(s: dict, want: str, picked: str = "") -> dict | None:
+    """The product the screen has selected: a 'selected' row, else the row the Choose/Book button names, else the only row,
+    else the row this run picked. {label, fare, matches: the plan's vehicle and not outstation}. Never a header or promo."""
+    rows = product_rows(s)
+    btn = " ".join(scr.label(n).lower() for n in s.get("nodes", []) if booking_button(n))
+    sel = (next((r_ for r_ in rows if r_["selected"]), None) or next((r_ for r_ in rows if row_name(r_["label"]) and row_name(r_["label"]) in btn), None)
+           or (rows[0] if len(rows) == 1 else None) or next((r_ for r_ in rows if picked and row_name(r_["label"]) == picked), None))
+    return {**sel, "matches": bool(WANT[want].search(sel["label"])) and not sel["far"]} if sel else None
 
 log = logging.getLogger("brain")
 if not log.handlers:  # uvicorn doesn't configure the root logger, so give guide/auto step lines their own INFO handler
@@ -937,6 +987,10 @@ def chain_ok(agreed: dict, target: str, fare_now: str, s: dict) -> bool:
     return not (a and b) or abs(b - a) <= 0.2 * a
 
 
+class _Forced(Exception):
+    """The product list decided the step by rule (no model call)."""
+
+
 def plain_vehicle(vehicle: str, app: str) -> str:
     """'Uber Go' -> 'an Uber Go'; 'auto' -> 'an Uber auto'."""
     v = vehicle if app.lower() in vehicle.lower() else f"{app} {vehicle}"
@@ -1517,7 +1571,12 @@ class LLMBrain:
                 call = ToolCall(_id(), "read_screen", {})
                 yield call
                 sc = scr.flat((await self._wait(call)).data) or {}
-                fare_ = screen_fare(" | ".join(scr.label(n) for n in sc.get("nodes", []))) or (ride_["r"].get("plan") or {}).get("est_fare", "")
+                plan_ = ride_["r"].get("plan") or {}
+                want_ = "auto" if WANT["auto"].search(f"{plan_.get('vehicle_label') or ''} {plan_.get('vehicle') or ''}") else "mini"
+                sel_ = selected_row(sc, want_)  # her vehicle's own row, never a header/promo or another product
+                mine = [r_ for r_ in product_rows(sc) if WANT[want_].search(r_["label"]) and not r_["far"]]
+                fare_ = (f"₹{round(sel_['fare'])}" if sel_ and sel_["matches"] else f"₹{round(min(r_['fare'] for r_ in mine))}" if mine
+                         else "" if product_rows(sc) else plan_.get("est_fare", ""))
                 q = ToolCall(_id(), "confirm", {"question": lines["ride_fare"].format(fare=fare_) if fare_ else lines["ride_fare_unknown"]})
                 yield q
                 if (a := await self._wait(q)).ok and a.data.get("confirmed"):
@@ -1956,20 +2015,22 @@ class LLMBrain:
         app_name = str(plan.get("app") or "Uber").capitalize()
         self._last_ride[(turn.tenant, turn.user)] = {"r": r, "ts": time.time()}  # for 'cab nahi auto' / 'कितना लगेगा?' next
         deeplink = plan.get("deeplink") if reopen else None
-        drop_set = False
+        drop_set, ride_args = False, None
         if reopen:  # open_ride FIRST: the phone geocodes the drop and opens Uber on the product list with it set
             city = plan.get("city") or os.environ.get("MAGA_CITY", "")
             dq = re.sub(r"\s*\([^)]{1,40}\)\s*$", "", str(plan.get("drop") or place)).strip()
-            call = ToolCall(_id(), "open_ride", {"app": str(plan.get("app") or "uber").lower(),
-                                                 "drop_query": f"{dq}, {city}" if city and city.lower() not in dq.lower() else dq,
-                                                 "drop_name": str(plan.get("place") or place)})
+            ride_args = {"app": str(plan.get("app") or "uber").lower(),
+                         "drop_query": f"{dq}, {city}" if city and city.lower() not in dq.lower() else dq,
+                         "drop_name": str(plan.get("place") or place)}
+            call = ToolCall(_id(), "open_ride", ride_args)
             yield call
             res = await self._wait(call)
             drop_set = res.ok
             if res.ok:
                 await _call(on_step, f"Opened {app_name} with the drop set to {res.data.get('address') or dq}")
-            else:  # nothing resolved: the screen-driving path (open the app, type the drop)
-                call = ToolCall(_id(), "open_app", {"package": pkg, **({"uri": deeplink} if deeplink else {})})
+            else:  # nothing resolved: the screen-driving path (open the app FRESH so no old drop lingers, type the drop)
+                ride_args = None
+                call = ToolCall(_id(), "open_app", {"package": pkg, "fresh": True, **({"uri": deeplink} if deeplink else {})})
                 yield call
                 res = await self._wait(call)
                 drop_set = bool(deeplink and res.ok)
@@ -2013,6 +2074,8 @@ class LLMBrain:
                                                                          "nofare": lines["ride_confirm_nofare"].replace("{vehicle}", vehicle)},
                                   label=f"book {family_name(p, turn)}'s ride to {place}", fare=fare,
                                   family_question=f"Book {vehicle} to {drop}{{fare}}?", prefer=f"{place_name} {drop}",
+                                  ride_vehicle=vehicle, ride_place=str(place), ride_drop=f"{place_name} {drop}",
+                                  drop_fresh=(bool(ride_args) and drop_set) or not reopen,  # a switch: same, already-checked trip
                                   approve=(lambda q, d: approve(q, {**d, "fare": d.get("fare") or fare, "vehicle": vehicle, "place": place}))
                                   if approve else None,
                                   on_step=on_step):
@@ -2055,13 +2118,14 @@ class LLMBrain:
 
     async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: dict | None = None,
                     approve=None, on_step=None, label: str | None = None, fare: str = "", family_question: str | None = None,
-                    prefer: str = ""):
+                    prefer: str = "", ride_vehicle: str = "", ride_place: str = "", ride_drop: str = "", drop_fresh: bool = False):
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why, confirmed?, screen}.
         confirm_line = {'fare': ..., 'nofare': ...} replaces the gate's question at a Book/Choose step (rides: 'बुक कर दूँ? ₹80');
         family_question is the son's English approval question ({button} {name} {fare} filled in)."""
         self._last_out[turn.session] = out  # family tasks read the outcome (ok/confirmed/why) when the loop ends
         try:
-            async for x in self._auto_steps(turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question, prefer):
+            async for x in self._auto_steps(turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question, prefer,
+                                            ride_vehicle, ride_place, ride_drop, drop_fresh):
                 yield x
         except BaseException:  # she spoke over it ('रुको'): the backend cancelled this turn mid-task
             self._interrupted[turn.session] = time.time()
@@ -2076,7 +2140,8 @@ class LLMBrain:
                 return
             await asyncio.sleep(0.1)
 
-    async def _auto_steps(self, turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question, prefer=""):
+    async def _auto_steps(self, turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question, prefer="",
+                          ride_vehicle="", ride_place="", ride_drop="", drop_fresh=False):
         lines = lines_for(p, turn)
         system = AUTO_SYS.format(lang=p["lang"].get(lang_key(turn.lang), turn.lang), voice=voice_note(p, turn) + talking_to(p, turn))
         done, prev, same, steps = [], None, 0, {}
@@ -2088,6 +2153,8 @@ class LLMBrain:
             out["why"] = steps["stop"]
             return
         last_tap, pre_digest, retried, deferred, last_call, agreed = None, None, False, False, None, None
+        picked = ""  # the product row this run tapped (by name)
+        refusals, drop_reset, drop_ok = 0, False, drop_fresh or not ride_drop
         for step in range(1, AUTO_BUDGET + 1):
             if step > 1:  # after an action the next screen may still be loading
                 await self._quiet(turn.session)  # wait for Uber's sheet to stop animating (pushed frames), at most 1.5 s
@@ -2170,11 +2237,88 @@ class LLMBrain:
                 break
             wins = [(w.get("type"), w.get("title"), w.get("app"), bool(w.get("pip"))) for w in s.get("windows") or []]
             log.info("auto step=%d windows=%s", step, [f"{t}:{ti}" for t, ti, _, _ in wins] or [s.get("app")])
+            drop_ok = drop_ok or drop_on_screen(s, ride_drop)  # SAFETY (11:15): never a stale drop from the last run
+            rows = product_rows(s) if ride_vehicle and str(s.get("app")) in scr.RIDE_PKGS else []
+            if len(rows) < 2 and not any(re.match(r"\s*(choose|book)\b", str(n_.get("text") or ""), re.I) for n_ in s.get("nodes", [])):
+                rows = []  # one fare line on a Confirm pickup / Request screen isn't the product list
+            if rows and not drop_ok:  # an old product list: the model re-sets the drop; no booking question until it shows hers
+                rows = []
+                if not drop_reset:
+                    drop_reset = True
+                    done.append(f"this isn't her trip (the destination on screen isn't {ride_place}): clear the destination, "
+                                f"type '{ride_drop}' and pick the matching suggestion")
+                    self._trace(turn.session, {"step": step, "drop_unverified": ride_drop})
+            if rows:  # Uber's product list: decide here, by rule, not by the model
+                want = "auto" if WANT["auto"].search(ride_vehicle) else "mini"
+                near = [r_ for r_ in rows if not r_["far"]]
+                match = [r_ for r_ in near if WANT[want].search(r_["label"])]
+                alt = [r_ for r_ in near if not WANT[want].search(r_["label"]) and r_["fare"] <= 1500]
+                cheapest = min(rows, key=lambda r_: r_["fare"])
+                hindi = lang_key(turn.lang) == "hi-IN"
+                if not (match and min(m_["fare"] for m_ in match) <= 1500) and not alt:  # only outstation / far too dear: stop
+                    fare_txt = f"₹{round(cheapest['fare']):,}"
+                    veh_hi = ("ऑटो" if want == "auto" else "कैब") if hindi else ("an auto" if want == "auto" else "a cab")
+                    q_ = ToolCall(_id(), "confirm", {"question": lines["ride_none"].format(place=ride_place or "वहाँ", vehicle=veh_hi,
+                                                                                            fare=fare_txt)})
+                    yield q_
+                    a_ = await self._wait(q_)
+                    if a_.ok and a_.data.get("confirmed"):
+                        c_ = ToolCall(_id(), "alert_family", {"severity": "attention", "summary":
+                                      f"{family_name(p, turn)} tried to book {('an auto' if want == 'auto' else 'a cab')} to "
+                                      f"{ride_place or 'her destination'}, but Uber only offered {cheapest['label'][:60]} from where "
+                                      f"she is (about {fare_txt}). Nothing was booked."})
+                        yield c_
+                        await self._wait(c_)
+                    await _call(on_step, f"Stopped: Uber only offered {cheapest['label'][:60]} (about {fare_txt}). Nothing was booked.")
+                    out.update(ok=False, why="no matching ride from here")
+                    return
+                pick = min(match, key=lambda r_: r_["fare"]) if match else None
+                if not pick:  # the vehicle she asked for is missing: offer the close one, once
+                    pick = min(alt, key=lambda r_: r_["fare"])
+                    alt_name = PRODUCT.search(pick["label"]).group(0).strip().title()
+                    alt_name = alt_name if alt_name.lower().startswith("uber") else f"Uber {alt_name}"
+                    fare_txt = f"₹{round(pick['fare'])}"
+                    q_ = ToolCall(_id(), "confirm", {"question": lines["ride_alt"].format(  # always asked: a different vehicle
+                        vehicle=("ऑटो" if want == "auto" else "कैब") if hindi else want, alt=alt_name, fare=fare_txt)})
+                    yield q_
+                    if not ((a_ := await self._wait(q_)).ok and a_.data.get("confirmed")):
+                        yield lines["ride_declined"]
+                        out.update(ok=False, why="she said no", confirmed=False)
+                        return
+                    agreed = {"fare": fare_txt, "vehicle": vehicle_of(pick["label"])}
+                    self._preapproved[turn.session] = time.time()
+                    ride_vehicle = alt_name
+                row_fare = f"₹{round(pick['fare'])}"
+                btn = next((n_ for n_ in s.get("nodes", []) if booking_button(n_)), None)
+                sel_ = selected_row(s, want, picked)
+                if not (sel_ and sel_["node"] is pick["node"]) and picked != row_name(pick["label"]):  # tap the row itself, once
+                    picked = row_name(pick["label"])
+                    call = ToolCall(_id(), "ui_action", {"action": "tap", "node_id": pick["node"]["id"], "target": scr.target_of(pick["node"])})
+                    self._last_act[turn.session] = time.time()
+                    yield call
+                    r = await self._wait(call)
+                    done.append(f"picked '{pick['label'][:40]}' -> {'ok' if r.ok else 'failed'}")
+                    await _call(on_step, f"Picked {pick['label'][:50]}")
+                    if r.ok:
+                        prev = None
+                        continue
+                if btn is not None:  # the row is selected: the Choose/Book button goes through the gate (her one confirm)
+                    act = {"action": "tap", "node_id": str(btn["id"]), "risk": "booking", "say": ""}
+                    fare = row_fare
+                    forced = act
+                else:
+                    forced = None
+            else:
+                forced = None
             try:
+                if forced:
+                    raise _Forced()
                 act = await self._ask(turn.session, system, f"GOAL: {goal}\nStep {step}/{AUTO_BUDGET}. Recent actions: "
                                   f"{'; '.join(done[-3:]) or 'none'}"
                                   f"{' (the screen did NOT change: if a sheet, popup or dialog is in the way, dismiss it first with close, skip, not now or back)' if same else ''}\n"
                                       f"Screen:\n{scr.render(s)}", ACT, "auto_step", model=self.strong if same else self.fast)
+            except _Forced:
+                act = forced
             except Exception as e:  # a model error is a reason, never a silent stop
                 log.warning("auto step %d model failed: %r", step, e)
                 act = {}
@@ -2231,8 +2375,40 @@ class LLMBrain:
                     return
                 # confirm: no ring first (highlight blocks until she taps, and tapping it would press the button)
                 # the model's own question when it saw the risk; else ours, naming the button
-                seen_fare = screen_fare(target) or screen_fare(" | ".join(scr.label(n) for n in s.get("nodes", []))) or fare
                 bookish = bool(scr.BOOKISH.search(target))
+                if ride_vehicle and bookish:  # SAFETY (Phoenix Mall 11:12): never ask 'बुक कर दूँ?' off a header or the wrong product
+                    want_ = "auto" if WANT["auto"].search(ride_vehicle) else "mini"
+                    sel = selected_row(s, want_, picked)
+                    tnode = scr.node(s, act.get("node_id")) or {}
+                    wrong = (not booking_button(tnode) or FAR.search(target) or not drop_ok or
+                             (vehicle_of(target) and not WANT[want_].search(target)) or (sel is not None and not sel["matches"]))
+                    if wrong:
+                        done.append(f"didn't tap '{target[:40]}': " + ("not the button for {ride_vehicle} (or the selected product is wrong)"
+                                    if drop_ok else f"the destination on screen isn't {ride_place}: clear it and type '{ride_drop}'"))
+                        self._trace(turn.session, {"step": step, "refused": target, "selected": sel and sel["label"], "drop_ok": drop_ok})
+                        prev = None
+                        refusals += 1
+                        if refusals >= 2:  # it keeps going for the wrong thing: stop plainly, book nothing
+                            far_rows = [r_ for r_ in product_rows(s) if r_["far"]]
+                            if far_rows:
+                                fare_txt = f"₹{round(min(r_['fare'] for r_ in far_rows)):,}"
+                                hindi_ = lang_key(turn.lang) == "hi-IN"
+                                q_ = ToolCall(_id(), "confirm", {"question": lines["ride_none"].format(
+                                    place=ride_place or "वहाँ", vehicle=("ऑटो" if want_ == "auto" else "कैब") if hindi_ else want_, fare=fare_txt)})
+                                yield q_
+                                await self._wait(q_)
+                            yield lines["auto_trouble"].format(app=app_label(s.get("app")))
+                            out.update(ok=False, why="the right ride wasn't on the screen")
+                            return
+                        continue
+                    seen_fare = (f"₹{round(sel['fare'])}" if sel and sel["matches"] else "") or (fare if forced else "") or \
+                        ((agreed or {}).get("fare") or "")
+                    any_fare = screen_fare(" | ".join(scr.label(n) for n in s.get("nodes", []) if not re.search(r"promotion|promo|offer|choose a ride", scr.label(n), re.I)))
+                    if agreed and any_fare and not chain_ok(agreed, target, any_fare, s):
+                        seen_fare = any_fare  # the price moved: she's asked again with the new fare
+                else:
+                    seen_fare = screen_fare(target) or (fare if forced else "") or \
+                        screen_fare(" | ".join(scr.label(n) for n in s.get("nodes", []))) or fare
                 if confirm_line and bookish:  # the ride's 'बुक कर दूँ? लगभग ₹95' only at Book/Choose/Confirm/₹
                     q = confirm_line.get("fare" if seen_fare else "nofare", "").replace("{fare}", seen_fare)
                 else:

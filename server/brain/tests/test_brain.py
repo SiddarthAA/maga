@@ -767,6 +767,7 @@ TEMPLE = {"app": "uber", "package": "com.ubercab", "pickup": "current location",
 RIDE_ON = ContextPack([ContextItem("Family settings: enabled experts: health, ride.", "settings", "settings", 1.0)])
 CHOOSE = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Uber Auto / 4 min / ₹80"}, {"id": 1, "text": "Uber Go / ₹140"},
           {"id": 2, "text": "Book Uber Auto", "clickable": True}]}
+CHOOSE_GO = {**CHOOSE, "nodes": CHOOSE["nodes"][:2] + [{"id": 2, "text": "Book Uber Go", "clickable": True}]}
 TRIP = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Driver: Ramesh Kumar ★4.9"}, {"id": 1, "text": "KA 01 AB 1234"},
         {"id": 2, "text": "Arriving in 4 min"}]}
 
@@ -827,7 +828,7 @@ def test_ride_unknown_place_asks_and_night_tells_the_son(monkeypatch):
     assert out == ["माँ, कहाँ जाना है?"]
     night = FakeRide({**TEMPLE, "night": True, "vehicle": "mini", "vehicle_label": "Uber Go", "est_fare": "₹160",
                       "steps": ["after 8 PM: cab, tell Siddarth first", "Stop before Book"]}, risk="caution", spoken="")
-    seen = iter([CHOOSE, CHOOSE])
+    seen = iter([CHOOSE] + [CHOOSE_GO] * 4)
     out = _ride_run(monkeypatch, night, lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": False}))
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
     assert seq[:4] == ["माँ, मंदिर के लिए उबर गो देख रहा हूँ, लगभग ₹160 लगेंगे।", "माँ, रात हो गई है, इसलिए मैं कैब देख रहा हूँ और रवि को भी बता रहा हूँ।",
@@ -1056,7 +1057,7 @@ def test_family_alerts_are_plain_english(monkeypatch):
     assert booked == ["Amma's Uber Auto to Temple is booked (about ₹80). Driver Ramesh Kumar car KA 01 AB 1234."] or \
         (len(booked) == 1 and booked[0].startswith("Amma's Uber Auto to Temple is booked") and "KA 01 AB 1234" in booked[0]), booked
     night = FakeRide({**TEMPLE, "night": True, "vehicle_label": "Uber Go", "steps": ["late: tell Siddarth first", "Stop before Book"]}, risk="caution", spoken="")
-    seen = iter([CHOOSE, CHOOSE])
+    seen = iter([CHOOSE] + [CHOOSE_GO] * 4)
     n = alerts(_ride_run(monkeypatch, night, lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": False})))
     assert re.fullmatch(r"Amma asked for an Uber Go to Temple at \d{1,2}:\d\d [AP]M\. It's late, so Maga will check with her before booking\.", n[0]), n
     # a stuck auto task: one plain sentence, no goal dump
@@ -1342,7 +1343,7 @@ def test_maps_uses_her_saved_place(monkeypatch):
 
 def test_fare_from_the_screen_and_task_result(monkeypatch):
     no_fare = FakeRide({**TEMPLE, "est_fare": ""}, spoken="")
-    book = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Uber Auto / 3 min"}, {"id": 1, "text": "₹142"},
+    book = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Uber Auto, 3 min away, Fare ₹142"}, {"id": 1, "text": "Uber Go, Fare ₹180"},
             {"id": 2, "text": "Book Uber Auto", "clickable": True}]}
     seen = iter([book, TRIP, TRIP])
     dev = lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {})
@@ -1644,7 +1645,8 @@ def test_she_changes_her_mind(monkeypatch):
     # 'ऑटो नहीं, कैब': switch the vehicle and ask again (Uber is already open: no reopen)
     out = _go(b, "Not an auto, a cab", "ऑटो नहीं, कैब", "auto", RIDE_ON, dev)
     assert out[0] == "ठीक है माँ, उबर गो देखता हूँ।" and "open_app" not in names(out) and "confirm" in names(out), out
-    assert "Pick Uber Go" in goals[-1]
+    q_ = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm").args["question"]
+    assert q_.startswith("माँ, कैब नहीं मिल रहा") and "लगभग ₹95" in q_, q_  # Uber only has Auto here: the close one, confirmed
     # 'कितना लगेगा?': the fare from the screen, and her yes books without a second question
     state = {"booked": False}
 
@@ -1656,8 +1658,10 @@ def test_she_changes_her_mind(monkeypatch):
         return ToolResult(c.id, True, {"confirmed": True} if c.name == "confirm" else {})
     out = _go(b, "How much will it cost?", "कितना लगेगा?", "auto", RIDE_ON, dev2)
     seq = names(out)
-    assert out[1].name == "confirm" and out[1].args["question"] == "माँ, लगभग ₹95 लगेंगे। बुक कर दूँ?", out
-    assert seq.count("confirm") == 1 and "ui_action" in seq  # booked after that one yes
+    # she switched to a cab but this screen only has an Auto: no Go fare to quote (never the Auto's), and the Auto is asked about by name
+    qs = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"]
+    assert qs == ["माँ, किराया अभी स्क्रीन पर नहीं दिख रहा। फिर भी बुक कर दूँ?", "माँ, कैब नहीं मिल रहा, उबर ऑटो लगभग ₹95, बुक कर दूँ?"], qs
+    assert "ui_action" in seq  # booked after her yes to the Auto by name
 
 
 def test_stop_mid_way(monkeypatch):
@@ -1794,3 +1798,81 @@ def test_keyboard_nodes_are_never_rendered():
          "nodes": [{"id": 100 + i, "text": k, "clickable": True} for i, k in enumerate(["q q", "w w", "Swamy", "Swami", "Done", "Pop-Up Window"])]}]}
     f = S.flat(sc)
     assert [n["id"] for n in f["nodes"]] == [1, 2] and f["keyboard"] and "keyboard open" in S.render(f) and "Swamy" not in S.render(f)
+
+
+INTERCITY = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Inbox", "clickable": True},
+             {"id": 1, "text": "Sedan Intercity, Fare ₹8,913.98", "clickable": True}, {"id": 2, "text": "Dzire or similar", "clickable": True},
+             {"id": 3, "text": "Choose Sedan Intercity", "clickable": True}]}
+GO_ONLY = {"app": "com.ubercab", "nodes": [{"id": 1, "text": "Uber Go, Fare ₹142", "clickable": True},
+           {"id": 2, "text": "Premier, Fare ₹190", "clickable": True}, {"id": 3, "text": "Choose Uber Go", "clickable": True}]}
+
+
+def test_product_list_by_rule(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide({**TEMPLE, "vehicle_label": "Uber Auto"}, spoken=""))
+
+    def fn(model, tools, force, msgs):
+        screen = msgs[-1]["content"][0]["text"]
+        assert "Fare ₹" not in screen, "the product list is decided by rule, not the model"
+        yield ToolCall("a", "act", {"action": "done", "risk": "none", "say": ""})
+    scripted(monkeypatch, fn)
+    # only an outstation car at ₹8,914: stop, tell her plainly, offer to tell the son; never tap it or 'or similar'
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
+              lambda c: ToolResult(c.id, True, INTERCITY if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {}))
+    q = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm").args["question"]
+    assert q == "माँ, यहाँ से मंदिर के लिए ऑटो नहीं मिल रहा, उबर सिर्फ़ बाहर-शहर वाली गाड़ी दिखा रहा है, ₹8,914 के आसपास। मैं बुक नहीं कर रहा। रवि को बता दूँ?", q
+    assert "ui_action" not in names(out) and any(isinstance(x, ToolCall) and x.name == "alert_family" and "Nothing was booked" in x.args["summary"] for x in out)
+    # no Auto but Uber Go at a normal fare: confirm the switch once, then tap the row and book without asking again
+    seen = iter([GO_ONLY, {**GO_ONLY, "nodes": [{**GO_ONLY["nodes"][0], "text": "selected, Uber Go, Fare ₹142"}] + GO_ONLY["nodes"][1:]}, TRIP, TRIP])
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
+              lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {}))
+    confirms = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"]
+    assert confirms == ["माँ, ऑटो नहीं मिल रहा, उबर गो लगभग ₹142, बुक कर दूँ?"], confirms
+    taps = [x.args["target"]["label"] for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    assert taps == ["Choose Uber Go"], taps  # the button names Uber Go: it's already selected
+
+
+PHOENIX = {"app": "com.ubercab", "nodes": [  # the 11:12 Pixel screen: a promo header, and every product outstation
+    {"id": 2, "text": "Choose a ride ₹464.12 promotion applied", "clickable": True},
+    {"id": 5, "text": "selected, Sedan Intercity, Fare ₹8,818.35", "clickable": True},
+    {"id": 6, "text": "Go Intercity, Fare ₹8,236.10", "clickable": True},
+    {"id": 7, "text": "XL Intercity, Fare ₹14,603.00", "clickable": True},
+    {"id": 9, "text": "Choose Sedan Intercity", "clickable": True}]}
+
+
+def test_never_ask_to_book_off_a_header_or_an_outstation_car(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide({**TEMPLE, "place": "Phoenix Mall", "vehicle_label": "Uber Go", "vehicle": "mini"}, spoken=""))
+
+    def fn(model, tools, force, msgs):
+        yield ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "booking", "say": ""})  # the model goes for the header
+    scripted(monkeypatch, fn)
+    out = _go(brain(), "Book a cab to Phoenix Mall", "फ़ीनिक्स मॉल के लिए गाड़ी बुला दो", "auto", RIDE_ON,
+              lambda c: ToolResult(c.id, True, PHOENIX if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {}))
+    qs = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"]
+    assert not any("बुक कर दूँ" in q for q in qs), qs  # no booking question at all
+    assert qs and "बाहर-शहर वाली गाड़ी" in qs[0] and "₹8,236" in qs[0], qs
+    assert "ui_action" not in names(out) and "₹464" not in " ".join(qs)
+    assert any(isinstance(x, ToolCall) and x.name == "alert_family" and "Nothing was booked" in x.args["summary"] for x in out)
+    from brain import brain as B_
+    assert not B_.booking_button(PHOENIX["nodes"][0]) and B_.booking_button(PHOENIX["nodes"][4])
+    sel = B_.selected_row(PHOENIX, "mini")  # the selected product is the Sedan Intercity row, never the ₹464 header
+    assert sel["label"].startswith("selected, Sedan Intercity") and sel["fare"] == 8818.35 and not sel["matches"]
+
+
+def test_a_stale_drop_is_never_booked(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide({**TEMPLE, "vehicle_label": "Uber Go", "vehicle": "mini"}, spoken=""))
+
+    def fn(model, tools, force, msgs):
+        yield ToolCall("a", "act", {"action": "tap", "node_id": "3", "risk": "booking", "say": ""})  # straight for 'Choose Uber Go'
+    scripted(monkeypatch, fn)
+    # open_ride found no match; the fallback opens Uber fresh, but it shows the last run's list (no ISKCON / Rajajinagar on it)
+    dev = lambda c: ToolResult(c.id, c.name != "open_ride", GO_ONLY if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {})
+    out = _go(brain(), "Book a cab to the temple", "मंदिर के लिए गाड़ी बुला दो", "auto", RIDE_ON, dev)
+    assert next(x for x in out if isinstance(x, ToolCall) and x.name == "open_app").args.get("fresh") is True
+    assert "confirm" not in names(out) and "ui_action" not in names(out), names(out)  # no Book question, no tap
+    assert out[-1] == "माँ, उबर में दिक्कत आ रही है, मैंने कुछ बुक नहीं किया।"
+    from brain import brain as B_
+    assert B_.drop_on_screen({**GO_ONLY, "nodes": GO_ONLY["nodes"] + [{"id": 9, "text": "ISKCON Temple, Rajajinagar"}]}, "Temple ISKCON Temple, Rajajinagar")
+    assert not B_.drop_on_screen(GO_ONLY, "Temple ISKCON Temple, Rajajinagar")
