@@ -334,3 +334,41 @@ def test_fix_self_gender():
     assert f("मैं देख रहा हूँ, पूछूँगा।", "daughter") == "मैं देख रही हूँ, पूछूँगी।"
     assert f("वह आ रहा है। अम्मा रात में ले सकती हैं।", "son") == "वह आ रहा है। अम्मा रात में ले सकती हैं।"
     assert not runtime.wrong_self_gender(f("नहीं अम्मा, मैं सलाह नहीं दे सकती।", "son"), "son")
+
+
+def test_dose_answer_curated_day_words_and_cap(monkeypatch):
+    import time as _t
+
+    from experts import actions
+    now = _t.mktime((2026, 11, 22, 7, 0, 0, 0, 0, -1))
+    night_before = now - 10 * 3600  # 21:00 yesterday
+
+    async def meta(tenant, user, kind):
+        if kind == "medication":  # curated rows + 97 nameless chat-extracted facts + a duplicate
+            return ([{"name": "Amlodipine", "dose": "5 mg", "times": "08:00"}, {"name": "Metformin", "dose": "500 mg", "times": "21:30"}]
+                    + [{"text": "took a pill after chai"}] * 97 + [{"name": "Amlodipine", "dose": "5 mg", "times": "08:00"}])
+        return [{"medication": "Metformin", "status": "taken", "ts": night_before}]
+
+    async def deva(names, card=None):
+        return {n: {"Amlodipine": "एम्लोडिपिन", "Metformin": "मेटफॉर्मिन"}.get(n, n) for n in names}
+    monkeypatch.setattr(actions, "profile_meta", meta)
+    monkeypatch.setattr(actions, "to_devanagari", deva)
+    card = runtime.load_card("health")
+    r = asyncio.run(actions.dose_answer(card, "कल रात की दवाई ली थी?", "e2e", "amma_e2e", now=now))
+    assert r["answer"] == "कल रात: मेटफॉर्मिन 500 मिलीग्राम: ले ली।" and "नन" not in r["answer"]
+    r = asyncio.run(actions.dose_answer(card, "परसों की दवाई ली थी?", "e2e", "amma_e2e", now=now))
+    assert r["answer"].startswith("परसों: ") and len(r["answer"]) < 160 and "ले ली" not in r["answer"]
+    r = asyncio.run(actions.dose_answer(card, "Did Amma take her medicines today?", "e2e", "amma_e2e", origin="family", now=now))
+    assert r["answer"] == "Today so far for Amma_e2e: Amlodipine 5 mg: not marked yet; Metformin 500 mg: not marked yet." or \
+        r["answer"].startswith("Today so far for Amma_e2e: ")
+    assert len(r["answer"]) < 200
+
+
+def test_ride_no_empty_fare_key(monkeypatch):
+    from experts import actions
+
+    async def meta(tenant, user, kind):
+        return [{"name": "Temple", "address": "Malleswaram", "aliases": ["मंदिर", "temple"]}]  # no lat/lng, no km
+    monkeypatch.setattr(actions, "profile_meta", meta)
+    r = asyncio.run(actions.ride(runtime.load_card("ride"), "मंदिर के लिए ऑटो बुला दो", tenant="e2e", user="amma", hour=10))
+    assert "est_fare" not in r["plan"] and r["plan"]["fare_from_app"] and "लगभग" not in r["spoken"] and "  " not in r["spoken"]

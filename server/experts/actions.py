@@ -2,12 +2,14 @@
 
 youtube:   {video_id, title, url, channel, duration, why, query, category, candidates, answer, citations, risk, ms}
 groceries: {app, package, items: [{item, qty}], plan: [{tool, args}], stop_at, answer, risk, ms}
-ride:      {answer, spoken, citations, risk, plan: {app, package, pickup, drop, place, vehicle, est_fare, steps: [str]}, ms}
+ride:      {answer, spoken, citations, risk, plan: {app, package, pickup, drop, place, vehicle, est_fare?, steps: [str]}, ms}
+           (est_fare only when the distance is known; else plan.fare_from_app = true)
 """
 from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 import math
 import re
 import statistics
@@ -365,7 +367,7 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
         return {"answer": son if family else her, "spoken": her, "citations": [], "risk": risk, "origin": origin,
                 "expects_reply": ask, "plan": plan, "ms": ms()}
     base = {"app": app, "package": apps[app]["package"] if app else None, "pickup": "current location", "drop": None,
-            "place": None, "vehicle": None, "est_fare": None, "choices": [], "notes": notes}
+            "place": None, "vehicle": None, "choices": [], "notes": notes}
     if _has(request, g.get("red_flags") or []):
         return out("मैं अभी आपकी लाइव राइड परिवार के साथ शेयर कर रहा हूँ। ख़तरा लगे तो तुरंत 112 पर कॉल कीजिए।" if her_hi else
                    "I'm sharing your live ride with the family now. If you feel in danger, call 112 right away.",
@@ -453,6 +455,8 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
                 after_booking=as_speaker("गाड़ी आने पर नंबर प्लेट और ड्राइवर की फ़ोटो ऐप से मिला लीजिए। मैं ट्रिप सिद्धार्थ को भेज रहा हूँ।"
                                          if her_hi else "When it arrives, check the number plate and the driver's photo "
                                          "match the app. I'm sending the trip to Siddarth.", speaker))
+    if fare is None:  # F13: no key at all, so nothing reads 'लगभग  लगेंगे'
+        plan.pop("est_fare", None)
     return out(her, son, "caution" if night or over else "safe", plan)
 
 
@@ -468,7 +472,7 @@ async def ride_eval(card: dict) -> dict:
               "risk": r["risk"] == c["risk"],
               "stops_before_book": not p["place"] or any(s.startswith("Stop before Book") for s in p["steps"])}
         rows.append(dict(c, got={"place": p["place"], "vehicle": p["vehicle"], "app": p["app"], "risk": r["risk"],
-                                 "fare": p["est_fare"]}, ok=ok, ms=r["ms"]["total"], answer=r["answer"]))
+                                 "fare": p.get("est_fare")}, ok=ok, ms=r["ms"]["total"], answer=r["answer"]))
     keys = ["place", "vehicle", "app", "risk", "stops_before_book"]
     acc = {k: sum(r["ok"][k] for r in rows) for k in keys}
     allok = sum(all(r["ok"].values()) for r in rows)
@@ -507,6 +511,13 @@ RUNTIMES = {"youtube": youtube, "groceries": groceries, "ride": ride}
 DID = ["did she take", "has she taken", "did he take", "has he taken", "did i take", "have i taken", "taken her",
        "taken his", "taken today", "ले ली", "ली क्या", "खा ली", "ले लिया", "ली थी", "le li", "kha li", "li kya", "le liya"]
 NEXT = ["next dose", "next medicine", "next tablet", "when is the next", "next one", "अगली", "अगला", "agli", "agla"]
+IST = __import__("zoneinfo").ZoneInfo("Asia/Kolkata")
+KAL = ["कल", "kal", "yesterday", "last night", "कल रात"]
+PARSON = ["परसों", "parso", "parson", "parsoon", "day before yesterday", "day before"]
+PART_WORDS = {"morning": ["morning", "सुबह", "subah"], "afternoon": ["afternoon", "lunch", "दोपहर", "dopahar"],
+              "evening": ["evening", "शाम", "shaam"], "night": ["night", "रात", "raat", "dinner"]}
+PART_RANGE = {"morning": (240, 720), "afternoon": (720, 960), "evening": (960, 1140), "night": (1140, 240)}
+PART_HI = {"morning": "सुबह", "afternoon": "दोपहर", "evening": "शाम", "night": "रात"}
 SLOT = {"morning": (8, 0), "breakfast": (8, 0), "afternoon": (13, 30), "lunch": (13, 30), "evening": (18, 0),
         "night": (21, 30), "dinner": (21, 30), "bedtime": (22, 0), "सुबह": (8, 0), "दोपहर": (13, 30), "शाम": (18, 0),
         "रात": (21, 30)}
@@ -529,22 +540,38 @@ async def dose_answer(card: dict, question: str, tenant=None, user=None, origin:
         return None
     t0 = time.perf_counter()
     now = time.time() if now is None else now
-    meds = await profile_meta(tenant, user, "medication") if tenant and user else []
-    if not meds and demo_ok(card, tenant):
+    raw = await profile_meta(tenant, user, "medication") if tenant and user else []
+    if not raw and demo_ok(card, tenant):
         for f in (card.get("sources") or {}).get("user_files") or []:
             if f.endswith(".json"):
-                meds += json.loads((REPO / f).read_text()).get(user or "", [])
+                raw += json.loads((REPO / f).read_text()).get(user or "", [])
+    # curated rows only: chat-extracted 'medication' facts carry no name (they read as 'None' -> 'नन'); one per name
+    meds, seen = [], set()
+    for m in raw:
+        nm = str(m.get("name") or "").strip()
+        key = nm.lower().split()[0] if nm else ""
+        if key and key not in ("none", "null") and key not in seen:
+            seen.add(key)
+            meds.append(m)
     doses = await profile_meta(tenant, user, "dose_event") if tenant and user else []
-    day0 = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
-    today = [d for d in doses if float(d.get("ts") or 0) >= day0]
+    ist = datetime.fromtimestamp(now, IST)
+    day0 = ist.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    # which day: कल / yesterday (1), परसों / day before (2); 'कल' in a did-question is yesterday
+    back = 2 if _has(question, PARSON) else 1 if (did and _has(question, KAL)) else 0
+    lo_ts, hi_ts = (day0, now) if back == 0 else (day0 - back * 86400, day0 - (back - 1) * 86400)
+    window = [d for d in doses if lo_ts <= float(d.get("ts") or 0) < hi_ts + (1 if back == 0 else 0)]
+    part = next((pp for pp, words in PART_WORDS.items() if _has(question, words)), None)
     who = (user or "her").capitalize()
     third = origin == "family" or (asker and asker.lower() != (user or "").lower())
     hindi = _hindi(question, lang) and origin != "family"
-    lt = time.localtime(now)
-    nowm = lt.tm_hour * 60 + lt.tm_min
+    nowm = ist.hour * 60 + ist.minute
     sched = sorted(((h * 60 + mi, m) for m in meds for h, mi in _times(m)), key=lambda x: x[0])
+    if part:
+        a, b = PART_RANGE[part]
+        sched = [(t, m) for t, m in sched if (a <= t < b if a < b else t >= a or t < b)] or sched
     name = lambda m: f"{m.get('name')} {m.get('dose') or ''}".strip()  # noqa: E731
     clock = lambda mins: time.strftime("%I:%M %p", time.struct_time((2000, 1, 1, mins // 60, mins % 60, 0, 0, 1, -1))).lstrip("0")  # noqa: E731
+    CAP = 3  # a spoken answer stays to ~3 short items
     if not meds:
         en = f"I don't have {who}'s medicine list yet." if third else "I don't have your medicine list yet."
         hi = "आपकी दवाइयों की लिस्ट अभी मेरे पास नहीं है।"
@@ -556,18 +583,24 @@ async def dose_answer(card: dict, question: str, tenant=None, user=None, origin:
         joine = lambda xs: " and ".join(xs) if len(xs) < 3 else ", ".join(xs[:-1]) + " and " + xs[-1]  # noqa: E731
         if did:
             def status(m):
-                ev = [d for d in today if str(d.get("medication") or "").lower().split()[:1] == str(m.get("name")).lower().split()[:1]]
+                ev = [d for d in window if str(d.get("medication") or "").lower().split()[:1] == str(m.get("name")).lower().split()[:1]]
                 return ev[-1].get("status") if ev else None
-            due = [m for t, m in sched if t <= nowm]
-            parts = [(m, status(m)) for m in (due or [m for _, m in sched])]
-            en = "; ".join(f"{name(m)}: {'taken' if st == 'taken' else 'missed' if st == 'missed' else 'not marked yet'}" for m, st in parts)
-            en = (f"Today so far for {who}: " if third else "Today so far: ") + en + "."
-            hi = "आज अब तक: " + "; ".join(f"{hname(m)}: {'ले ली' if st == 'taken' else 'छूट गई' if st == 'missed' else 'अभी दर्ज नहीं'}"
-                                          for m, st in parts) + "।"
+            due = [m for t, m in sched if back or t <= nowm] or [m for _, m in sched]
+            due = list({id(m): m for m in due}.values())
+            parts, more = [(m, status(m)) for m in due[:CAP]], max(0, len(due) - CAP)
+            day_en = {0: "Today so far", 1: "Yesterday", 2: "The day before yesterday"}[back] + (f" {part}" if part else "")
+            day_hi = {0: "आज अब तक", 1: "कल", 2: "परसों"}[back] + (f" {PART_HI[part]}" if part else "")
+            nothing = "not marked yet" if back == 0 else "not marked"
+            en = f"{day_en}{' for ' + who if third else ''}: " + "; ".join(
+                f"{name(m)}: {'taken' if st == 'taken' else 'missed' if st == 'missed' else nothing}" for m, st in parts) \
+                + (f"; and {more} more" if more else "") + "."
+            hi = f"{day_hi}: " + "; ".join(
+                f"{hname(m)}: {'ले ली' if st == 'taken' else 'छूट गई' if st == 'missed' else ('अभी दर्ज नहीं' if back == 0 else 'दर्ज नहीं')}"
+                for m, st in parts) + (f"; और {more} दवाइयाँ" if more else "") + "।"
         else:  # every medicine due at the next time, not just the first one
             later = [t for t, _ in sched if t > nowm]
             t = min(later) if later else sched[0][0] + 1440
-            at = [m for tt, m in sched if tt == t % 1440 or tt == t]
+            at = [m for tt, m in sched if tt == t % 1440 or tt == t][:CAP]
             tomorrow = t >= 1440
             food = "; ".join(sorted({m["food"] for m in at if m.get("food")}))
             en = (f"{who}'s next medicine" if third else "Your next medicine") + ("s are " if len(at) > 1 else " is ") \
@@ -576,4 +609,4 @@ async def dose_answer(card: dict, question: str, tenant=None, user=None, origin:
             hi = (f"अगली दवा{'इयाँ' if len(at) > 1 else ''} {'कल ' if tomorrow else ''}{hindi_time(t)}: {joinh([hname(m) for m in at])}।")
     answer = as_speaker(hi, speaker) if hindi else en
     return {"answer": answer, "spoken": answer, "citations": [], "risk": "safe", "red_flags": [], "origin": origin,
-            "dose_log": today, "ms": {"retrieve": 0, "first_token": 0, "total": round((time.perf_counter() - t0) * 1000)}}
+            "dose_log": window, "ms": {"retrieve": 0, "first_token": 0, "total": round((time.perf_counter() - t0) * 1000)}}
