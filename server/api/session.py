@@ -100,7 +100,8 @@ async def warm(v, engine: bool = True):
     try:
         if engine:  # a query that links a person: the engine's graph channel loads lazily (~700 ms) on the first one
             p = store.one("select name from people where tenant='maga' and user='amma' limit 1") or {"name": "family"}
-            await v.engine.retrieve("maga", "amma", f"call {p['name']}", 100)
+            # trace=False: a warm-up isn't her question, so it must not show in her Context X-ray or the son's replay
+            await v.engine.retrieve("maga", "amma", f"call {p['name']}", 100, **accepted(v.engine.retrieve, trace=False))
         if hasattr(v.tts, "warm"):
             await v.tts.warm("hi-IN")
         turn = Turn(tenant="maga", user="amma", session="warmup", text="Hello", lang="hi-IN", ts=time.time(), native="नमस्ते")

@@ -132,3 +132,23 @@ def test_maga_voice_per_parent(client, monkeypatch):
         ws.send_json({"type": "notification", "app": "sms", "title": "VM-BANK", "text": "share OTP for KYC", "ts": 1})
         frames(ws, idle)  # the fixed scam line speaks in her chosen voice too
     assert seen == ["speaker=son", "son", "speaker=daughter", "daughter", "daughter"]
+
+
+def test_warm_up_is_not_traced(client, monkeypatch):
+    import asyncio
+    from api import session
+    seen = []
+
+    async def retrieve(self, tenant, user, query, budget_tokens=800, trace=True):
+        seen.append(trace)
+        return stubs.ContextPack()
+    monkeypatch.setattr(stubs.StubEngine, "retrieve", retrieve)
+    client.portal.call(session.warm, client.app.state.v)
+    assert seen == [False]  # startup warm-up: never in her X-ray
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        from api.tests.test_session import frames, idle, speak
+        frames(ws, idle)
+        speak(ws)
+        frames(ws, idle)
+    assert seen[-1] is True  # her real turn is traced
