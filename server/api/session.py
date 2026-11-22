@@ -28,8 +28,8 @@ from . import store
 log = logging.getLogger("api.session")
 
 DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open_camera_and_capture", "media_control", "open_maps",
-                "read_screen", "ui_action", "highlight"}
-TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60, "highlight": 30}  # highlight answers when she taps
+                "read_screen", "ui_action", "highlight", "open_ride"}
+TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60, "highlight": 30, "open_ride": 15}  # open_ride geocodes (5 s cap)  # highlight answers when she taps
 DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
