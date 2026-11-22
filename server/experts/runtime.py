@@ -21,6 +21,8 @@ from pathlib import Path
 
 import yaml
 
+from core import agenteye
+
 REPO = Path(__file__).resolve().parents[2]
 CARDS = Path(__file__).resolve().parent / "cards"
 USER_CARDS = Path(__file__).resolve().parents[1] / "data/experts/cards"  # made from the web app (gitignored)
@@ -562,6 +564,7 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
            "_prompt": (system, body)}
 
 
+@agenteye.traced_expert
 async def ask(name: str, question: str, tenant: str | None = None, user: str | None = None,
               session: str | None = None, asker: str | None = None, lang: str | None = None,
               speaker: str = "son", origin: str = "parent", ctx: dict | None = None) -> dict:

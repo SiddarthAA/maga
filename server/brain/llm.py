@@ -16,6 +16,7 @@ import json
 import os
 from typing import AsyncIterator
 
+from core import agenteye
 from core.contracts import ToolCall
 
 # Measured 2026-11-21 from the dev laptop (context/research/brain.md, `python -m brain.measure`).
@@ -34,7 +35,7 @@ def models() -> tuple[str, str]:
 def stream(model: str, system: str, messages: list[dict], tools: list[dict] | None = None,
            force: str | None = None, max_tokens: int = 500) -> AsyncIterator[str | ToolCall]:
     fn = _bedrock if "anthropic" in model else _openai
-    return fn(model, system, messages, tools or [], force, max_tokens)
+    return agenteye.model_stream(model, system, messages, tools, fn(model, system, messages, tools or [], force, max_tokens))
 
 
 async def structured(model: str, system: str, messages: list[dict], tool: dict, max_tokens: int = 300) -> dict:
@@ -78,7 +79,8 @@ async def _openai(model, system, messages, tools, force, max_tokens):
     if _oa is None:  # long keep-alive so a pause between her turns doesn't drop the TLS connection
         import httpx
         _oa = openai.AsyncOpenAI(http_client=httpx.AsyncClient(timeout=60, limits=httpx.Limits(keepalive_expiry=600)))
-    kw = dict(model=model, stream=True, max_completion_tokens=max_tokens, messages=_oa_messages(system, messages))
+    kw = dict(model=model, stream=True, max_completion_tokens=max_tokens, messages=_oa_messages(system, messages),
+              stream_options={"include_usage": True})
     if tools:
         kw["tools"] = [{"type": "function", "function": t} for t in tools]
         if force:
@@ -93,9 +95,13 @@ async def _openai(model, system, messages, tools, force, max_tokens):
             if i == len(efforts) - 1 or "reasoning" not in str(e):
                 raise
     calls: dict[int, list] = {}  # index -> [id, name, args_json]
+    meta = {}  # usage + stop reason, for agenteye (llm.stream swallows it)
     async for ch in s:
+        if ch.usage:
+            meta.update(input_tokens=ch.usage.prompt_tokens, output_tokens=ch.usage.completion_tokens)
         if not ch.choices:
             continue
+        meta["stop_reason"] = ch.choices[0].finish_reason or meta.get("stop_reason")
         d = ch.choices[0].delta
         if d.content:
             yield d.content
@@ -107,6 +113,7 @@ async def _openai(model, system, messages, tools, force, max_tokens):
                 c[2] += tc.function.arguments or ""
     for cid, name, args in calls.values():
         yield ToolCall(cid, name, json.loads(args or "{}"))
+    yield meta
 
 
 # --- Bedrock -----------------------------------------------------------------
@@ -156,7 +163,7 @@ async def _bedrock(model, system, messages, tools, force, max_tokens):
 
     # ponytail: an abandoned stream keeps its thread until Bedrock finishes; fine at a few calls per turn
     loop.run_in_executor(None, pump)
-    tool = None
+    tool, meta = None, {}
     while (ev := await q.get()) is not _END:
         if isinstance(ev, Exception):
             raise ev
@@ -172,3 +179,9 @@ async def _bedrock(model, system, messages, tools, force, max_tokens):
         elif "contentBlockStop" in ev and tool:
             yield ToolCall(tool[0], tool[1], json.loads(tool[2] or "{}"))
             tool = None
+        elif "messageStop" in ev:
+            meta["stop_reason"] = ev["messageStop"].get("stopReason")
+        elif "metadata" in ev:
+            u = ev["metadata"].get("usage") or {}
+            meta.update(input_tokens=u.get("inputTokens"), output_tokens=u.get("outputTokens"))
+    yield meta  # usage + stop reason, for agenteye (llm.stream swallows it)

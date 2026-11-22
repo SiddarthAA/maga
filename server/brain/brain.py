@@ -22,6 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
 
+from core import agenteye
 from core.contracts import ContextPack, ToolCall, ToolResult, Turn, Verdict
 from core.latency import mark
 
@@ -2144,6 +2145,7 @@ class LLMBrain:
         else:
             yield lines["ride_searching"]
 
+    @agenteye.traced_auto
     async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: dict | None = None,
                     approve=None, on_step=None, label: str | None = None, fare: str = "", family_question: str | None = None,
                     prefer: str = "", ride_vehicle: str = "", ride_place: str = "", ride_drop: str = "", drop_fresh: bool = False):

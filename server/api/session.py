@@ -20,6 +20,7 @@ from time import perf_counter
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from core import agenteye
 from core.contracts import ContextItem, ContextPack, ToolCall, ToolResult, Transcript, Turn, Verdict
 from core.latency import mark, timed
 
@@ -717,6 +718,7 @@ class Session:
 
     # --- one turn ----------------------------------------------------------
 
+    @agenteye.traced_guard
     async def check(self, text: str, source: str, **extra) -> Verdict:
         """extra: sender/app for notifications. Her known people always go along, if the guard takes them."""
         known = [{k: p[k] for k in ("name", "relation", "phone", "aliases")}
@@ -729,6 +731,7 @@ class Session:
             log.exception("guard failed; treating input as safe")
             return Verdict("safe", "guard error")
 
+    @agenteye.traced_retrieve(CONTEXT_BUDGET)
     async def retrieve(self, query: str) -> ContextPack:
         try:
             with timed(self.id, "context_call"):  # engine logs "context" itself; this adds the thread hop
@@ -737,6 +740,7 @@ class Session:
             log.exception("context retrieve failed")
             return ContextPack()
 
+    @agenteye.traced_turn
     async def turn(self, tr):
         seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
         turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
@@ -771,6 +775,7 @@ class Session:
             raise
         except Exception:
             log.exception("brain failed")
+            agenteye.error()
             await self.say(self.line(SORRY))
         finally:
             self.replied = True  # turn over (or cancelled): a late ack would talk after her answer
@@ -865,6 +870,7 @@ class Session:
 
     # --- tools -------------------------------------------------------------
 
+    @agenteye.traced_tool
     async def tool(self, call: ToolCall) -> ToolResult:
         with timed(self.id, f"tool:{call.name}"):
             try:

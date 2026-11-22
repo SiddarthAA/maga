@@ -13,6 +13,7 @@ import secrets
 import time
 from collections import OrderedDict
 
+from core import agenteye
 from core.contracts import Turn
 
 from . import proactive, session, store
@@ -72,6 +73,7 @@ def update(tid: str, **vals) -> dict:
     t = get(tid)
     if "state" in vals:
         banner(t)
+        agenteye.task_state(t)
     return t
 
 
@@ -140,6 +142,7 @@ def create(v, tenant: str, user: str, expert: str, request: str, asker: str) -> 
 async def run(v, s, tid: str):
     t = get(tid)
     RUNNING[tid] = asyncio.current_task()
+    agenteye.enter(f"task-{tid}", "family-task")  # its model/tool/expert events land in the task's session
     try:
         if t["expert"] == "medicine":
             await medicine(v, s, t)
