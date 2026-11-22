@@ -66,7 +66,8 @@ export function DayPath({ day, s, compact }: { day: Day; s: Slot[]; compact?: bo
   const groups: Mark[][] = [];
   [...marksOf(day, s)].sort((a, b) => a.min - b.min).forEach((m) => {
     const g = groups.at(-1);
-    if (g && pos(m.min).x - pos(lead(g).min).x < (room(g) + room([m])) / 2) g.push(m); else groups.push([m]);
+    // labels alternate below/above the line, so neighbours only need room for half of each label
+    if (g && pos(m.min).x - pos(lead(g).min).x < (compact ? 22 : Math.max(30, (room(g) + room([m])) / 4))) g.push(m); else groups.push([m]);
   });
   const fid = compact ? "glow-s" : "glow-l";
   return (
@@ -79,13 +80,13 @@ export function DayPath({ day, s, compact }: { day: Day; s: Slot[]; compact?: bo
       {now > START && now < END && <span className="absolute z-20 size-3 -translate-x-1/2 -translate-y-1/2" style={{ left: np.x, top: np.y }} title="Now">
         <span className="absolute inset-0 rounded-full bg-primary motion-safe:animate-ping opacity-60" /><span className="absolute inset-0 rounded-full bg-primary ring-2 ring-background" /></span>}
       <ul>
-        {groups.map((g) => {
-          const m = lead(g), p = pos(m.min), Icon = ICON[m.kind];
+        {groups.map((g, gi) => {
+          const m = lead(g), p = pos(m.min), Icon = ICON[m.kind], above = !compact && gi % 2 === 1;
           const tone = m.kind === "taken" ? "bg-primary text-primary-foreground shadow-[var(--glow)]" : m.kind === "missed" || m.kind === "scam" ? "bg-alert text-white" : m.kind === "due" || m.kind === "unmarked" ? "bg-background text-warn ring-2 ring-highlight" : "bg-background text-foreground ring-1 ring-primary/50 shadow-[var(--glow)]";
           return (
-            <li key={m.min + m.kind} title={g.map((k) => k.label).join("\n")} className="absolute z-10 flex -translate-x-1/2 flex-col items-center" style={{ left: p.x, top: p.y - (compact ? 10 : 14) }}>
+            <li key={m.min + m.kind} title={g.map((k) => k.label).join("\n")} className={cn("absolute z-10 flex -translate-x-1/2 items-center", above ? "flex-col-reverse" : "flex-col")} style={{ left: p.x, top: above ? undefined : p.y - (compact ? 10 : 14), bottom: above ? `calc(100% - ${p.y + 14}px)` : undefined }}>
               <span className={cn("grid place-items-center rounded-full", compact ? "size-5" : "size-7", tone)}><Icon className={compact ? "size-3" : "size-3.5"} strokeWidth={2.4} aria-hidden /></span>
-              {!compact && <span aria-hidden className={cn("mt-1 whitespace-nowrap text-[12px]", m.kind === "missed" || m.kind === "scam" ? "text-bad" : "text-muted-foreground")}>{word(g)}</span>}
+              {!compact && <span aria-hidden className={cn("whitespace-nowrap text-[12px]", above ? "mb-1" : "mt-1", m.kind === "missed" || m.kind === "scam" ? "text-bad" : "text-muted-foreground")}>{word(g)}</span>}
               <span className="sr-only">{g.map((k) => k.label).join(". ")}</span>
             </li>
           );
