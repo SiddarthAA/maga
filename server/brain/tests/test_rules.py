@@ -82,3 +82,23 @@ def test_mild_symptoms_are_health_not_emergency(monkeypatch):
         return {"risk": "emergency", "confidence": 0.01, "reason": "mild fever"}  # what gpt-5.4-mini really returned
     monkeypatch.setattr(G.llm, "structured", unsure)
     assert asyncio.run(G.RuleLLMGuard().check("t", "u", "I feel unwell today", "user")).risk == "safe"
+
+
+def test_gate_clear_and_choose_and_no_status_bar_nodes():
+    from brain import screen as S
+    uber = {"app": "com.ubercab", "h": 2424, "nodes": [{"id": 0, "text": "Clear location text", "clickable": True},
+            {"id": 1, "desc": "Clear", "clickable": True}, {"id": 2, "text": "Choose Auto", "clickable": True},
+            {"id": 3, "text": "selected,Auto,Fare ₹94.78"}]}
+    assert gate({"action": "tap", "node_id": 0, "risk": "none"}, uber) is None  # a search box's clear is not a delete
+    assert gate({"action": "tap", "node_id": 1, "risk": "none"}, uber) is None
+    assert gate({"action": "tap", "node_id": 2, "risk": "none"}, uber)[0] == "confirm"  # 'Choose Auto' requests the ride
+    pixel = {"app": "com.ubercab", "h": 2424, "windows": [
+        {"type": "system", "title": "", "app": "com.android.systemui",
+         "nodes": [{"id": 0, "text": "microphone and location in use.", "bounds": [1010, 0, 1080, 152], "clickable": True}]},
+        {"type": "application", "title": "Uber", "app": "com.ubercab", "nodes": [{"id": 5, "text": "Where to?", "bounds": [40, 300, 1040, 420]}]}]}
+    f = S.flat(pixel)
+    assert [n["id"] for n in f["nodes"]] == [5] and "microphone" not in S.render(f)  # never rendered, never tappable
+    leaked = S.flat({"app": "com.ubercab", "h": 2424, "nodes": [{"id": 0, "text": "microphone and location in use.", "bounds": [1010, 0, 1080, 152]},
+                                                                {"id": 1, "text": "Where to?", "bounds": [40, 300, 1040, 420]}]})
+    assert [n["id"] for n in leaked["nodes"]] == [1]
+    assert S.target_of({"id": 2, "text": "Choose Auto", "bounds": [0, 2200, 1080, 2340]}) == {"label": "Choose Auto", "bounds": [0, 2200, 1080, 2340]}

@@ -55,6 +55,11 @@ def node(screen: dict, node_id) -> dict | None:
     return next((n for n in screen.get("nodes", []) if str(n.get("id")).strip("[]#n ") == want), None)
 
 
+RIDE_PKGS = {"com.ubercab", "com.olacabs.customer", "com.rapido.passenger"}
+CLEAR_OK = re.compile(r"\bclear (location |search )?(text|search|query|input)\b|^\s*clear\s*$|^\s*[×✕x]\s*$", re.I)  # a search box's ×
+BOOKISH = re.compile(r"\b(book|confirm|request|choose|place order|pay|checkout|buy)\b|₹\s?\d|बुक|पुष्टि", re.I)
+
+
 def gate(act: dict, screen: dict) -> tuple[str, str] | None:
     """('handover'|'confirm', reason) or None. Fixed rules first; the model's risk flag can only add a confirm."""
     app = str(screen.get("app") or "")
@@ -67,21 +72,43 @@ def gate(act: dict, screen: dict) -> tuple[str, str] | None:
     target = node(screen, act.get("node_id")) or {}
     if act.get("action") == "type" and (target.get("password") or SECRET_FIELD.search(label(target))):
         return "handover", "password, PIN or OTP field"
-    if act.get("action") in ("tap", "type") and (m := CRITICAL.search(label(target))):
+    lab = label(target)
+    if act.get("action") in ("tap", "type") and (m := CRITICAL.search(lab)) and not (m.group(0).lower() == "clear" and CLEAR_OK.search(lab)):
         return "confirm", f"'{m.group(0)}' on the target"
+    if act.get("action") == "tap" and app in RIDE_PKGS and re.search(r"\bchoose\b", lab, re.I):
+        return "confirm", "'Choose' in a ride app requests the ride"  # Uber's 'Choose Auto' books it
     if act.get("risk") not in (None, "", "none"):
         return "confirm", f"model flagged {act['risk']}"
     return None
 
 
+CHROME = re.compile(r"(microphone|camera|location)( and \w+)? in use|^battery|wi-?fi|signal|^\d{1,2}:\d{2}$|notification", re.I)
+
+
+def chrome_node(n: dict, screen: dict) -> bool:
+    """A status-bar node that leaked into the app's list (the Pixel's 'microphone and location in use.' chip at [1010,0,1080,152])."""
+    b = n.get("bounds") or []
+    h = screen.get("h") or 2400
+    return len(b) == 4 and b[3] <= 0.07 * h and bool(CHROME.search(label(n)))
+
+
+def target_of(n: dict) -> dict:
+    """What the app re-finds a node by if the id went stale (contracts 'Stale ids'): its label and bounds."""
+    return {"label": str(n.get("text") or n.get("desc") or ""), **({"bounds": n["bounds"]} if n.get("bounds") else {})}
+
+
 def flat(screen: dict | None) -> dict | None:
     """read_screen now returns every interactive window (windows:[{type, title, pip, nodes}]): one node list, with pip set
     when a picture-in-picture window is up. A plain {app, nodes} screen passes through."""
-    if not screen or not screen.get("windows"):
+    if not screen:
         return screen
-    nodes = list(screen.get("nodes") or [])
+    if not screen.get("windows"):
+        return {**screen, "nodes": [n for n in screen.get("nodes") or [] if not chrome_node(n, screen)]} if screen.get("nodes") else screen
+    nodes = [n for n in screen.get("nodes") or [] if not chrome_node(n, screen)]
     seen = {str(n.get("id")) for n in nodes}
     for w in screen["windows"]:
+        if "systemui" in str(w.get("app") or "") and not str(w.get("type", "")).lower() in ("app", "application"):
+            continue  # status bar, privacy chip, nav bar, heads-ups: never a node to render or tap (headsup() reads windows)
         for n in w.get("nodes") or []:
             if str(n.get("id")) not in seen:
                 nodes.append(n)
