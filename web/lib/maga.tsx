@@ -205,6 +205,13 @@ export async function translate(texts: string[]): Promise<Map<string, string>> {
 /** An episode's 'Action:' line in plain words (no package names, no severities). */
 export function actionWords(t: string) {
   const fail = t.match(/\(failed: ([^)]+)\)/);
+  t = t.replace(/\s*\|\s*ref\s*\{.*$/, "");  // the "| ref {video_id…}" tail is for Maga's memory, not for the family
+  const tool = t.match(/^(\w+)\s*\{/);  // a raw tool call ("open_ride {"app": "uber", "drop_query": …}") in plain words
+  if (tool) {
+    const app = t.match(/"app":\s*"([^"]+)/)?.[1], drop = t.match(/"drop_query":\s*"([^"]+)/)?.[1];
+    t = tool[1] === "open_ride" ? `Opened ${app ? app[0].toUpperCase() + app.slice(1) : "Uber"}${drop ? ` to ${drop}` : ""}`
+      : tool[1].replace(/_/g, " ");
+  }
   t = t.replace(/\s*\((ok|failed[^)]*)\)\s*$/, "").replace(/com\.[\w.]+/g, (pkg) => APPS[pkg] ?? (/maps/.test(pkg) ? "Maps" : pkg.split(".").at(-1)!));
   t = t.replace(/^alerted the family\s*(\((info|attention|critical)\))?\s*:?\s*/i, "Told Siddarth: ").replace(/\s*\((info|attention|critical)\)/gi, "");
   t = t.replace(/^media pause$/, "Paused the video").replace(/^media play$/, "Resumed the video").replace(/^asked '([^']+)' -> yes$/, "She said yes").replace(/^asked '([^']+)' -> no.*$/, "She didn't answer");
