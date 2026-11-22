@@ -11,14 +11,16 @@ def test_brief_rules_llm_cache_and_fallback(client, monkeypatch):
 
     async def fake(name, today, pronouns=""):
         calls.append((name, today, pronouns))
-        return {"brief": "Calm morning: her BP tablet at 8, and a fake KYC SMS that Maga stopped.",
+        return {"brief": "Calm morning: news at today at 7:05 AM, her BP tablet at 8, and a fake KYC SMS that Maga stopped.",
                 "nudges": [{"text": "an LLM nudge", "why": "ignored now"}]}
     monkeypatch.setattr(family, "llm_brief", fake)
     monkeypatch.setitem(client.app.state.v.real, "brain", True)
     store.insert("doses", tenant="maga", user="amma", medication="Amlodipine", status="taken", slot="morning", ts=time.time())
     b = client.get(f"{B}/users/amma/brief").json()
     assert b["source"] == "llm" and b["brief"].startswith("Calm morning") and b["nudges"] == []  # nudges are rules-only
-    assert calls[0][0] == "Amma" and calls[0][1]["doses"][0].startswith("Amlodipine (morning): taken today at ")
+    assert "at today at" not in b["brief"] and "news at 7:05 AM" in b["brief"]
+    assert calls[0][0] == "Amma" and calls[0][1]["doses"][0].startswith("Amlodipine (morning): taken ")
+    assert "today" not in calls[0][1]["doses"][0]  # today's facts carry bare times
     assert calls[0][2] == "they/them/their"
     client.get(f"{B}/users/amma/brief")
     assert len(calls) == 1  # cached

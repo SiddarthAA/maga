@@ -113,7 +113,7 @@ def facts(v, tenant: str, user: str, since: float) -> dict:
             episodes = [e for e in f(tenant, user, kind="episode", limit=50) if (e.get("ts") or 0) >= since]
         except Exception:
             log.exception("list_facts(episode) failed")
-    at = when
+    at = store.clock  # the brief only sees today's facts: bare times ('7:05 AM'); nudge evidence uses when()
     return {
         "doses": [f"{d['medication']} ({d['slot']}): {d['status']}{' late' if d['late'] else ''} {at(d['ts'])}" for d in doses],
         "alerts": [f"{at(a['ts'])}: {store.short(a['text'], 140)}" for a in alerts],
@@ -145,7 +145,7 @@ def rules_brief(f: dict) -> str:
 
 
 BRIEF_SYS = ("You write for a grown-up son abroad, about his elderly parent's day so far. Call the parent by name and use "
-             "the pronouns given. Write times the way the facts give them ('today at 8:05 AM'); never ISO dates. 'brief': "
+             "the pronouns given. Write times the way the facts give them ('8:05 AM'); never ISO dates. 'brief': "
              "1-2 plain, warm English sentences from TODAY's facts only (e.g. 'Calm morning: bhajans at 6:30, her BP and sugar "
              "tablets at 8, and a fake KYC SMS that Maga stopped.'). Never invent anything that isn't in the facts; no medical "
              "advice; no app/package/severity words.")
@@ -171,7 +171,7 @@ async def brief(v, tenant: str, user: str) -> dict:
         try:
             w = store.who(tenant, user)
             r = await asyncio.wait_for(llm_brief(w["name"], today, f"{w['she'].lower()}/{w['him']}/{w['her']}"), LLM_TIMEOUT_S)
-            text = (r.get("brief") or "").strip()
+            text = re.sub(r"\bat today at\b", "at", (r.get("brief") or "").strip())
             if text and not ISO_DATE.search(text):
                 out |= {"brief": text, "source": "llm"}
         except Exception as e:  # TimeoutError included: the rules sentence stands
