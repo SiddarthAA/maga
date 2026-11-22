@@ -1547,3 +1547,41 @@ def test_expert_rewrite_speaks_as_maga_and_mode_from_settings(monkeypatch):
     assert "YOU SPEAK AS their daughter" in seen["sys"] and "first person" in seen["sys"] and "आप लेती हैं" in seen["sys"]
     assert "बता सकती हूँ" in out and "सकता" not in out  # the daughter's own forms, even from the rewrite
     assert B.mode_from_settings(ContextPack([ContextItem("Family settings: mode: auto; spend limit 500", "settings", "settings", 1.0)])) == "auto"
+
+
+def test_media_control_words_never_search(monkeypatch):
+    def fn(model, tools, force, msgs):
+        raise AssertionError("control words never reach the model or a YouTube search")
+        yield
+    scripted(monkeypatch, fn)
+    playing = ContextPack([ContextItem("media: YouTube 'Hanuman Chalisa' playing", "situation", "situation", 1.0)])
+    cases = [("Close the video", "वीडियो बंद करो", "close"), ("Close it", "band karo", "close"), ("Remove this", "इसे हटाओ", "close"),
+             ("Exit YouTube", "", "close"), ("Pause", "रोको", "pause"), ("Next one", "अगला लगाओ", "next"), ("Previous", "पिछला वाला", "previous"),
+             ("Turn up the volume", "आवाज़ बढ़ाओ", "volume_up"), ("Make it louder", "tez karo", "volume_up"),
+             ("Turn the volume down", "आवाज़ कम करो", "volume_down"), ("Softer", "धीरे करो", "volume_down")]
+    for en, hi, want in cases:
+        out = _go(brain(), en, hi, "auto", playing, lambda c: ToolResult(c.id, True))
+        mc = [x for x in out if isinstance(x, ToolCall)]
+        assert [c.name for c in mc] == ["media_control"] and mc[0].args == {"action": want}, (en, hi, out)
+    assert not B.wants_youtube(Turn("maga", "amma", "s", "Close the video", "hi-IN", 0, "वीडियो बंद करो"))
+    assert B.media_command(Turn("maga", "amma", "s", "Turn off the WiFi", "hi-IN", 0, "वाईफाई बंद करो"), playing) is None
+
+
+def test_not_this_one_plays_a_new_pick(monkeypatch):
+    import sys
+    class YT:
+        async def ask(self, name, q, tenant=None, user=None, ctx=None):
+            self.q, self.ctx = q, ctx
+            return {"video_id": "AETFvQonfV8", "title": "Hanuman Chalisa", "candidates": [{"video_id": "NEWPICK0001", "title": "Hanuman Chalisa (Hariharan)"}]}
+    yt = YT()
+    monkeypatch.setitem(sys.modules, "experts", yt)
+    scripted(monkeypatch, lambda *a: iter(()))
+    b = brain()
+    played = lambda c: ToolResult(c.id, True, {"video_id": c.args.get("video_id"), "title": c.args.get("title")} if c.name == "play_youtube" else {})
+    on = ContextPack([ContextItem("enabled experts: youtube", "settings", "settings", 1.0)])
+    _go(b, "Play Hanuman Chalisa", "हनुमान चालीसा लगाओ", "auto", on, played)
+    out = _go(b, "Not this one", "ये नहीं, कोई और लगाओ", "auto", on, played)
+    assert out[0] == "कोई और लगाता हूँ, माँ।" and out[-1].args["video_id"] == "NEWPICK0001", out
+    assert yt.ctx == {"exclude": ["AETFvQonfV8"]} and "Hanuman" in yt.q
+    out = _go(b, "Something else", "koi aur lagao", "auto", on, played)  # both seen: never replay either
+    assert yt.ctx == {"exclude": ["AETFvQonfV8", "NEWPICK0001"]} and out[-1].args.get("video_id") not in ("AETFvQonfV8", "NEWPICK0001")

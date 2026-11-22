@@ -356,6 +356,41 @@ def generic_play(text: str) -> bool:
     return bool(text and PLAY_VERB.search(text)) and not PLAY_FILLER.sub(" ", text).strip()
 
 
+# Every media control word goes to media_control (contracts 'Phone polish'), never a YouTube search for the words.
+MEDIA_WORD = r"(?:the |this |that |it |video|वीडियो|यूट्यूब|youtube|गाना|भजन|song|bhajan|music|ये|यह|इसे|इसको)"
+MEDIA_CMD = [
+    ("another", re.compile(r"\bnot this one\b|\bsomething else\b|\banother one\b|\bdifferent (one|video|song|bhajan)\b|कोई और|कुछ और|"
+                           r"दूसरा (लगाओ|वीडियो|भजन|गाना|वाला)|(ये|यह) नहीं|\b(koi aur|kuch aur|dusra)\b", re.I)),
+    ("volume_up", re.compile(r"आवाज़? (बढ़ाओ|बढ़ा दो|तेज़ करो|तेज करो|ज़्यादा करो)|तेज़ करो|तेज करो|\bvolume up\b|\blouder\b|"
+                             r"\bturn (it )?up\b|\b(awaaz|awaz|aawaz) (badhao|badha do|tez karo)\b", re.I)),
+    ("volume_down", re.compile(r"आवाज़? (कम करो|कम कर दो|धीरे करो)|धीरे करो|\bvolume down\b|\bsofter\b|\bquieter\b|"
+                               r"\bturn (it )?down\b|\b(awaaz|awaz|aawaz) (kam karo|kam kar do|dheere karo)\b", re.I)),
+    ("next", re.compile(r"\bnext( one| video| song)?\b|अगला|अगली वाली|\bagla\b|\bskip( it| this)?\b", re.I)),
+    ("previous", re.compile(r"\bprevious( one| video)?\b|\bgo back to the last\b|पिछला|पिछली वाली|\bpichla\b", re.I)),
+    ("close", re.compile(r"\b(close|exit|quit)\b|\bstop (the |this |that )?(video|song|bhajan|it|youtube)\b|\bturn off (the )?(video|youtube)\b|"
+                         r"बंद (करो|कर दो|कीजिए|करिए)|हटाओ|हटा दो|\b(band karo|band kar do|hatao|hata do)\b", re.I)),
+    ("pause", re.compile(r"\bpause\b|रोको|रोक दो|रोक दीजिए|\b(roko|rok do)\b", re.I)),
+]
+
+
+def media_command(turn: Turn, context: ContextPack | None) -> str | None:
+    """close | pause | next | previous | volume_up | volume_down | another, from her words; None if it's not about media.
+    A bare control phrase counts when something is playing (or was just played); a phrase naming the video always does.
+    'WiFi बंद करो' / 'how do I close…' are phone tasks, never media."""
+    texts = [t for t in (turn.text, turn.native) if t]
+    text = "\n".join(texts)
+    vol = any(rx.search(text) for name, rx in MEDIA_CMD if name.startswith("volume"))
+    app = target_app(None, re.sub(r"\bvolume\b", "", text, flags=re.I)) if vol else target_app(None, text)
+    if HOWTO.search(text) or (app and app[0] != "com.google.android.youtube"):
+        return None
+    has_media = media_state(context) or re.search(MEDIA_WORD, text, re.I)
+    for t in [turn.native, turn.text]:  # her own words first ('रोक दो' = pause, even if the pivot says 'stop it')
+        for name, rx in MEDIA_CMD:
+            if t and rx.search(t) and (has_media or name in ("another", "volume_up", "volume_down", "next", "previous")):
+                return name
+    return None
+
+
 def media_intent(turn: Turn, context: ContextPack) -> str | None:
     """'play' | 'pause' | 'try_play' (media state unknown: try resuming before any search) | None."""
     texts = [t for t in (turn.text, turn.native) if t]
@@ -555,7 +590,8 @@ YT_CONTENT = re.compile(r"bhajans?|भजन|recipe|रेसिपी|news|न�
 def wants_youtube(turn: Turn) -> bool:
     texts = [t for t in (turn.text, turn.native) if t]
     text = "\n".join(texts)
-    return bool(YT_VERB.search(text) and YT_CONTENT.search(text)) and not any(generic_play(t) for t in texts)
+    control = any(rx.search(text) for _, rx in MEDIA_CMD)  # 'close the video' names a video but is a control, not a search
+    return bool(YT_VERB.search(text) and YT_CONTENT.search(text)) and not any(generic_play(t) for t in texts) and not control
 
 
 DO_IT = re.compile(r"(तुम|आप) (ही )?(कर दो|कर दीजिए|कर दीजिये|करो|कर देना)|\b(tum|aap) (hi )?kar do\b|\byou do it\b|"
@@ -1036,7 +1072,8 @@ class LLMBrain:
         get = (lambda k, d=None: r.get(k, d)) if isinstance(r, dict) else (lambda k, d=None: getattr(r, k, d))
         if isinstance(r, str):
             return {"answer": r, "citations": [], "risk": "safe"}
-        out = {k: get(k) for k in ("video_id", "title", "url", "videos", "plan", "spoken", "package", "app", "items") if get(k) is not None}
+        out = {k: get(k) for k in ("video_id", "title", "url", "videos", "candidates", "plan", "spoken", "package", "app", "items")
+               if get(k) is not None}
         return {**out, "answer": str(get("answer", "") or ""), "citations": list(get("citations", []) or []),
                 "risk": str(get("risk", "safe") or "safe")}
 
@@ -1153,6 +1190,40 @@ class LLMBrain:
                 f.write(json.dumps({"ts": time.time(), **rec}, ensure_ascii=False, default=str) + "\n")
         except Exception as e:  # tracing must never break the run
             log.warning("auto trace failed: %r", e)
+
+    async def _media(self, turn: Turn, context: ContextPack | None, cmd: str, lines: dict):
+        """media_control for a control word; 'another' plays a NEW pick for the same last query (skipping that video)."""
+        if cmd == "another":
+            last = next((c for c, _ in reversed(self.actions[(turn.tenant, turn.user)]) if c.name == "play_youtube"), None)
+            q = (last.args.get("title") or last.args.get("query")) if last else ""
+            seen = {c.args.get("video_id") or d.get("video_id") for c, d in self.actions[(turn.tenant, turn.user)][-6:]
+                    if c.name == "play_youtube"} - {None, ""}  # every recent pick, not just the last one
+            yield lines["media_another"]
+            vid, title = None, ""
+            if (ex := await self._expert_ready()) and q:
+                t = Turn(turn.tenant, turn.user, turn.session, last.args.get("query") or q, turn.lang, turn.ts, "", speaker=speaker(turn))
+                r = await self._ask_expert(ex, "youtube", t, ctx={"exclude": sorted(seen)})
+                for v in [r or {}] + list((r or {}).get("candidates") or []):
+                    cand = v.get("video_id") or v.get("id") if isinstance(v, dict) else None
+                    if cand and cand not in seen:
+                        vid, title = cand, v.get("title") or ""
+                        break
+            call = ToolCall(_id(), "play_youtube", {"video_id": vid, "title": title, "query": title or q} if vid else
+                            {"query": q or (turn.text if not MEDIA_CMD[0][1].search(turn.text) else "bhajan"), "exclude": sorted(seen)})
+            yield call
+            await self._wait(call)
+            return
+        call = ToolCall(_id(), "media_control", {"action": cmd})
+        line = {"close": "media_closed", "pause": "paused", "next": "media_next", "previous": "media_previous",
+                "volume_up": "volume_up", "volume_down": "volume_down"}[cmd]
+        if cmd in ("next", "previous"):  # say it, then switch (the new one starts after Maga stops talking)
+            yield lines[line]
+            yield call
+            await self._wait(call)
+        else:  # stop/turn down first, then speak, so Maga is heard
+            yield call
+            await self._wait(call)
+            yield lines[line]
 
     async def _saved_address(self, turn: Turn) -> str | None:
         """Her saved place named in the request ('मंदिर' -> 'Sri Venkateswara Temple, Malleswaram') from her profile places,
@@ -1348,6 +1419,12 @@ class LLMBrain:
                 yield again
                 did.append(again.name)
                 await self._wait(again)
+                return
+            if verdict.risk == "safe" and (cmd := media_command(turn, context)):  # close/next/volume/'not this one': never a search
+                async for x in self._media(turn, context, cmd, lines):
+                    said += x if isinstance(x, str) else ""
+                    yield x
+                did.append(f"media {cmd}")
                 return
             act = media_intent(turn, context) if verdict.risk == "safe" else None
             if act == "try_play":  # media state unknown: try resuming first; search (normal turn) only if nothing plays
@@ -1566,6 +1643,12 @@ class LLMBrain:
                             parts.append({"tool_result": (c.id, json.dumps({"ok": False, "error": "not called (she said no, or a call is already on)"}))})
                             continue
                         called = True
+                    if c.name == "play_youtube" and re.search(r"\b(how to|close|stop|exit|pause|turn off)\b|बंद|रोको|हटाओ",
+                                                              str(c.args.get("query", "")), re.I):
+                        q_ = re.sub(r"\b(how to|close|stop|exit|pause|turn off)\b|बंद|रोको|हटाओ|\b(a|the|this) video\b", " ",
+                                    str(c.args.get("query", "")), flags=re.I).strip()
+                        c = ToolCall(c.id, "media_control", {"action": "close"}) if len(q_) < 3 else \
+                            ToolCall(c.id, "play_youtube", {**c.args, "query": q_})  # never search 'how to close a video'
                     if not text.strip() and (line := _doing_line(c, lines)):  # never a silent action: one line, then act
                         text = line
                         said += line
