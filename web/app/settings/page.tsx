@@ -11,8 +11,8 @@ const VOICES = [["son", "Son", "George", "as a son would, in a warm male voice"]
 
 function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   return (
-    <section className="grid gap-4 border-t border-border py-8 md:grid-cols-[16rem_minmax(0,1fr)] md:gap-10">
-      <div><h2 className="font-display text-[20px] font-semibold">{title}</h2>{note && <p className="mt-1 text-[13px] text-muted-foreground">{note}</p>}</div>
+    <section className="hover-glow grid gap-4 rounded-[24px] border border-border bg-card px-6 py-6 md:grid-cols-[15rem_minmax(0,1fr)] md:gap-10 md:px-8">
+      <div><h2 className="font-display text-[26px] leading-tight">{title}</h2>{note && <p className="mt-1 text-[13px] text-muted-foreground">{note}</p>}</div>
       <div className="min-w-0">{children}</div>
     </section>
   );
@@ -46,7 +46,7 @@ export default function SettingsPage() {
   const voice = VOICES.find(([v]) => v === (s?.maga_voice ?? "son"))!;
 
   return (
-    <div className="max-w-[880px]">
+    <div className="max-w-[960px] space-y-4 pb-10">
       <PageTitle title="Settings" lede={`How Maga helps ${name || "each parent"}. Changes apply to the next thing ${p?.she ?? "they"} asks.`} />
       <p aria-live="polite" className="-mt-4 mb-4 min-h-6 text-[13px] font-medium text-good">{saved}</p>
       {s && parent && p && <>

@@ -95,7 +95,7 @@ export function PageTitle({ title, lede, children }: { title: string; lede?: Rea
   return (
     <div className="mb-8 mt-4 flex flex-wrap items-end justify-between gap-4">
       <div className="max-w-[640px]">
-        <h1 className="font-display text-[31px] font-semibold leading-tight sm:text-[39px]">{title}</h1>
+        <h1 className="font-display text-[40px] italic leading-tight sm:text-[52px]">{title}</h1>
         {lede && <p className="mt-2 text-[15px] text-muted-foreground">{lede}</p>}
       </div>
       {children}

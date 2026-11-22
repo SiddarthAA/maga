@@ -172,6 +172,6 @@
 textarea.input { padding: 10px 14px; min-height: 88px; resize: vertical; }
 .input:focus { outline: none; border-color: var(--highlight); box-shadow: 0 0 0 3px var(--ring); }
 .choice { position: relative; display: block; cursor: pointer; border-radius: 12px; border: 1px solid var(--border); background: var(--card); padding: 14px 16px; transition: border-color 150ms, background 150ms; }
-.choice:has(input:checked) { border-color: var(--foreground); box-shadow: inset 0 0 0 1px var(--foreground); }
+.choice:has(input:checked) { border-color: var(--primary); box-shadow: var(--glow); background: var(--background); }
 .choice:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--ring); }
 .choice input { position: absolute; opacity: 0; pointer-events: none; }
