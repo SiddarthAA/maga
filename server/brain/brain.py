@@ -69,12 +69,35 @@ def drop_on_screen(s: dict, drop: str) -> bool:
     return any(w in labels for w in want)
 
 
-def short_place(address: str) -> str:
-    """'Phoenix Marketcity, Whitefield Main Road, Mahadevapura, Bengaluru, Karnataka 560048' -> 'Phoenix Marketcity, Mahadevapura'."""
-    # ponytail: name + the last area-looking part; a geocoder field for the locality would be exact
-    parts = [x.strip() for x in address.split(",") if x.strip() and not re.search(
-        r"\d{3}|\b(india|karnataka|bengaluru|bangalore|road|rd|street|main|cross)\b", x, re.I)]
-    return ", ".join(parts[:1] + parts[-1:]) if len(parts) > 1 else (parts[0] if parts else "")
+CITIES = {"india", "bengaluru", "bangalore", "hyderabad", "secunderabad", "mumbai", "delhi", "new delhi", "chennai", "pune", "kolkata",
+          "karnataka", "telangana", "maharashtra", "tamil nadu", "west bengal", "andhra pradesh"}
+
+
+def landmark(address: str, hindi: bool) -> str:
+    """A geocode as she'd know it: the 'near X' landmark (or the name) and the locality, never a house or road number.
+    '204, Road Number 7, near Sri Peddamma Thalli Temple, Jubilee Hills, Hyderabad 500033' -> 'Sri Peddamma Thalli Temple के पास, Jubilee Hills'."""
+    # ponytail: comma parts + a city/state list; a geocoder's locality/landmark fields would be exact
+    city = os.environ.get("MAGA_CITY", "").lower()
+    parts = [x.strip() for x in address.split(",") if x.strip() and not re.match(
+        r"\s*(\d|#|(road|rd|street|lane|plot|house|flat|door|h)\.?\s*(number|no\b|#))", x.strip(), re.I)
+        and not re.search(r"\d{5,}", x) and x.strip().lower() not in CITIES | {city}]
+    near = next((re.sub(r"^near\s+", "", x, flags=re.I) for x in parts if re.match(r"near\s", x, re.I)), "")
+    rest = [x for x in parts if not re.match(r"near\s", x, re.I)]
+    area = rest[-1] if rest and (near or len(rest) > 1) else ""
+    head = (f"{near} के पास" if hindi else f"near {near}") if near else (rest[0] if rest else address)
+    return f"{head}, {area}" if area and area != head else head
+
+
+def place_hi(context, name: str, p: dict) -> str:
+    """Her saved place's Hindi name: its Devanagari alias (a longer one that holds the first, 'पेद्दम्मा मंदिर', else the
+    first, 'मंदिर'), else the name through the persona dictionary ('Mall' -> 'मॉल')."""
+    for i in (context.items if context else []):
+        m = re.search(r"saved place:\s*(.+?)\s*[,(].*\(also called ([^)]*)\)", i.text) if i.kind == "place" else None
+        if m and m.group(1).lower() == str(name).strip().lower():
+            devs = [a.strip() for a in m.group(2).split(",") if re.search("[\u0900-\u097f]", a)]
+            if devs:
+                return next((a for a in devs if " " in a and devs[0] in a), devs[0])
+    return deva(str(name), p)
 
 
 def row_name(label: str) -> str:
@@ -1084,6 +1107,7 @@ class LLMBrain:
         self._interrupted: dict[str, float] = {}  # session -> when an auto task was cut off mid-way ('रुको')
         self._preapproved: dict[str, float] = {}
         self._dev_names: dict[str, str] = {}  # medicine names learned from the experts' transliterator
+        self._ctx: dict[str, ContextPack] = {}  # her last context per session (saved places' Hindi names for rides/tasks)
         self._learning = False
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
@@ -1269,7 +1293,8 @@ class LLMBrain:
                 await _call(on_step, "Couldn't work out the place: please name one of her saved places")
                 task.update(_set=True, result={"ok": False, "state": "failed", "reason": "Maga couldn't work out the place. Nothing was booked."})
                 return
-            yield lines["task_ride"].format(place=plan.get("place") or plan.get("drop"))  # 'सिद्धार्थ ने आपके लिए…' first
+            yield lines["task_ride"].format(place=place_hi(self._ctx.get(t.session), plan.get("place"), p) if plan.get("place")
+                                            and lang_key(t.lang) == "hi-IN" else plan.get("place") or plan.get("drop"))  # 'सिद्धार्थ ने आपके लिए…' first
             async for x in self._ride(t, r, p, lines, approve=ask_family, on_step=on_step, intro=True):  # then the expert's line
                 yield x
         elif expert == "youtube":
@@ -1407,6 +1432,19 @@ class LLMBrain:
         except RuntimeError:
             pass
 
+    @staticmethod
+    async def _to_hi(text: str) -> str:
+        """Latin place names in a Hindi line -> Devanagari via the experts' transliterator (3 s cap; unchanged on any failure)."""
+        runs = re.findall(r"[A-Za-z][A-Za-z .'-]*[A-Za-z]", text)
+        try:
+            from experts.runtime import to_devanagari
+            got = await asyncio.wait_for(to_devanagari(runs), 3) if runs else {}
+        except Exception:
+            return text
+        for k in sorted(runs, key=len, reverse=True):
+            text = text.replace(k, got.get(k) or k)
+        return text
+
     def cancel(self, session_or_task: str) -> None:
         """The son cancelled a family task (POST /v1/tasks/{id}/cancel): the running loop stops at its next step.
         Pass her session id (or the task id given to run_task)."""
@@ -1435,6 +1473,7 @@ class LLMBrain:
     async def respond(self, turn: Turn, context: ContextPack, mode: str, verdict: Verdict):
         buf, last, em, prev = "", None, verdict.risk == "emergency", ""
         _HOUSEHOLD.set(household_guardian(context))
+        self._ctx[turn.session] = context
         self._expect[turn.session] = False
         p = persona(turn.tenant)
         hi = turn.lang.startswith("hi")
@@ -2006,6 +2045,11 @@ class LLMBrain:
         place = plan.get("place") or plan.get("drop")
         app_label = str(plan.get("app") or "Uber").capitalize()
         night = bool(plan.get("night")) and not approve  # the son asked for a family task: no 'it's late, telling him' line
+        saved = not plan.get("free_text")
+        her_place = (place_hi(self._ctx.get(turn.session), place, p) if saved else str(plan.get("drop_hi") or place)) if hindi \
+            else str(place)  # what she calls it, never the geocode text
+        if hindi and saved and r.get("spoken"):  # the expert's 'टेम्पल के लिए…' -> her own 'मंदिर के लिए…'
+            r = {**r, "spoken": re.sub(r"^((?:[^,।]{1,12},\s*)?)[^,।]+?(?= के लिए)", lambda m: m.group(1) + her_place, r["spoken"], count=1)}
         if plan.get("free_text") and not approve:  # not a saved place: say it back once and WAIT for her yes
             q = ToolCall(_id(), "confirm", {"question": r.get("spoken") or lines["ride_guess"].format(place=place)})
             yield q
@@ -2033,15 +2077,22 @@ class LLMBrain:
             dq = re.sub(r"\s*\([^)]{1,40}\)\s*$", "", str(plan.get("drop") or place)).strip()
             ride_args = {"app": str(plan.get("app") or "uber").lower(),
                          "drop_query": f"{dq}, {city}" if city and city.lower() not in dq.lower() else dq,
-                         "drop_name": str(plan.get("place") or place)}
+                         "drop_name": str(plan.get("place") or place),
+                         **({"accept": True} if saved else {})}  # the family saved it: trusted, no 'यही जगह है?' 
             call = ToolCall(_id(), "open_ride", ride_args)
             yield call
             res = await self._wait(call)
             drop_set = res.ok
-            if cand := str(res.data.get("candidate") or "").strip():  # a geocode without her words: say it back once
-                q = ToolCall(_id(), "confirm", {"question": lines["ride_candidate"].format(place=cand.split(",")[0].strip())})
-                yield q
-                if (a := await self._wait(q)).ok and a.data.get("confirmed"):
+            if (cand := str(res.data.get("candidate") or "").strip()) and not saved:  # free text, a geocode without her words
+                if approve:  # a family task: the son answers, in English
+                    yes = bool(await approve(f"Uber found '{landmark(cand, False)}' for {family_name(p, turn)}'s ride to '{place}'. "
+                                             f"Is that the right place?", {"candidate": cand}))
+                else:
+                    lm = landmark(cand, hindi)
+                    q = ToolCall(_id(), "confirm", {"question": lines["ride_candidate"].format(place=await self._to_hi(lm) if hindi else lm)})
+                    yield q
+                    yes = (a := await self._wait(q)).ok and bool(a.data.get("confirmed"))
+                if yes:
                     if not res.ok:  # the phone held it back: open it now, as she agreed
                         call = ToolCall(_id(), "open_ride", {**ride_args, "drop_query": cand, "accept": True})
                         yield call
@@ -2050,7 +2101,6 @@ class LLMBrain:
                 else:  # not her place: the typing path with her words
                     res, drop_set = ToolResult("", False), False
             if res.ok:
-                where["text"] = short_place(str(res.data.get("address") or ""))
                 await _call(on_step, f"Opened {app_name} with the drop set to {res.data.get('address') or dq}")
             else:  # nothing resolved: the screen-driving path (open the app FRESH so no old drop lingers, type the drop)
                 ride_args = None
@@ -2095,12 +2145,11 @@ class LLMBrain:
                     f"(not a random nearby place). 4) If asked, confirm the pickup as her current location. 5) Pick {vehicle}. "
                     f"6) Stop before the final Book/Choose/Confirm tap. Plan steps: {steps_}.")
         out: dict = {}
-        if where["text"] and lang_key(turn.lang) == "hi-IN":  # her place read back in Devanagari, like every Hindi line
-            where["text"] = hindi_names(deva(where["text"], p), {**names_hi(None, p), **self._dev_names})
+        where["text"] = her_place
         at = "_at" if where["text"] else ""
-        async for x in self._auto(turn, goal, p, out, pkg, confirm_line={
-                "fare": lines[f"ride_confirm{at}"].replace("{vehicle}", vehicle).replace("{where}", where["text"]),
-                "nofare": lines[f"ride_confirm{at}_nofare"].replace("{vehicle}", vehicle).replace("{where}", where["text"])},
+        async for x in self._auto(turn, goal, p, out, pkg, confirm_line={  # {vehicle}: the selected row's product, at the gate
+                "fare": lines[f"ride_confirm{at}"].replace("{where}", where["text"]),
+                "nofare": lines[f"ride_confirm{at}_nofare"].replace("{where}", where["text"]), "vehicle": vehicle},
                                   label=f"book {family_name(p, turn)}'s ride to {place}", fare=fare,
                                   family_question=f"Book {vehicle} to {drop}{{fare}}?", prefer=f"{place_name} {drop}",
                                   ride_vehicle=vehicle, ride_place=str(place), ride_drop=f"{place_name} {drop}",
@@ -2457,7 +2506,11 @@ class LLMBrain:
                     seen_fare = screen_fare(target) or (fare if forced else "") or \
                         screen_fare(" | ".join(scr.label(n) for n in s.get("nodes", []))) or fare
                 if confirm_line and bookish:  # the ride's 'बुक कर दूँ? लगभग ₹95' only at Book/Choose/Confirm/₹
-                    q = confirm_line.get("fare" if seen_fare else "nofare", "").replace("{fare}", seen_fare)
+                    sel_name = row_name(sel["label"]).title() if ride_vehicle and sel and sel["matches"] else ""
+                    sel_name = sel_name if not sel_name or sel_name.lower().startswith(("uber", "ola", "rapido")) else \
+                        f"{app_label(s.get('app') or app)} {sel_name}"
+                    q = confirm_line.get("fare" if seen_fare else "nofare", "").replace("{fare}", seen_fare) \
+                        .replace("{vehicle}", sel_name or str(confirm_line.get("vehicle") or ""))
                 else:
                     q = say if act.get("risk") not in (None, "", "none") and say else lines["confirm"].format(target=target or "the button")
                 if approve and bookish and agreed and chain_ok(agreed, target, seen_fare, s):

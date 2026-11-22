@@ -802,12 +802,12 @@ def test_ride_books_only_on_her_yes(monkeypatch):
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
     assert seq[0] == "माँ, मंदिर के लिए उबर ऑटो देख रहा हूँ, लगभग ₹80 लगेंगे।" and seq[1] == "open_ride", seq  # one calm line first
     confirm = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm")
-    assert confirm.args["question"] == "माँ, उबर ऑटो बुक कर दूँ? लगभग ₹80 लगेंगे।"
+    assert confirm.args["question"] == "माँ, मंदिर के लिए उबर ऑटो लगभग ₹80, बुक कर दूँ?"
     book = [x for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
     assert book and book[0].args["node_id"] == 2 and seq.index("confirm") < seq.index("ui_action")  # Book only after her yes
     alert = next(x for x in out if isinstance(x, ToolCall) and x.name == "alert_family")
     assert "KA 01 AB 1234" in alert.args["summary"] and "Ramesh Kumar" in alert.args["summary"] and alert.args["severity"] == "info"
-    assert seq[-1].startswith("माँ, गाड़ी आ रही है, नंबर KA 01 AB 1234।") and "4 मिनट में" in seq[-1], seq[-1]
+    assert seq[-1].startswith("माँ, गाड़ी बुक हो गई, नंबर KA 01 AB 1234।") and "4 मिनट में" in seq[-1], seq[-1]
     # she says no: no Book tap, no trip alert
     seen = iter([CHOOSE, TRIP])
     out = _ride_run(monkeypatch, FakeRide(TEMPLE), lambda c: dev(c, yes=False))
@@ -980,7 +980,7 @@ def test_family_task_ride_son_approves(monkeypatch):
     out, steps, asked = _task_run(monkeypatch, {"expert": "ride", "request": "book Amma an auto to the temple"}, dev, True,
                                   FakeRide(TEMPLE, spoken=""))  # no expert 'spoken': Maga's own family line
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
-    assert seq[0] == "माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करवाई है। मैं कर देता हूँ।", seq
+    assert seq[0] == "माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करने को कहा है। मैं देख रहा हूँ।", seq
     assert "confirm" not in seq and asked and asked[0][1]["fare"] == "₹80"  # the son approves, not her
     assert "रवि से पूछ रहा हूँ, माँ, एक मिनट।" in seq and seq.index("ui_action") > seq.index("रवि से पूछ रहा हूँ, माँ, एक मिनट।")
     assert any("KA 01 AB 1234" in st for st in steps) and any(st.startswith("Opened Uber") for st in steps) and steps[-1] == "Done"
@@ -989,9 +989,16 @@ def test_family_task_ride_son_approves(monkeypatch):
     out, steps, _ = _task_run(monkeypatch, {"expert": "ride", "request": "x"}, dev, False, FakeRide(TEMPLE), speaker="daughter")
     seq = [x.name if isinstance(x, ToolCall) else x for x in out]
     assert "ui_action" not in seq and seq[-1] == "माँ, रवि ने अभी मना कर दिया है। कोई बात नहीं, बाद में देखेंगे।"
-    assert seq[0] == "माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करवाई है। मैं कर देती हूँ।"  # the son's intro first (daughter voice)
+    assert seq[0] == "माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करने को कहा है। मैं देख रही हूँ।"  # the son's intro first (daughter voice)
     assert seq[1] == "माँ, मंदिर के लिए उबर ऑटो देख रही हूँ, लगभग ₹80 लगेंगे।"  # then the expert's spoken
     assert "रवि से पूछ रही हूँ, माँ, एक मिनट।" in seq
+    # a free-text place on a family task: the candidate goes to the SON in English, never a confirm to her
+    cand = {"candidate": "204, Road Number 7, near Sri Peddamma Thalli Temple, Jubilee Hills, Hyderabad 500033"}
+    dev = lambda c: ToolResult(c.id, c.name != "open_ride", cand if c.name == "open_ride" else CHOOSE if c.name == "read_screen" else {})
+    out, steps, asked = _task_run(monkeypatch, {"expert": "ride", "request": "x"}, dev, False,
+                                  FakeRide({**TEMPLE, "free_text": True, "place": None, "drop": "Peddamma gudi"}, spoken=""))
+    assert "confirm" not in names(out) and asked[0][0] == "Uber found 'near Sri Peddamma Thalli Temple, Jubilee Hills' for Amma's ride " \
+        "to 'Peddamma gudi'. Is that the right place?", asked
 
 
 def test_family_task_youtube_and_medicine(monkeypatch):
@@ -1472,7 +1479,7 @@ def test_choose_auto_asks_with_the_screen_fare_and_son_gets_english(monkeypatch)
     seq = [x if isinstance(x, str) else x.name for x in out]
     assert seq[0] == "माँ, मंदिर के लिए उबर ऑटो देख रहा हूँ।"  # no 'लगभग  लगेंगे' when the plan has no fare
     q = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm").args["question"]
-    assert q == "माँ, उबर ऑटो बुक कर दूँ? लगभग ₹95 लगेंगे।", q  # at 'Choose Auto', with Uber's own fare, rounded
+    assert q == "माँ, मंदिर के लिए उबर ऑटो लगभग ₹95, बुक कर दूँ?", q  # at 'Choose Auto', with Uber's own fare, rounded
     tap = next(x for x in out if isinstance(x, ToolCall) and x.name == "ui_action")
     assert tap.args["target"] == {"label": "Choose Auto", "bounds": [40, 2200, 1040, 2340]}
     # the family version: the son is asked in English
@@ -1764,7 +1771,7 @@ def test_one_yes_books_the_whole_chain(monkeypatch):
     assert names_[0] == "open_ride" and calls[0].args["drop_query"].startswith("ISKCON Temple") and names_.count("confirm") == 1, names_
     taps = [c.args["target"]["label"] for c in calls if c.name == "ui_action"]
     assert taps == ["Choose Auto", "Confirm pickup", "Request Auto"], taps  # Choose -> Confirm pickup -> Request on one yes
-    assert out[-1].startswith("माँ, गाड़ी आ रही है, नंबर KA 01 AB 1234।")
+    assert out[-1].startswith("माँ, गाड़ी बुक हो गई, नंबर KA 01 AB 1234।")
     assert any(isinstance(x, ToolCall) and x.name == "alert_family" and "KA 01 AB 1234" in x.args["summary"] for x in out)
 
 
@@ -1889,26 +1896,36 @@ def test_ride_never_asks_free_questions_and_reads_the_place_back(monkeypatch):
     out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
               lambda c: ToolResult(c.id, True, home if c.name == "read_screen" else {}))
     assert "माँ, पहले मैं एक बार किराया देख लूँ?" not in out and out[-1] == "माँ, उबर में दिक्कत आ रही है, मैंने कुछ बुक नहीं किया।", out
-    # a geocode without her words: said back once; 'नहीं' -> the typing path (Uber opened fresh)
-    cand = {"candidate": "Phoenix Marketcity, Whitefield Main Road, Mahadevapura, Bengaluru 560048"}
-    dev = lambda c: ToolResult(c.id, c.name != "open_ride", cand if c.name == "open_ride" else home if c.name == "read_screen" else
-                               {"confirmed": False} if c.name == "confirm" else {})
-    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON, dev)
+    # a SAVED place: open_ride accept:true, never a 'यही जगह है?' (the 11:27 '204' question)
+    cand = {"candidate": "204, Road Number 7, near Sri Peddamma Thalli Temple, Jubilee Hills, Hyderabad, Telangana 500033"}
+    saver = {"app": "com.ubercab", "nodes": [{"id": 1, "text": "selected, Auto Saver, Fare ₹88.60", "clickable": True},
+             {"id": 2, "text": "Uber Go, Fare ₹140", "clickable": True}, {"id": 3, "text": "Choose Auto Saver", "clickable": True}]}
+    dev = lambda c: ToolResult(c.id, True, {**cand, "address": cand["candidate"]} if c.name == "open_ride" else saver if c.name == "read_screen"
+                               else {"confirmed": False} if c.name == "confirm" else {})
+    ctx = ContextPack([*RIDE_ON.items, ContextItem("Amma's saved place: Temple, Sri Peddamma Thalli Temple, Jubilee Hills "
+                                                   "(also called temple, मंदिर, पेद्दम्मा, पेद्दम्मा मंदिर).", "place", "pl1", 1.0)])
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", ctx, dev)
+    assert [x.args for x in out if isinstance(x, ToolCall) and x.name == "open_ride"][0]["accept"] is True
     qs = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"]
-    assert qs[0] == "माँ, मुझे 'Phoenix Marketcity' मिला, यही जगह है?", qs
+    # her place name (the alias), and the selected product by name; no geocode text, no English inside Hindi
+    assert qs == ["माँ, पेद्दम्मा मंदिर के लिए उबर ऑटो सेवर लगभग ₹89, बुक कर दूँ?"], qs
+    # FREE TEXT: the candidate said back by landmark and area (never '204'); 'नहीं' -> the typing path, Uber opened fresh
+    monkeypatch.setitem(sys.modules, "experts", FakeRide({**TEMPLE, "free_text": True, "place": None, "drop": "Peddamma gudi",
+                                                          "drop_hi": "पेद्दम्मा गुडी"}, spoken=""))
+    import types
+
+    async def to_dev(names):
+        return {n: {"Sri Peddamma Thalli Temple": "श्री पेद्दम्मा थल्ली मंदिर", "Jubilee Hills": "जुबली हिल्स"}.get(n, n) for n in names}
+    monkeypatch.setitem(sys.modules, "experts.runtime", types.SimpleNamespace(to_devanagari=to_dev))
+    yes = iter([True, False])
+    dev = lambda c: ToolResult(c.id, c.name != "open_ride", cand if c.name == "open_ride" else home if c.name == "read_screen" else
+                               {"confirmed": next(yes)} if c.name == "confirm" else {})
+    out = _go(brain(), "Call an auto to Peddamma gudi", "पेद्दम्मा गुडी के लिए ऑटो बुला दो", "auto", RIDE_ON, dev)
+    qs = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"]
+    assert qs[1] == "माँ, मुझे 'श्री पेद्दम्मा थल्ली मंदिर के पास, जुबली हिल्स' मिला, यही जगह है?", qs
     assert next(x for x in out if isinstance(x, ToolCall) and x.name == "open_app").args["fresh"] is True
-    # 'हाँ' -> open_ride again with that place, accepted
-    dev = lambda c: ToolResult(c.id, c.name != "open_ride" or c.args.get("accept") is True,
-                               {**cand, "address": cand["candidate"]} if c.name == "open_ride" and c.args.get("accept") else
-                               cand if c.name == "open_ride" else CHOOSE_AUTO if c.name == "read_screen" else
-                               {"confirmed": False} if c.name == "confirm" else {})
-    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
-              lambda c: dev(c) if c.name != "confirm" or "मिला" not in c.args["question"] else ToolResult(c.id, True, {"confirmed": True}))
-    rides = [x.args for x in out if isinstance(x, ToolCall) and x.name == "open_ride"]
-    assert rides[1]["accept"] is True and rides[1]["drop_query"] == cand["candidate"], rides
-    # ok with a resolved address: the Book question names the place so she can catch a wrong one
-    book = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"][-1]
-    assert book == "माँ, Phoenix Marketcity, Mahadevapura के लिए उबर ऑटो लगभग ₹95, बुक कर दूँ?", book
+    from brain import brain as B_
+    assert B_.landmark("Phoenix Marketcity, Whitefield Main Road, Mahadevapura, Bengaluru 560048", False) == "Phoenix Marketcity, Mahadevapura"
 
 
 def test_home_buttons(monkeypatch):
