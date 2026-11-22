@@ -10,10 +10,11 @@ import {
 import { cn } from "@/lib/utils";
 import { STATUS_WORDS, hindiName, useParents, type Parent, type Status } from "@/lib/maga";
 
-// v2: four places. The older pages (conversations, medicines, letters, remembers, setup) still work by link.
-const NAV = [["/", "Today", House], ["/memory", "Memory", BookHeart], ["/experts", "Experts", Sparkles], ["/settings", "Settings", SlidersHorizontal]] as const;
+// v3 rail: Home, then each parent, then Memory, Experts, Settings. Older pages still work by link.
+const NAV = [["/memory", "Memory", BookHeart], ["/experts", "Experts", Sparkles], ["/settings", "Settings", SlidersHorizontal]] as const;
+const ACTIVE = "data-active:bg-card data-active:font-medium data-active:text-foreground data-active:shadow-[var(--glow)]";
 
-export const STATUS_DOT: Record<Status, string> = { ok: "bg-good-dot", check: "bg-highlight", alert: "bg-bad" };
+export const STATUS_DOT: Record<Status, string> = { ok: "bg-good-dot", check: "bg-highlight", alert: "bg-alert" };
 
 export function ParentAvatar({ p, className }: { p: Parent; className?: string }) {
   return (
@@ -25,28 +26,36 @@ export function ParentAvatar({ p, className }: { p: Parent; className?: string }
 
 export function AppSidebar() {
   const path = usePathname();
+  const { parents, status } = useParents();
   const { setOpenMobile } = useSidebar();
+  const item = (href: string, label: ReactNode, Icon: typeof House | null, active: boolean, extra?: ReactNode) => (
+    <SidebarMenuItem key={href}>
+      <SidebarMenuButton isActive={active} render={<Link href={href} onClick={() => setOpenMobile(false)} />} className={cn("h-10 rounded-xl text-[15px]", ACTIVE)}>
+        {Icon && <Icon className="size-4" strokeWidth={1.75} />}<span className="flex-1">{label}</span>{extra}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
   return (
-    <Sidebar>
-      <SidebarHeader className="px-4 pb-2 pt-5">
+    <Sidebar className="[--sidebar-width:13.75rem]">
+      <SidebarHeader className="px-4 pb-3 pt-6">
         <Link href="/" className="flex items-baseline gap-2" onClick={() => setOpenMobile(false)}>
-          <span className="font-display text-[25px] font-semibold leading-none">Maga</span>
+          <span className="font-display text-[30px] italic leading-none">Maga</span>
           <span className="text-[13px] text-muted-foreground">for family</span>
         </Link>
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="px-1">
         <SidebarGroup>
           <SidebarGroupContent>
-            <SidebarMenu>
-              {NAV.map(([href, label, Icon]) => (
-                <SidebarMenuItem key={href}>
-                  <SidebarMenuButton isActive={path === href} render={<Link href={href} onClick={() => setOpenMobile(false)} />} className="rounded-lg text-[15px] data-active:font-medium">
-                    <Icon className="size-4" strokeWidth={1.75} />
-                    <span>{label}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
+            <SidebarMenu className="gap-1">
+              {item("/", "Home", House, path === "/")}
+              {(parents ?? []).map((p) => item(`/parent/${p.id}`, p.name, null, path === `/parent/${p.id}`,
+                <span className={cn("dot size-2", STATUS_DOT[status[p.id] ?? "ok"])} aria-label={status[p.id] ? STATUS_WORDS[status[p.id]] : undefined} />))}
             </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu className="gap-1">{NAV.map(([href, label, Icon]) => item(href, label, Icon, path.startsWith(href)))}</SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
@@ -75,7 +84,6 @@ export function TopBar() {
   return (
     <header className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-4 pt-4 sm:px-8 sm:pt-6">
       <SidebarTrigger className="-ml-1 md:hidden" aria-label="Open menu" />
-      <ParentPills />
       <span className="ml-auto min-h-5 text-[13px] text-muted-foreground">{today}</span>
     </header>
   );
