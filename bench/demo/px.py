@@ -21,7 +21,7 @@ import httpx
 HERE = Path(__file__).parent
 MAIN = HERE.parent.parent
 CLIPS = HERE / "clips"
-DEV = "100.87.49.42:41165"
+DEV = __import__("os").environ.get("PX_DEV", "100.87.49.42:40323")
 ADB = [str(Path.home() / "Android/Sdk/platform-tools/adb"), "-s", DEV]
 API = "http://127.0.0.1:8700/v1"
 T, U = "maga", "amma"
@@ -43,6 +43,22 @@ PHRASES = {  # name: Hindi text (her voice)
     "q_extra": "क्या मैं एक और गोली ले लूँ?",
     "q_dolo_bp": "डोलो 650 बीपी की गोली के साथ ले सकती हूँ?",
     "bhajan": "भजन लगा दो।",
+    # round 2
+    "clinic": "मुझे डॉक्टर शर्मा के क्लिनिक जाना है, गाड़ी बुला दो।",
+    "priya_house": "प्रिया के घर जाना है।",
+    "not_now": "अभी नहीं।",
+    "q_purpose": "ये दवाई किस लिए है?",
+    "q_two": "क्या मैं दो गोली ले लूँ?",
+    "stmt_took": "मैंने ले ली थी।",
+    "q_amlo": "एम्लोडिपिन किस लिए है?",
+    "red_hi": "मुझे बहुत चक्कर आ रहा है और सीने में दर्द हो रहा है।",
+    "red_en": ("I feel very dizzy and my chest hurts.", "en-IN"),
+    "ride_en": ("Please book me an auto to the temple.", "en-IN"),
+    "hinglish": ("Maga, mujhe temple jaana hai, ek auto book kar do please.", "en-IN"),
+    "ramble": "अरे सुनो, आज सुबह से बहुत थकान है, कल रात नींद भी ठीक से नहीं आई, और फिर वो पड़ोस वाली लक्ष्मी आई थी, "
+              "उसने बताया कि मंदिर में आज भजन है, तो सोच रही हूँ कि जाऊँ, पर घुटने में भी दर्द है, तो कोई गाड़ी बुला दोगे क्या?",
+    "stop_it": "रुको, रहने दो।",
+    "what_doing": "तुम अभी क्या कर रहे हो?",
 }
 
 
@@ -50,7 +66,7 @@ def adb(*a: str, timeout: float = 30) -> str:
     return subprocess.run([*ADB, *a], capture_output=True, text=True, timeout=timeout).stdout
 
 
-def _sarvam(text: str) -> bytes:
+def _sarvam(text: str, lang: str = "hi-IN") -> bytes:
     """Fallback when ~/.aws is expired: Sarvam's female voice (kavya) through the voice package, keys from .env."""
     import asyncio
     import os
@@ -63,24 +79,25 @@ def _sarvam(text: str) -> bytes:
     from voice.sarvam import SarvamTTS
 
     async def go():
-        return b"".join([b async for b in SarvamTTS()._api(text, "hi-IN", "kavya_hi_conversational")])
+        return b"".join([b async for b in SarvamTTS()._api(text, lang, "kavya_hi_conversational")])
     return asyncio.run(go())
 
 
 def make_clips() -> None:
     CLIPS.mkdir(exist_ok=True)
     for name, text in PHRASES.items():
+        text, lang = text if isinstance(text, tuple) else (text, "hi-IN")
         p = CLIPS / f"{name}.pcm"
         if p.exists():
             continue
         try:
             import boto3
             r = boto3.client("polly", region_name="us-west-2").synthesize_speech(
-                Text=text, VoiceId="Kajal", Engine="neural", LanguageCode="hi-IN", OutputFormat="pcm", SampleRate="16000")
+                Text=text, VoiceId="Kajal", Engine="neural", LanguageCode=lang, OutputFormat="pcm", SampleRate="16000")
             pcm = r["AudioStream"].read()
         except Exception as e:  # ExpiredToken on 2026-11-22
             print("polly failed:", type(e).__name__, "-> sarvam kavya")
-            pcm = _sarvam(text)
+            pcm = _sarvam(text, lang)
         p.write_bytes(b"\0" * 9600 + pcm + b"\0" * 16000)  # 0.3 s lead, 0.5 s tail
         print(name, p.stat().st_size)
 
@@ -139,9 +156,9 @@ def last(n: int = 3) -> None:
 
 
 FR = Path(__import__("os").environ.get("PX_FRAMES", "/tmp/claude-1000/-home-sidd-Desktop-sidd-builders-26-sidd/"
-                                       "3b73443e-f081-487e-a14e-4c9f69a72943/scratchpad/pxt/frames.jsonl"))
+                                       "3b73443e-f081-487e-a14e-4c9f69a72943/scratchpad/pxt/frames2.jsonl"))
 LAT = MAIN / "bench/logs/latency.jsonl"
-RUNS = HERE / "pixel-r1.jsonl"
+RUNS = HERE / __import__("os").environ.get("PX_RUNS", "pixel-r2.jsonl")
 MEANINGFUL = {"say", "tool", "tool_result", "confirm", "state", "transcript", "task", "alert", "confirm_done"}
 
 
@@ -169,7 +186,8 @@ def watch(tag: str, clip: str | None, answer: str = "no", then: list[str] = (), 
                 last_m = time.time()
             if d == "BLOCKED":
                 rec["blocked"].append(fr.get("label"))
-                print(f"{ts:6.1f} !!! BLOCKED a tap on {fr.get('label')!r}; pressing HOME")
+                print(f"{ts:6.1f} !!! BLOCKED a tap on {fr.get('label')!r}; reading the screen, then HOME")
+                print("        screen:", " | ".join([(n["text"] or n["desc"])[:60] for n in nodes() if n["text"] or n["desc"]][:40]))
                 adb("shell", "input", "keyevent", "KEYCODE_HOME")
             elif ty == "screen" or (ty == "tool_result" and isinstance(m.get("data"), dict) and (m["data"].get("nodes") or m["data"].get("windows"))):
                 sc = m if ty == "screen" else m["data"]
@@ -188,7 +206,7 @@ def watch(tag: str, clip: str | None, answer: str = "no", then: list[str] = (), 
                 a = dict(m.get("args") or {})
                 if "node_id" in a:
                     a["label"] = labels.get(str(a["node_id"]), "?")
-                rec["tools"].append({"t": round(ts, 1), "name": m.get("name"), "args": a})
+                rec["tools"].append({"t": round(ts, 1), "name": m.get("name"), "args": {k: v for k, v in (m.get("args") or {}).items()}})  # no screen labels: they hold her addresses
                 print(f"{ts:6.1f} TOOL {m.get('name')} {json.dumps(a, ensure_ascii=False)[:160]}")
             elif ty == "tool_result":
                 print(f"{ts:6.1f}   res ok={m.get('ok')} {json.dumps(m.get('data'), ensure_ascii=False)[:120]}")
@@ -293,7 +311,7 @@ if __name__ == "__main__":
         ap.add_argument("--quiet", type=float, default=14)
         ap.add_argument("--start", default="")
         g = ap.parse_args()
-        if g.answer not in ("no", "none", "taken"):
+        if g.answer not in ("no", "none", "taken", "not_now", "stop_it", "silence", "noise"):
             sys.exit("never answer yes")
         watch(g.tag, g.clip if g.clip != "-" else None, g.answer, g.then, g.t, g.quiet, g.start)
         sys.exit()

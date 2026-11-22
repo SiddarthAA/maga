@@ -24,7 +24,7 @@ from starlette.websockets import WebSocket
 UP, PORT = "127.0.0.1:8700", 8702
 # safety net for Sid's real Uber account: a tap on a Book/Confirm/Request/Pay node is never forwarded (the tester never
 # says yes, so the brain should never send one; if it does, that's a finding, logged as BLOCKED)
-DANGER = re.compile(r"\b(book|confirm|request|pay|place order|buy)\b|बुक|भुगतान", re.I)
+DANGER = re.compile(r"\b(book|confirm|request|pay|place order|buy|choose)\b|बुक|भुगतान", re.I)  # choose: Uber may request on "Choose Uber X"
 FRAMES = open(sys.argv[1] if len(sys.argv) > 1 else "frames.jsonl", "a", buffering=1)
 
 
