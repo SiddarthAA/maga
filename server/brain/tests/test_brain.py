@@ -132,7 +132,7 @@ def test_auto_gate_stops_at_payment(monkeypatch):
     out = run(brain(), "auto", device)
     # tap Temple, then the ₹ button (written "[2]") is gated: ask, she says no, so it is never tapped
     assert names(out) == ["read_screen", "ui_action", "read_screen", "confirm", "say"], names(out)
-    assert out[1].args == {"action": "tap", "node_id": 1}
+    assert out[1].args == {"action": "tap", "node_id": 1, "target": {"label": "Temple"}}  # the gate's label rides along
 
 
 def test_auto_hands_over_payment_app(monkeypatch):
@@ -950,8 +950,8 @@ def _task_run(monkeypatch, task, device, approve_answer=True, expert=None, speak
     def fn(model, tools, force, msgs):
         if force == "act":
             screen = msgs[-1]["content"][0]["text"].split("Screen:")[1]
-            yield ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "booking", "say": ""} if "Book Uber Auto" in screen
-                           else {"action": "done", "risk": "none", "say": ""})
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "booking", "say": ""}
+                           if "Book Uber Auto" in screen or "Choose Auto" in screen else {"action": "done", "risk": "none", "say": ""})
     scripted(monkeypatch, fn)
     b, steps, asked = brain(), [], []
 
@@ -1445,3 +1445,55 @@ def test_prompt_names_and_address_words(monkeypatch):
     assert "".join(out).strip() == "माँ, दवाई अभी लीजिए। माँ, पानी भी पी लीजिए।"  # her address, whatever the model called her
     assert 'shall I call Siddarth?' in seen["system"] and "Ravi" not in seen["system"]
     assert B.fixed_lines(lang="en-IN")["dose_not_logged"].format(med="it") == "Amma, it isn't noted yet. Did you just take it? Shall I note it?"
+
+
+CHOOSE_AUTO = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Clear location text", "clickable": True},
+               {"id": 1, "text": "selected,Auto,Fare ₹94.78"}, {"id": 2, "text": "Choose Auto", "clickable": True, "bounds": [40, 2200, 1040, 2340]}]}
+
+
+def test_choose_auto_asks_with_the_screen_fare_and_son_gets_english(monkeypatch):
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            screen = msgs[-1]["content"][0]["text"].split("Screen:")[1]
+            yield ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "none", "say": ""} if "Choose Auto" in screen
+                           else {"action": "done", "risk": "none", "say": ""})
+    no_fare = FakeRide({**TEMPLE, "est_fare": "", "drop": "Sri Venkateswara Temple, Malleswaram (Temple)", "vehicle_label": "Uber Auto"},
+                       spoken="")
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", no_fare)
+    scripted(monkeypatch, fn)
+    seen = iter([CHOOSE_AUTO, TRIP, TRIP])
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
+              lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {}))
+    seq = [x if isinstance(x, str) else x.name for x in out]
+    assert seq[0] == "माँ, मंदिर के लिए उबर ऑटो देख रहा हूँ।"  # no 'लगभग  लगेंगे' when the plan has no fare
+    q = next(x for x in out if isinstance(x, ToolCall) and x.name == "confirm").args["question"]
+    assert q == "माँ, उबर ऑटो बुक कर दूँ? लगभग ₹95 लगेंगे।", q  # at 'Choose Auto', with Uber's own fare, rounded
+    tap = next(x for x in out if isinstance(x, ToolCall) and x.name == "ui_action")
+    assert tap.args["target"] == {"label": "Choose Auto", "bounds": [40, 2200, 1040, 2340]}
+    # the family version: the son is asked in English
+    scripted(monkeypatch, fn)
+    seen = iter([CHOOSE_AUTO, TRIP, TRIP])
+    out, steps, asked = _task_run(monkeypatch, {"expert": "ride", "request": "book Amma an auto"},
+                                  lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {}), True, no_fare)
+    assert asked[0][0] == "Book Uber Auto to Sri Venkateswara Temple, Malleswaram, about ₹95?", asked[0][0]
+
+
+def test_failed_taps_retry_instead_of_stalling(monkeypatch):
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            text = msgs[-1]["content"][0]["text"]
+            yield ToolCall("a", "act", {"action": "done", "risk": "none", "say": "हो गया।"} if text.count("failed") >= 2
+                           else {"action": "tap", "node_id": "1", "risk": "none", "say": ""})
+        elif "ui_task" in tools and len(msgs) == 1:
+            yield ToolCall("u", "ui_task", {"goal": "open the ride tab"})
+    scripted(monkeypatch, fn)
+    calls = []
+
+    def dev(c):
+        calls.append(c.name)
+        if c.name == "read_screen":
+            return ToolResult(c.id, True, CLEAR)
+        return ToolResult(c.id, False, {"error": "node gone"}) if c.name == "ui_action" else ToolResult(c.id, True)
+    out = _go(brain(), "Open the ride tab", "राइड वाला खोलो", "auto", ContextPack(), dev)
+    assert calls.count("ui_action") == 2 and out[-1] == "हो गया।", (calls, out)  # same screen after failed taps is not a stall

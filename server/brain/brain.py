@@ -808,13 +808,16 @@ def app_label(pkg: str | None) -> str:
     return known.get(pkg or "", next((n for _, pk, n in APPS if pk == pkg), "the app"))
 
 
-FARE = re.compile(r"₹\s?\d[\d,]*(?:\.\d+)?(?:\s?[-–]\s?₹?\s?\d[\d,]*)?")
+FARE = re.compile(r"₹\s?(\d[\d,]*(?:\.\d+)?)(?:\s?[-–]\s?₹?\s?(\d[\d,]*(?:\.\d+)?))?")
 
 
 def screen_fare(text: str) -> str:
-    """The fare the ride app itself shows ('Uber Go ₹142'), so her confirm says what she'll actually pay."""
+    """The fare the ride app itself shows ('Fare ₹94.78' -> '₹95', '₹140-190'), so her confirm says what she'll pay."""
     m = FARE.search(text or "")
-    return m.group(0).replace(" ", "") if m else ""
+    if not m:
+        return ""
+    num = lambda x: str(round(float(x.replace(",", ""))))  # noqa: E731
+    return f"₹{num(m.group(1))}" + (f"-{num(m.group(2))}" if m.group(2) else "")
 
 
 def plain_vehicle(vehicle: str, app: str) -> str:
@@ -1102,7 +1105,8 @@ class LLMBrain:
             out: dict = {}
             async for x in self._auto(t, f"{t.text}. Plan: {plan}. Stop at payment." if plan else t.text, p, out,
                                       (r or {}).get("package"), approve=ask_family, on_step=on_step,
-                                      label=f"get {family_name(p, t)}'s groceries ready"):
+                                      label=f"get {family_name(p, t)}'s groceries ready",
+                                      family_question=f"Pay for {family_name(p, t)}'s groceries{{fare}}?"):
                 yield x
             if out.get("confirmed"):
                 await _call(on_step, "Order placed")
@@ -1693,7 +1697,7 @@ class LLMBrain:
                 yield lines["cancelled"]
                 return
         elif intro:
-            yield r.get("spoken") or lines["ride_plan"].format(place=place, vehicle=vehicle, fare=fare)
+            yield r.get("spoken") or (lines["ride_plan"] if fare else lines["ride_plan_nofare"]).format(place=place, vehicle=vehicle, fare=fare)
         await _call(on_step, f"Looking for {plain_vehicle(vehicle, app_label)} to {place}" + (f", about {fare}" if fare else ""))
         if night:  # late: the guardian hears before anything is booked
             yield lines["ride_night"]
@@ -1728,11 +1732,14 @@ class LLMBrain:
                 yield lines["call_declined"]
             return
         steps_ = "; ".join(plan.get("steps") or [])
-        goal = (f"Book {vehicle} on {app_name} from {plan.get('pickup') or 'current location'} to {plan.get('drop')} ({place}). "
-                f"Steps: {steps_}. Stop before the final Book/Confirm tap.")
+        drop = re.sub(r"\s*\([^)]{1,40}\)\s*$", "", str(plan.get("drop") or place)).strip()
+        goal = (f"Book {vehicle} on {app_name} from {plan.get('pickup') or 'current location'} to {drop}. "
+                f"Type exactly '{drop}' as the destination. Steps: {steps_}. Stop before the final Book/Choose/Confirm tap.")
         out: dict = {}
-        async for x in self._auto(turn, goal, p, out, pkg, confirm_line=lines["ride_confirm"].replace("{vehicle}", vehicle),
+        async for x in self._auto(turn, goal, p, out, pkg, confirm_line={"fare": lines["ride_confirm"].replace("{vehicle}", vehicle),
+                                                                         "nofare": lines["ride_confirm_nofare"].replace("{vehicle}", vehicle)},
                                   label=f"book {family_name(p, turn)}'s ride to {place}", fare=fare,
+                                  family_question=f"Book {vehicle} to {drop}{{fare}}?",
                                   approve=(lambda q, d: approve(q, {**d, "fare": d.get("fare") or fare, "vehicle": vehicle, "place": place}))
                                   if approve else None,
                                   on_step=on_step):
@@ -1751,14 +1758,16 @@ class LLMBrain:
         await _call(on_step, f"Booked {vehicle} to {place}" + (f", car {plate}" if plate else "") + (f", driver {driver}" if driver else ""))
         yield lines["ride_booked"]
 
-    async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: str | None = None,
-                    approve=None, on_step=None, label: str | None = None, fare: str = ""):
+    async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: dict | None = None,
+                    approve=None, on_step=None, label: str | None = None, fare: str = "", family_question: str | None = None):
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why, confirmed?, screen}.
-        confirm_line replaces the gate's question (rides: 'बुक कर दूँ? ₹80')."""
+        confirm_line = {'fare': ..., 'nofare': ...} replaces the gate's question at a Book/Choose step (rides: 'बुक कर दूँ? ₹80');
+        family_question is the son's English approval question ({button} {name} {fare} filled in)."""
         self._last_out[turn.session] = out  # family tasks read the outcome (ok/confirmed/why) when the loop ends
         lines = lines_for(p, turn)
         system = AUTO_SYS.format(lang=p["lang"].get(lang_key(turn.lang), turn.lang), voice=voice_note(p, turn) + talking_to(p, turn))
         done, prev, same, steps = [], None, 0, {}
+        fails, failed_last = 0, False
         out.update(ok=False, why="step budget used up")
         async for x in self._start(turn, goal, app, p, steps):
             yield x
@@ -1816,10 +1825,13 @@ class LLMBrain:
             if s is None:
                 out["why"] = "could not read the screen"
                 break
-            same = same + 1 if scr.digest(s) == prev else 0
+            same = same + 1 if scr.digest(s) == prev and not failed_last else 0  # a failed tap is a retry, not a stall
             prev = scr.digest(s)
             if same >= 2:
                 out["why"] = "the screen stopped changing"
+                break
+            if fails >= 3:
+                out["why"] = "its taps kept failing"
                 break
             wins = [(w.get("type"), w.get("title"), w.get("app"), bool(w.get("pip"))) for w in s.get("windows") or []]
             log.info("auto step=%d windows=%s", step, [f"{t}:{ti}" for t, ti, _, _ in wins] or [s.get("app")])
@@ -1867,13 +1879,18 @@ class LLMBrain:
                 # confirm: no ring first (highlight blocks until she taps, and tapping it would press the button)
                 # the model's own question when it saw the risk; else ours, naming the button
                 seen_fare = screen_fare(target) or screen_fare(" | ".join(scr.label(n) for n in s.get("nodes", []))) or fare
-                q = (confirm_line.replace("{fare}", seen_fare) if confirm_line else None) or \
-                    (say if act.get("risk") not in (None, "", "none") and say else lines["confirm"].format(target=target or "the button"))
-                if approve:  # a family task: the son approves at the critical point, not her
+                bookish = bool(scr.BOOKISH.search(target))
+                if confirm_line and bookish:  # the ride's 'बुक कर दूँ? लगभग ₹95' only at Book/Choose/Confirm/₹
+                    q = confirm_line.get("fare" if seen_fare else "nofare", "").replace("{fare}", seen_fare)
+                else:
+                    q = say if act.get("risk") not in (None, "", "none") and say else lines["confirm"].format(target=target or "the button")
+                if approve and bookish:  # a family task: the son approves the real Book/Pay step, in English
                     yield lines["task_asking"]
                     await _call(on_step, f"Waiting for your OK: {target or 'the final button'}")
-                    yes = bool(await approve(q, {"button": target, "fare": seen_fare,
-                                                 "screen": [scr.label(n)[:60] for n in s.get("nodes", [])][:12]}))
+                    son_q = (family_question or "Tap '{button}' on {name}'s phone{fare}?").replace("{button}", target or "the button") \
+                        .replace("{name}", family_name(p, turn)).replace("{fare}", f", about {seen_fare}" if seen_fare else "")
+                    yes = bool(await approve(son_q, {"button": target, "fare": seen_fare, "her_question": q,
+                                                     "screen": [scr.label(n)[:60] for n in s.get("nodes", [])][:12]}))
                     if not yes:
                         yield lines["task_declined"]
                         out.update(ok=False, why="the family said no")
@@ -1893,15 +1910,25 @@ class LLMBrain:
             elif a in ("back", "home"):  # the device's global actions (contract: action 'global', name back|home)
                 call = ToolCall(_id(), "ui_action", {"action": "global", "name": a})
             else:
-                call = ToolCall(_id(), "ui_action", {k: act[k] for k in ("action", "node_id", "text", "direction") if act.get(k) not in (None, "")})
+                args = {k: act[k] for k in ("action", "node_id", "text", "direction") if act.get(k) not in (None, "")}
+                if a == "type" and args.get("text"):
+                    args["text"] = re.sub(r"\s*\([^)]{1,40}\)\s*$", "", args["text"]).strip()  # never '… Malleswaram (Temple)'
+                if a in ("tap", "type") and (n0 := scr.node(s, act.get("node_id"))):
+                    args["target"] = scr.target_of(n0)  # the label + bounds the gate checked (contracts 'Stale ids')
+                call = ToolCall(_id(), "ui_action", args)
             self._last_act[turn.session] = time.time()
             yield call
             r = await self._wait(call)
             self._trace(turn.session, {"step": step, "did": call.args, "result_ok": r.ok, "result": r.data})
             n = scr.node(s, act.get("node_id")) or {}
-            done.append(f"{a} {scr.label(n)[:40] or act.get('package', '')} -> {'ok' if r.ok else 'failed'}")
+            failed_last = not r.ok
+            fails = fails + 1 if failed_last else 0
+            done.append(f"{a} {scr.label(n)[:40] or act.get('package', '')} -> "
+                        + ("ok" if r.ok else f"failed ({str(r.data.get('error', ''))[:40]}), try again or another way"))
+            what_ = (f"'{call.args.get('text')}'" if a == "type" and call.args.get("text") else
+                     f"'{(n.get('text') or n.get('desc') or '')[:40]}'" if n else act.get("package", "")) or "the screen"
             await _call(on_step, {"tap": "Tapped", "type": "Typed", "scroll": "Scrolled", "open_app": "Opened"}.get(a, a.capitalize())
-                        + f" {act.get('text') or scr.label(n)[:40] or act.get('package', '')}".rstrip() + ("" if r.ok else " (failed)"))
+                        + f" {what_}" + ("" if r.ok else " (it didn't work; trying again)"))
         yield lines["abort"]
         log.info("auto end: %s", out.get("why"))
         await _call(on_step, f"Stopped: {plain_why(out.get('why', ''))}. Nothing was booked or paid.")
