@@ -76,6 +76,19 @@ def test_scam_notification_warns_and_alerts(client):
     assert client.get("/v1/tenants/maga/alerts").json()[-1]["severity"] == "critical"
 
 
+def test_test_message_trigger_runs_the_guard(client):
+    assert client.post("/v1/tenants/maga/users/amma/test-message", json={"text": "x"}).status_code == 409  # no phone
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, lambda k, m: k == "state")
+        r = client.post("/v1/tenants/maga/users/amma/test-message",
+                        json={"text": "Your SBI KYC has expired, share OTP to avoid block"})
+        assert r.json() == {"ok": True, "app": "SMS"}
+        out = frames(ws, done)
+    assert next(m for k, m in out if k == "alert")["severity"] == "critical"
+    assert "OTP" in [m for k, m in out if k == "say"][-1]["text"]
+
+
 def test_barge_in_cancels_speech(client, monkeypatch):
     async def slow(self, text, lang, voice):
         async for _ in text:
@@ -291,6 +304,31 @@ def test_confirm_answered_by_voice(client, monkeypatch):
     assert seen["r"].data == {"confirmed": True, "via": "voice"}
     done_ = [m for k, m in out if k == "confirm_done"]
     assert done_ == [{"type": "confirm_done", "id": "c1", "confirmed": True}]  # the app closes the card
+
+
+def test_tap_only_no_listen_window_but_a_tapped_yes_answers_the_card(client, monkeypatch):
+    from api import session
+    monkeypatch.setattr(session, "TAP_ONLY", True)
+    seen = {}
+    monkeypatch.setattr(stubs.StubSTT, "english", "Yes, book it")
+
+    async def respond(self, turn, context, mode, verdict):
+        yield stubs.ToolCall(id="c1", name="confirm", args={"question": "Book the cab for 250 rupees?"})
+        seen["r"] = self.results.pop("c1")
+        yield "theek hai"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        speak(ws)
+        out = frames(ws, lambda k, m: k == "confirm")
+        out += frames(ws, idle)  # asked, then idle: the mic does NOT open by itself
+        assert not any(k == "state" and m.get("window_ms") for k, m in out)
+        ws.send_json({"type": "listen", "id": "tap2"})  # she taps the orb
+        frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
+        speak(ws)  # "haan, book karo"
+        out = frames(ws, idle)
+    assert seen["r"].data == {"confirmed": True, "via": "voice"}
+    assert [m for k, m in out if k == "confirm_done"] == [{"type": "confirm_done", "id": "c1", "confirmed": True}]
 
 
 def test_situation_reaches_the_pack_and_media_frames_update_it(client, monkeypatch):

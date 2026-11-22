@@ -567,6 +567,20 @@ async def remind_now(tenant: str, user: str, med: str = "", retry_s: float = pro
             "connected": bool(CONNECTED.get((tenant, user)))}
 
 
+@app.post("/v1/tenants/{tenant}/users/{user}/test-message")
+async def test_message(tenant: str, user: str, body: dict):
+    """Demo trigger: a message arrives on her phone ({text, sender?, app?: sms|whatsapp}), through the same guard path
+    as a real SMS/WhatsApp notification (scam -> spoken warning + family alert). Needs her app connected."""
+    get_user(tenant, user)
+    live = list(CONNECTED.get((tenant, user), ()))
+    if not live:
+        raise HTTPException(409, "her app is not connected")
+    app_id, label = ("com.whatsapp", "WhatsApp") if body.get("app") == "whatsapp" else ("sms", "SMS")
+    live[0].spawn(live[0].on_notification({"app": app_id, "app_label": label, "title": str(body.get("sender") or "VM-SBIBNK"),
+                                           "text": str(must(body.get("text"), "text"))}))
+    return {"ok": True, "app": label}
+
+
 @app.post("/v1/tenants/{tenant}/users/{user}/nudge-now")
 async def nudge_now(tenant: str, user: str, routine: str = ""):
     """Demo trigger: offer a routine now (?routine=bhajan). Needs her app connected and not busy."""

@@ -38,6 +38,7 @@ ONBOARD_LINE = {"accessibility": "screen", "voice_test": "test", "test_voice": "
 LISTEN_IDLE_S = 12  # a tapped listen with no words for this long ends with idle (the app's own safety net is 12 s too)
 EOS_IDLE_S = 4      # after end_of_speech, a final should come within this; if not, idle
 WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (DECISIONS #31)
+TAP_ONLY = os.environ.get("MAGA_TAP_ONLY", "") == "1"  # demo: the mic opens only on a tap, never by itself after a question
 MEDIA_TOOLS = {"play_youtube", "open_app", "media_control", "open_maps"}  # never re-open the mic after these: the room/video would be heard as her
 TOOK = re.compile(r"ले ली|ले लिया|ले ली है|खा ली|खा लिया|\b(le li|le liya|kha li|kha liya|took (it|my|the)|taken|have taken)\b")
 YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक|" + TOOK.pattern)
@@ -804,7 +805,7 @@ class Session:
             self.ttfa_from = None  # a turn with no audio must not leave its clock for the next proactive line
             self.sit.turns.append((turn.text, self.said))
         self.touch()
-        if self.expects_reply(verdict) and not self.media:
+        if self.expects_reply(verdict) and not self.media and not TAP_ONLY:
             await self.open_mic(WINDOW_MS)
         else:
             await self.go_idle(seq)
@@ -924,7 +925,10 @@ class Session:
                     await self.say(a.get("question", ""))
                     await self.send(type="confirm", id=call.id, question=a.get("question", ""),
                                     **{k: a[k] for k in ("kind", "medication", "user") if a.get(k)})
-                    await self.open_mic(WINDOW_MS)
+                    if TAP_ONLY:  # she answers on the card, or taps the orb and says it (answer_confirm)
+                        await self.go_idle()
+                    else:
+                        await self.open_mic(WINDOW_MS)
                 else:
                     self.media = self.media or call.name in MEDIA_TOOLS
                     await self.state("acting")
