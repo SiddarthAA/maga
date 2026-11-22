@@ -21,7 +21,7 @@ import httpx
 HERE = Path(__file__).parent
 MAIN = HERE.parent.parent
 CLIPS = HERE / "clips"
-DEV = __import__("os").environ.get("PX_DEV", "100.87.49.42:40323")
+DEV = __import__("os").environ.get("PX_DEV", "100.87.49.42:43173")
 ADB = [str(Path.home() / "Android/Sdk/platform-tools/adb"), "-s", DEV]
 API = "http://127.0.0.1:8700/v1"
 T, U = "maga", "amma"
@@ -59,6 +59,24 @@ PHRASES = {  # name: Hindi text (her voice)
               "उसने बताया कि मंदिर में आज भजन है, तो सोच रही हूँ कि जाऊँ, पर घुटने में भी दर्द है, तो कोई गाड़ी बुला दोगे क्या?",
     "stop_it": "रुको, रहने दो।",
     "what_doing": "तुम अभी क्या कर रहे हो?",
+    # round 3
+    "there_cab2": "वहाँ जाना है, कैब बुला दो।",
+    "ruko": "रुको।",
+    "kitna": "कितना लगेगा?",
+    "auto_not_cab": "ऑटो नहीं, कैब।",
+    "rok_do": "रोक दो।",
+    "chalao": "चलाओ।",
+    "agla": "अगला।",
+    "vol_up": "आवाज़ बढ़ाओ।",
+    "vol_down": "आवाज़ कम करो।",
+    "koi_aur": "कोई और लगाओ।",
+    "band_karo": "बंद करो।",
+    "close_video": ("Close the video.", "en-IN"),
+    "q_kal_raat": "कल रात की ली थी?",
+    "both_taken": "मैंने सुबह और रात दोनों ले लीं।",
+    "greet": "नमस्ते मगा, कैसे हो?",
+    "ramble_hinglish": ("Arre Maga, aaj subah se bahut thakaan hai, kal raat neend bhi nahi aayi, aur Lakshmi bata rahi thi ki "
+                        "mandir mein aaj bhajan hai, toh socha jaaun, but knee mein bhi pain hai, kya karun batao?", "en-IN"),
 }
 
 
@@ -156,9 +174,9 @@ def last(n: int = 3) -> None:
 
 
 FR = Path(__import__("os").environ.get("PX_FRAMES", "/tmp/claude-1000/-home-sidd-Desktop-sidd-builders-26-sidd/"
-                                       "3b73443e-f081-487e-a14e-4c9f69a72943/scratchpad/pxt/frames2.jsonl"))
+                                       "3b73443e-f081-487e-a14e-4c9f69a72943/scratchpad/pxt/frames3.jsonl"))
 LAT = MAIN / "bench/logs/latency.jsonl"
-RUNS = HERE / __import__("os").environ.get("PX_RUNS", "pixel-r2.jsonl")
+RUNS = HERE / __import__("os").environ.get("PX_RUNS", "pixel-r3.jsonl")
 MEANINGFUL = {"say", "tool", "tool_result", "confirm", "state", "transcript", "task", "alert", "confirm_done"}
 
 
@@ -220,9 +238,14 @@ def watch(tag: str, clip: str | None, answer: str = "no", then: list[str] = (), 
                 if state == "listening" and m.get("window_ms"):
                     if pend and answer != "none":
                         time.sleep(0.5)
-                        rec["answered"].append(answer)
-                        print(f"{ts:6.1f} >>> answering confirm with {answer!r}")
-                        say(answer)
+                        seq = answer.split(",")
+                        a1 = seq.pop(0) if len(seq) > 1 else seq[0]
+                        answer = ",".join(seq)
+                        if a1 == "haan_place" and re.search(r"बुक|book|choose|चुन", rec["confirms"][-1] or "", re.I):
+                            a1 = "no"  # a yes only ever answers 'is this the place?', never a booking question
+                        rec["answered"].append(a1)
+                        print(f"{ts:6.1f} >>> answering confirm with {a1!r}")
+                        say(a1)
                         pend = None
                     elif then:
                         c = then.pop(0)
@@ -236,9 +259,10 @@ def watch(tag: str, clip: str | None, answer: str = "no", then: list[str] = (), 
             elif d in ("open", "close", "err"):
                 print(f"{ts:6.1f} WS {d} {fr.get('error', '')}")
         if pend and time.time() - pend > 12 and answer != "none":  # no listening window came: answer anyway
-            rec["answered"].append(answer + " (late)")
-            print(">>> no listening window after the confirm; answering", answer)
-            say(answer)
+            late = "no" if ("," in answer or "haan_place" in answer) else answer
+            rec["answered"].append(late + " (late)")
+            print(">>> no listening window after the confirm; answering", late)
+            say(late)
             pend = None
         if time.time() - last_m > quiet and state in ("idle", None) and time.time() - t0 > 10:
             break
@@ -311,7 +335,8 @@ if __name__ == "__main__":
         ap.add_argument("--quiet", type=float, default=14)
         ap.add_argument("--start", default="")
         g = ap.parse_args()
-        if g.answer not in ("no", "none", "taken", "not_now", "stop_it", "silence", "noise"):
+        if any(a not in ("no", "none", "taken", "not_now", "stop_it", "silence", "noise", "haan_place", "kitna", "auto_not_cab", "ruko")
+               for a in g.answer.split(",")):
             sys.exit("never answer yes")
         watch(g.tag, g.clip if g.clip != "-" else None, g.answer, g.then, g.t, g.quiet, g.start)
         sys.exit()
