@@ -59,3 +59,25 @@ def test_expert_uses(client, monkeypatch):
     assert uses[0]["ts"] >= uses[1]["ts"]
     assert client.get("/v1/experts/finance/uses").json() == []
     assert len(client.get("/v1/experts/health/uses", params={"limit": 1}).json()) == 1
+
+
+def test_expert_draft(client, monkeypatch):
+    monkeypatch.setitem(sys.modules, "experts", None)
+    assert client.post("/v1/experts/draft", json={"line": "knee exercises for Amma"}).status_code == 503
+    spec = {"name": "knee-care", "title": "Knee care", "goal": "Gentle knee exercises for Amma.",
+            "sources": [{"kind": "wikipedia", "ref": "Knee"}], "may_do": [], "never": [], "users": ["amma"]}
+    got = {}
+
+    def draft(line, tenant=None, user=None):
+        got.update(line=line, tenant=tenant, user=user)
+        return spec
+    monkeypatch.setitem(sys.modules, "experts", SimpleNamespace(draft=draft))
+    r = client.post("/v1/experts/draft", json={"line": "knee exercises for Amma", "tenant": "maga", "user": "amma"})
+    assert r.json() == spec and got == {"line": "knee exercises for Amma", "tenant": "maga", "user": "amma"}
+
+    def broken(line, tenant=None, user=None):
+        raise RuntimeError("model said no")
+    monkeypatch.setitem(sys.modules, "experts", SimpleNamespace(draft=broken))
+    r = client.post("/v1/experts/draft", json={"line": "x"})
+    assert r.status_code == 502 and "model said no" in r.json()["detail"]
+    assert client.post("/v1/experts/draft", json={"line": ""}).status_code == 422

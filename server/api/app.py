@@ -785,6 +785,33 @@ async def ask_about(tenant: str, user: str, body: FamilyAskIn):
     return await family.ask(app.state.v, tenant, user, body.question, body.asker)
 
 
+class DraftIn(BaseModel):
+    line: str = Field(min_length=1, max_length=500)  # the son's one line: 'an expert for Amma's knee exercises'
+    tenant: str | None = None
+    user: str | None = None
+
+
+@app.post("/v1/experts/draft")
+async def draft_expert(body: DraftIn):
+    """experts.draft(line, tenant, user) -> a spec in the shape POST /v1/experts takes (the son edits, then builds)."""
+    try:
+        import experts
+    except ImportError:
+        experts = None
+    f = getattr(experts, "draft", None)
+    if not callable(f):
+        raise HTTPException(503, "experts.draft isn't available yet (the experts session is building it)")
+    kw = {k: v for k, v in (("tenant", body.tenant), ("user", body.user)) if k in inspect.signature(f).parameters}
+    try:
+        spec = await f(body.line, **kw) if inspect.iscoroutinefunction(f) else await asyncio.to_thread(f, body.line, **kw)
+    except Exception as e:
+        log.exception("experts.draft failed")
+        raise HTTPException(502, f"Maga couldn't draft that expert: {str(e)[:200] or type(e).__name__}")
+    if not isinstance(spec, dict):
+        raise HTTPException(502, "Maga couldn't draft that expert.")
+    return spec
+
+
 @app.get("/v1/experts/{name}/uses")
 def expert_uses(name: str, tenant: str | None = None, user: str | None = None, limit: int = 20):
     return family.expert_uses(name, tenant, user, max(1, min(limit, 200)))
