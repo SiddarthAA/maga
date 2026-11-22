@@ -152,7 +152,7 @@ CHECKED_APPS = {
 }
 WARN_GAP_S = 120  # at most one spoken scam warning per app per this many seconds
 
-QUIET_ACTIONS = {"task_begin", "task_step", "task_state", "read_screen", "highlight", "ui_action", "remember", "recall"}  # loop steps, not things she'd recall
+QUIET_ACTIONS = {"read_screen", "highlight", "ui_action", "remember", "recall"}  # loop steps, not things she'd recall
 
 
 def short(text: str, n: int) -> str:
@@ -687,22 +687,6 @@ class Session:
             family.log_expert_use(self.tenant, self.user, e.get("expert") or "", e.get("question", ""), "parent")
         self.experts_logged = len(done)
 
-    def voice_task(self, call: ToolCall) -> ToolResult:
-        from . import tasks
-        a = call.args or {}
-        if call.name == "task_begin":
-            t = tasks.begin_voice(self.tenant, self.user, a.get("expert") or "ride", a.get("request") or "")
-            return ToolResult(call.id, True, {"task_id": t["id"]})
-        t = tasks.get(str(a.get("task_id") or ""))
-        if not t or (t["tenant"], t["user"]) != (self.tenant, self.user):
-            return ToolResult(call.id, False, {"error": "unknown task"})
-        if call.name == "task_step":
-            tasks.step(t["id"], str(a.get("text") or ""))
-            return ToolResult(call.id, True)
-        t = tasks.voice_state(self.tenant, self.user, t["id"], str(a.get("state") or "running"), a.get("reason"),
-                              a.get("trip"), a.get("approval"))
-        return ToolResult(call.id, True, {"state": t["state"]})
-
     def busy(self) -> bool:
         return bool(self.turn_task and not self.turn_task.done()) or bool(self.pending)
 
@@ -960,8 +944,6 @@ class Session:
                 return ToolResult(call.id, True, {"already_alerted": True})
             sev = a.get("severity") if a.get("severity") in ("info", "attention", "critical") else "attention"
             return ToolResult(call.id, True, {"alert_id": (await self.alert(sev, a.get("summary", "")))["id"]})
-        if call.name in ("task_begin", "task_step", "task_state"):  # her voice ride as a task the son sees live
-            return self.voice_task(call)
         if call.name == "remember" and a.get("kind") == "dose_event":  # she took (or missed) a medicine: the son's Today
             return ToolResult(call.id, True, await self.dose(a))
         if call.name == "remember":

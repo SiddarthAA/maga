@@ -147,14 +147,14 @@ async def run(v, s, tid: str, action: str | None = None):
         if t["expert"] == "medicine":
             await medicine(v, s, t)
             return
-        f = getattr(v.brain, "run_task", None)
+        f = getattr(v.brain, "cancel_ride" if action == "cancel_ride" else "run_task", None)
         if not callable(f):
             log.warning("brain.run_task is missing; family task %s can't run", tid)
             update(tid, state="failed", error="Maga can't do this kind of task yet.")
             return
         task = {"id": tid, "expert": t["expert"], "request": t["request"], "asker": t["asker"]}
         if action == "cancel_ride":  # the son asked to cancel a booked ride: brain drives Cancel ride -> reason -> Confirm
-            task |= {"action": "cancel_ride", "request": "cancel the booked ride", "trip": trip_of(t)}
+            task |= {"action": "cancel_ride", "result": {"trip": trip_of(t)}}
         from . import family
         family.log_expert_use(t["tenant"], t["user"], t["expert"], t["request"], "family")
         declined = []
@@ -194,6 +194,10 @@ async def run(v, s, tid: str, action: str | None = None):
         res = task.get("result")
         out = res if isinstance(res, dict) and "state" in res else {}
         end, reason = task.get("state") or out.get("state"), task.get("reason") or out.get("reason")
+        if action == "cancel_ride" and end == "booked":  # he kept it (a cancellation fee he declined)
+            update(tid, state="booked", error=None)
+            step(tid, reason or "Kept the ride.")
+            return
         if end in ("booked", "ride_cancelled"):
             finish(tid, end, reason, out.get("trip") or task.get("trip") or trip_of(t))
             return
@@ -290,22 +294,30 @@ def begin_voice(tenant: str, user: str, expert: str, request: str) -> dict:
     return get(tid)
 
 
-def voice_state(tenant: str, user: str, tid: str, state: str, reason: str | None = None, trip: dict | None = None,
-                approval: dict | None = None) -> dict | None:
-    t = get(tid)
-    if not t or (t["tenant"], t["user"]) != (tenant, user):
-        return None
-    if state in ("booked", "ride_cancelled"):
-        finish(tid, state, reason, trip or trip_of(t))
-    elif state == "needs_approval":
-        update(tid, state=state, approval=approval or {})
-    elif state in ("failed", "declined", "cancelled"):
-        update(tid, state=state, **({"error": reason} if state == "failed" else {"result": reason}))
-        if reason:
-            step(tid, reason)
-    else:
-        update(tid, state=state)
-    return get(tid)
+def hooks() -> dict:
+    """brain.task_hooks (brain b23a3e6): her voice ride becomes a task row the son sees live, like his own requests."""
+    async def start(turn, task):
+        t = begin_voice(turn.tenant, turn.user, task.get("expert") or "ride", task.get("request") or turn.native or turn.text)
+        task["id"] = t["id"]
+        tid = t["id"]
+        return lambda text: step(tid, text)
+
+    async def end(turn, task):  # may come again for the same task: a later turn continues the ride
+        t = get(str(task.get("id") or ""))
+        if not t:
+            return
+        r = task.get("result") or {}
+        state, reason = r.get("state"), r.get("reason")
+        if state in ("booked", "ride_cancelled"):
+            if t["state"] != state or trip_of(t) != (r.get("trip") or trip_of(t)):  # once per outcome, no repeat Telegram
+                finish(t["id"], state, reason, r.get("trip") or trip_of(t))
+        elif state == "failed":
+            update(t["id"], state="failed", error=reason or "Maga stopped before it was finished.")
+        elif state in ("declined", "cancelled"):
+            update(t["id"], state=state, result=reason)
+        if reason and state != "booked":
+            step(t["id"], reason)
+    return {"start": start, "end": end}
 
 
 RESULT_WORDS = {"driver": "Driver {}", "car": "car {}", "plate": "car {}", "vehicle": "{}", "trip": "{}", "eta": "arriving in {}",

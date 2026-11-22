@@ -227,6 +227,8 @@ def sync_households(tenant: str):
 async def lifespan(app: FastAPI):
     new = store.init()  # first: a reseed wipes the engine's files before anything opens them
     app.state.v = stubs.load()
+    if hasattr(app.state.v.brain, "task_hooks"):  # her voice rides become task rows (brain b23a3e6)
+        app.state.v.brain.task_hooks = tasks.hooks()
     for t in store.rows("select id from tenants"):
         sync_households(t["id"])
     for table, i in new:
