@@ -73,14 +73,14 @@ export default function Experts() {
       <MakeExpert taken={rows.map((r) => r.name)} onBuilt={() => { loadRows(); loadSettings(); }} />
 
       <section aria-labelledby="live-h">
-        <div className="flex items-baseline justify-between gap-4"><h2 id="live-h" className="font-heading text-[31px]">Working for them now</h2><span className="tnum text-[13px] text-muted-foreground">{live.length} live</span></div>
+        <div className="flex items-baseline justify-between gap-4"><h2 id="live-h" className="font-heading text-[31px]">Working for them now</h2><span className="tnum hidden text-[13px] text-muted-foreground sm:inline">{live.length} live</span></div>
         <ul className="mt-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
           {live.map((e) => <li key={e.name} className="flex [&>*]:flex-1"><LiveCard e={e} toggles={toggles(e)} /></li>)}
         </ul>
       </section>
 
       <section aria-labelledby="soon-h">
-        <div className="flex items-baseline justify-between gap-4"><h2 id="soon-h" className="font-heading text-[31px]">Coming soon</h2><span className="tnum text-[13px] text-muted-foreground">{SOON.length} being built and tested</span></div>
+        <div className="flex items-baseline justify-between gap-4"><h2 id="soon-h" className="font-heading text-[31px]">Coming soon</h2><span className="tnum hidden text-[13px] text-muted-foreground sm:inline">{SOON.length} being built and tested</span></div>
         <p className="mt-1 text-[15px] text-muted-foreground">Not switched on for anyone yet. Each one goes live only once it passes its own test.</p>
         <ul className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {SOON.map((s) => (

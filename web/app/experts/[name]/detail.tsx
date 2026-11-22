@@ -77,7 +77,7 @@ export function Detail() {
 
       <div className="grid gap-10 lg:grid-cols-2 lg:gap-14">
         <div className="space-y-10">
-          <Block id="proof" title="How it compares"><ProofChart e={e} /></Block>
+          <Block id="proof" title={e.proof?.bars.some((b) => b[1] == null) ? "How it was tested" : "How it compares"}><ProofChart e={e} /></Block>
           <Block id="sources" title="What it learned from"><Sources row={row} /></Block>
         </div>
         <div className="space-y-10 lg:sticky lg:top-6 lg:self-start">

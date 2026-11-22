@@ -27,6 +27,7 @@ export function detect(raw: string): { kind: Kind; ref: string; label: string } 
 }
 const KIND_ICON = { wikipedia: BookOpen, web: Globe, youtube: PlayCircle };
 const cap = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+const pc = (v = 0) => Math.round(v <= 1 ? v * 100 : v); // eval scores come as 0-1 or as percent
 const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 21).replace(/-$/, "") || "expert";
 
 // Trusted starting sources for topics families ask about most; anything else starts from its Wikipedia article.
@@ -95,9 +96,9 @@ function stagesOf(job: Job, srcs: number, d: Draft, forWhom: string): Stage[] {
   const flags = [fetches.length > 0 || indexed || done, fetches.length >= srcs || indexed || done, indexed || done, done || /^scored/i.test(lastEval), done];
   const details = [
     `${srcs} trusted ${srcs === 1 ? "source" : "sources"}`,
-    fetches.length ? `Read ${Math.min(fetches.length, srcs)} of ${srcs}${detailText(fetches.at(-1)!.detail) ? `: ${tidy(detailText(fetches.at(-1)!.detail))}` : ""}` : `0 of ${srcs}`,
+    fetches.length ? `Read ${Math.min(fetches.length, srcs)} of ${srcs}${detailText(fetches.at(-1)!.detail) ? `: ${tidy(detailText(fetches.at(-1)!.detail)).replace(/^Read /, "")}` : ""}` : `0 of ${srcs}`,
     `${d.may.filter(Boolean).length} things it may do, ${d.never.filter(Boolean).length} it never does`,
-    ev ? `Correct ${Math.round(ev.base.correct)}% without it, ${Math.round(ev.expert.correct)}% with it` : lastEval ? tidy(lastEval) : "Against the plain model, judged blind",
+    ev ? `Correct ${pc(ev.base.correct)}% without it, ${pc(ev.expert.correct)}% with it` : lastEval ? tidy(lastEval) : "Against the plain model, judged blind",
     `On for ${forWhom || "her"}`,
   ];
   const first = job.state === "running" ? flags.indexOf(false) : -1;
@@ -172,11 +173,12 @@ export function MakeExpert({ taken, onBuilt }: { taken: string[]; onBuilt: () =>
 
   return (
     <Card className="relative gap-0 overflow-hidden rounded-[22px] bg-gradient-to-br from-primary/15 via-card to-card py-0 ring-1 ring-primary/30">
-      <div className="grid gap-8 p-6 sm:p-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-12">
+      <div className={cn("grid gap-8 p-6 sm:p-8 lg:gap-12", !(d && !job) && "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]")}>
         <div>
           <span className="grid size-11 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-[var(--glow)]"><Sparkles className="size-5" aria-hidden /></span>
           <h2 className="mt-4 font-heading text-[31px] leading-tight sm:text-[39px]">Make an expert</h2>
           <p className="mt-2 max-w-[440px] text-[15px] text-muted-foreground">Say what you want Maga to learn. It drafts the expert, you check it, and it reads trusted sources, tests itself and switches on for {forWhom || first}.</p>
+          {job && <ul className="mt-6 space-y-2" aria-label="Its sources">{srcs.map((s) => { const Icon = KIND_ICON[s.kind]; return <li key={s.ref} className="flex items-center gap-2 text-[13px] text-muted-foreground"><Icon className="size-4 shrink-0" aria-hidden /><span className="truncate">{s.kind === "web" ? s.ref.replace(/^https?:\/\/(www\.)?/, "") : s.ref}</span></li>; })}</ul>}
         </div>
         <div className="min-w-0">
           {!d && (
@@ -211,7 +213,7 @@ export function MakeExpert({ taken, onBuilt }: { taken: string[]; onBuilt: () =>
                 </div>
                 {d.sources.length < 6 && <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] text-muted-foreground hover:bg-secondary hover:text-foreground" onClick={() => set({ sources: [...d.sources, ""] })}><Plus className="size-3.5" />Add a source</button>}
               </fieldset>
-              <div className="grid gap-6 sm:grid-cols-2">
+              <div className="grid gap-6 lg:grid-cols-2">
                 <Lines label="It may" items={d.may} set={(may) => set({ may })} placeholder="Suggest gentle exercises" />
                 <Lines label="It never" items={d.never} set={(never) => set({ never })} placeholder="Recommend painkillers" />
               </div>
