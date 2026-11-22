@@ -79,11 +79,13 @@ export function ParentPills() {
 }
 
 export function TopBar() {
+  const path = usePathname();
   const [today, setToday] = useState("");
   useEffect(() => setToday(new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" })), []);
   return (
     <header className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-4 pt-4 sm:px-8 sm:pt-6">
       <SidebarTrigger className="-ml-1 md:hidden" aria-label="Open menu" />
+      {path !== "/" && !path.startsWith("/parent") && <ParentPills />}
       <span className="ml-auto min-h-5 text-[13px] text-muted-foreground">{today}</span>
     </header>
   );

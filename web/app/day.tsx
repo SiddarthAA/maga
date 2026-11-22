@@ -33,8 +33,13 @@ const ICON = { taken: Check, missed: X, due: Pill, unmarked: Pill, music: Music,
 const episodeKind = (m: Memory): Mark["kind"] => /youtube|bhajan|chalisa|video|played/i.test(m.text) ? "music" : /uber|ola|auto to|cab|ride/i.test(m.text) ? "ride" : /call_contact|called|फ़ोन लगा/i.test(m.text) ? "call" : "talk";
 
 function marksOf(day: Day, s: Slot[]): Mark[] {
+  const taken = s.filter((x) => x.status === "taken" && x.ts);
+  const together = (x: Slot) => taken.filter((y) => Math.abs(y.ts! - x.ts!) < 15 * 60);
   return [
-    ...s.map((x) => ({ min: x.ts ? minOf(x.ts) : hhmm(x.time), kind: x.status, word: x.med.name,
+    // two or more medicines taken together are one node: 'morning medicines'
+    ...s.filter((x) => x.status !== "taken" || !x.ts || together(x)[0] === x).map((x) => x.status === "taken" && x.ts && together(x).length > 1
+      ? { min: minOf(x.ts), kind: "taken" as const, word: `${minOf(x.ts) < 12 * 60 ? "morning" : minOf(x.ts) < 17 * 60 ? "afternoon" : "night"} medicines`, label: `${together(x).map((y) => y.med.name).join(" and ")}: taken at ${clock(x.ts)}` }
+      : ({ min: x.ts ? minOf(x.ts) : hhmm(x.time), kind: x.status, word: x.med.name,
       label: `${x.med.name}: ${x.status === "taken" ? `taken${late(x) ? " late" : ""} at ${clock(x.ts!)}` : x.status === "missed" ? `missed (${clockOf(x.time)})` : x.status === "due" ? `due at ${clockOf(x.time)}` : `not marked yet (${clockOf(x.time)})`}` })),
     ...day.alerts.filter(isScam).map((a) => ({ min: minOf(a.ts), kind: "scam" as const, word: "scam stopped", label: `Stopped a scam message at ${clock(a.ts)}` })),
     ...day.memories.filter((m) => m.kind === "episode").map((m) => { const k = episodeKind(m); return { min: minOf(m.ts), kind: k, word: k === "music" ? "bhajan" : k === "ride" ? "ride" : k === "call" ? "call" : "talked", label: `Talked with Maga at ${clock(m.ts)}` }; }),

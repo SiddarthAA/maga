@@ -28,7 +28,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <SidebarProvider>
               <Suspense><AppSidebar /></Suspense>
               <SidebarInset className="bg-background">
-                <TopBar />
+                <Suspense><TopBar /></Suspense>
                 <ApprovalBanner />
                 <div className="mx-auto w-full max-w-[1120px] px-4 pb-32 pt-2 sm:px-8">{children}</div>
                 <ChatDock />

@@ -6,7 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api, clock, istNow, loadBrief, loadDay, loadTraces, pronoun, slots, useParents, type Brief, type Day, type Parent, type Trace } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { DayPath, ExpertTag, MedRing, rowsOf, sentence, STATUS_WORD } from "./day";
-import { STATUS_DOT } from "./ui";
+import { ParentAvatar, STATUS_DOT } from "./ui";
 
 const greeting = () => { const h = Number(new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false })); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 
@@ -70,8 +70,14 @@ export default function Home() {
 
   const states = (parents ?? []).map((p) => days[p.id] && { p, ...sentence(p, days[p.id], slots(days[p.id])) }).filter(Boolean) as ({ p: Parent } & ReturnType<typeof sentence>)[];
   const worst = states.find((x) => x.st === "alert") ?? states.find((x) => x.st === "check");
-  const names = (parents ?? []).map((p) => p.name);
-  const family = !parents ? "" : states.length < (parents?.length ?? 0) ? "" : worst ? worst.head : `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are` : `${names[0]} is`} doing fine today.`;
+  // everyone by name: whoever needs him first, then one thing to check, then doing well
+  const order = { alert: 0, check: 1, ok: 2 } as const;
+  const family = !parents || states.length < parents.length ? ""
+    : states.every((x) => x.st === "ok") ? `${states.length > 1 ? `${states.slice(0, -1).map((x) => x.p.name).join(", ")} and ${states.at(-1)!.p.name} are` : `${states[0].p.name} is`} doing fine today.`
+    : [...states].sort((a, b) => order[a.st] - order[b.st]).map((x) => x.st === "alert" ? x.head : x.st === "check" ? `${x.p.name} has one thing to check.` : `${x.p.name} is doing well.`).join(" ");
+  // the latest few things Maga did across the family
+  const feed = (parents ?? []).flatMap((p) => days[p.id] ? rowsOf(days[p.id], traces[p.id] ?? [], pronoun(p, days[p.id].settings).him).map((r) => ({ ...r, p })) : [])
+    .sort((a, b) => b.ts - a.ts).slice(0, 5);
 
   return (
     <div className="max-w-[1120px] pb-10">
@@ -81,6 +87,23 @@ export default function Home() {
         {(parents ?? []).map((p) => <ParentCard key={p.id} p={p} day={days[p.id]} brief={briefs[p.id]} traces={traces[p.id] ?? []} />)}
         {parents?.length === 0 && <p className="text-muted-foreground">No parents set up yet. <Link href="/setup" className="underline">Set up a parent</Link>.</p>}
       </div>
+      {feed.length > 0 && (
+        <section className="mt-12" aria-labelledby="across">
+          <h2 id="across" className="font-display text-[28px]">Today across the family</h2>
+          <ul className="mt-3 divide-y divide-border">
+            {feed.map((r) => (
+              <li key={r.p.id + r.ts + r.title}>
+                <Link href={`/parent/${r.p.id}`} className="flex items-center gap-4 rounded-xl px-2 py-3 hover:bg-card">
+                  <span className="tnum w-[68px] shrink-0 text-[14px] text-muted-foreground">{clock(r.ts)}</span>
+                  <ParentAvatar p={r.p} className="size-8 text-[11px]" />
+                  <span className="min-w-0 flex-1 truncate text-[15px]"><span className="font-medium">{r.p.name}:</span> {r.title}</span>
+                  <ExpertTag name={r.expert} plain />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }
