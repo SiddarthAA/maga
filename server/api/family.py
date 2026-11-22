@@ -19,8 +19,31 @@ log = logging.getLogger("api.family")
 TZ = ZoneInfo(os.environ.get("CONTEXT_TZ", "Asia/Kolkata"))
 BRIEF_TTL_S, LLM_TIMEOUT_S = 300, 6.0
 NON_NUDGE = re.compile(r"^(no|nothing|none)\b", re.I)  # 'No standing out…' is not a nudge
+ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")  # backstop: a nudge with an ISO date slipped past the prompt
+WHENS = re.compile(r"\b(today|yesterday)\b|\bon (monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
+ONE_OFF_OK = re.compile(r"symptom|pain|hurt|dizz|fever|fell|fall|breath|vomit|bleed|failed|couldn't|could not", re.I)
+ONCE = re.compile(r"\b(no second|only once|just once|not repeated|no other|no repeat)", re.I)
+
+
+def patterned(n: dict) -> bool:
+    """Backstop for 'only real patterns': 2+ occurrences in the evidence, unless it's a new symptom or a failed task."""
+    why = n.get("why", "")
+    if ONCE.search(why):
+        return False
+    return len(WHENS.findall(why)) >= 2 or bool(ONE_OFF_OK.search(n["text"] + " " + why))
 BRIEF_CACHE: dict[tuple[str, str], tuple[float, tuple, dict]] = {}  # (tenant, user) -> (ts, data version, payload)
 DEVANAGARI = re.compile(r"[ऀ-ॿ]")
+
+
+ISO_HEAD = re.compile(r"^Conversation at \d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:?\s*")
+
+
+def when(ts: float) -> str:
+    """Human day + 12-hour time in IST: 'today at 9:05 AM', 'yesterday at 11:40 AM', 'on Saturday at 8:00 AM'."""
+    t, today = datetime.fromtimestamp(ts, TZ), datetime.now(TZ).date()
+    clock = t.strftime("%I:%M %p").lstrip("0")
+    days = (today - t.date()).days
+    return f"today at {clock}" if days <= 0 else f"yesterday at {clock}" if days == 1 else f"on {t.strftime('%A')} at {clock}"
 
 
 def midnight(days_ago: int = 0) -> float:
@@ -50,14 +73,15 @@ def facts(v, tenant: str, user: str, since: float) -> dict:
             episodes = [e for e in f(tenant, user, kind="episode", limit=50) if (e.get("ts") or 0) >= since]
         except Exception:
             log.exception("list_facts(episode) failed")
-    at = lambda ts: store.clock(ts)
+    at = when
     return {
-        "doses": [f"{d['medication']} ({d['slot']}): {d['status']}{' late' if d['late'] else ''} at {at(d['ts'])}" for d in doses],
+        "doses": [f"{d['medication']} ({d['slot']}): {d['status']}{' late' if d['late'] else ''} {at(d['ts'])}" for d in doses],
         "alerts": [f"{at(a['ts'])}: {store.short(a['text'], 140)}" for a in alerts],
         "tasks": [f"{at(t['created'])}: {t['request']} -> {t['state']}" for t in tasks],
         "she_said_and_did": [f"{at(a['ts'])} {'she said' if a['kind'] == 'turn' else 'Maga'}: {store.short(a['text'], 100)}"
                              for a in acts][-20:],
-        "episodes": [store.short(e.get("text", ""), 300) for e in episodes][-6:],
+        "episodes": [f"{when(e['ts'])}: " + store.short(ISO_HEAD.sub("", e.get("text", "")), 300) if e.get("ts")
+                     else store.short(e.get("text", ""), 300) for e in episodes][-6:],
     }
 
 
@@ -80,13 +104,17 @@ def rules_brief(f: dict) -> str:
     return "; ".join(parts) + "."
 
 
-BRIEF_SYS = ("You write for a grown-up son abroad, about his elderly parent's day so far. 'brief': 1-2 plain, warm English "
-             "sentences from TODAY's facts only (e.g. 'Calm morning: bhajans at 6:30, her BP and sugar tablets at 8, and a "
-             "fake KYC SMS that Maga stopped.'). Never invent anything that isn't in the facts; no medical advice; no "
-             "app/package/severity words. 'nudges': 0-2 suggestions for the son from the LAST 7 DAYS' facts. Return an "
-             "EMPTY list unless a nudge names a concrete, actionable pattern for the son (a repeated missed medicine, the "
-             "same question asked on several days, repeated scam attempts), with 'why' = the evidence (dates/times) and an "
-             "optional action {label, kind: call|remind|ask, arg}. Never write a nudge saying nothing stands out.")
+BRIEF_SYS = ("You write for a grown-up son abroad, about his elderly parent's day so far. Call the parent by name and use "
+             "the pronouns given. Write times and days the way the facts give them ('yesterday at 11:40 AM', 'on Saturday'); "
+             "never ISO dates. 'brief': 1-2 plain, warm English sentences from TODAY's facts only (e.g. 'Calm morning: "
+             "bhajans at 6:30, her BP and sugar tablets at 8, and a fake KYC SMS that Maga stopped.'). Never invent anything "
+             "that isn't in the facts; no medical advice; no app/package/severity words.\n"
+             "'nudges': from the LAST 7 DAYS only, and ONLY these patterns, counted in the facts: the same question asked "
+             "at least TWICE (two separate lines; one question is not a pattern); 2+ missed or late doses; 2+ scam "
+             "attempts; a new symptom the parent mentioned; a family task that failed. Taking medicines on time is NOT a "
+             "nudge, and neither is anything else. Each nudge: ONE sentence under 20 words; 'why' lists every occurrence "
+             "with its human day/time; optional action {label, kind: call|remind|ask, arg}. If no pattern qualifies, "
+             "return an empty list; never a nudge saying nothing stands out.")
 BRIEF_TOOL = {"name": "write_brief", "description": "The day brief and nudges for the son.", "parameters": {
     "type": "object", "required": ["brief", "nudges"], "properties": {
         "brief": {"type": "string"},
@@ -97,10 +125,10 @@ BRIEF_TOOL = {"name": "write_brief", "description": "The day brief and nudges fo
                                                         "arg": {"type": "string"}}}}}}}}}
 
 
-async def llm_brief(name: str, today: dict, week: dict) -> dict:
+async def llm_brief(name: str, today: dict, week: dict, pronouns: str = "they/them/their") -> dict:
     from brain import llm
     fast, _ = llm.models()
-    msg = f"Parent: {name}\nTODAY (since midnight):\n{json.dumps(today, ensure_ascii=False)}\n\nLAST 7 DAYS:\n{json.dumps(week, ensure_ascii=False)}"
+    msg = f"Parent: {name} (pronouns {pronouns})\nTODAY (since midnight):\n{json.dumps(today, ensure_ascii=False)}\n\nLAST 7 DAYS:\n{json.dumps(week, ensure_ascii=False)}"
     return await llm.structured(fast, BRIEF_SYS, [{"role": "user", "content": [{"text": msg}]}], BRIEF_TOOL, max_tokens=400)
 
 
@@ -114,10 +142,12 @@ async def brief(v, tenant: str, user: str) -> dict:
     if any(today.values()) and v.real.get("brain"):
         try:
             week = facts(v, tenant, user, midnight(7))
-            r = await asyncio.wait_for(llm_brief(store.who(tenant, user)["name"], today, week), LLM_TIMEOUT_S)
+            w = store.who(tenant, user)
+            r = await asyncio.wait_for(llm_brief(w["name"], today, week, f"{w['she'].lower()}/{w['him']}/{w['her']}"), LLM_TIMEOUT_S)
             if (r.get("brief") or "").strip():
                 nudges = [{k: n[k] for k in ("text", "why", "action") if n.get(k)} for n in (r.get("nudges") or [])[:2]
-                          if n.get("text") and n.get("why") and not NON_NUDGE.match(n["text"].strip())]
+                          if n.get("text") and n.get("why") and not NON_NUDGE.match(n["text"].strip())
+                          and len(n["text"].split()) <= 25 and not ISO_DATE.search(n["text"] + n["why"]) and patterned(n)]
                 out = {"brief": r["brief"].strip(), "nudges": nudges, "ts": now, "source": "llm"}
         except Exception as e:  # TimeoutError included: the rules sentence stands
             log.warning("brief LLM failed (%s); rules sentence", type(e).__name__)
