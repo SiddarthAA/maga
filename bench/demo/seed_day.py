@@ -75,7 +75,8 @@ DOSES = {  # (day, time, medication, status, slot)
     "amma": [(YDAY, "08:04", "Amlodipine", "taken", "morning"), (YDAY, "08:04", "EUREPA", "taken", "morning"),
              (YDAY, "21:04", "Metformin", "taken", "night"),
              (TODAY, "08:00", "Amlodipine", "taken", "morning"), (TODAY, "08:00", "EUREPA", "taken", "morning")],
-    "appa": [(YDAY, "08:12", "Telmisartan", "taken", "morning"), (YDAY, "14:00", "Aspirin", "missed", "afternoon"),
+    "appa": [(YDAY - 86400, "14:00", "Aspirin", "missed", "afternoon"), (YDAY - 86400, "14:50", "Aspirin", "taken", "afternoon"),
+             (YDAY, "08:12", "Telmisartan", "taken", "morning"), (YDAY, "14:00", "Aspirin", "missed", "afternoon"),
              (YDAY, "15:10", "Aspirin", "taken", "afternoon"), (YDAY, "21:40", "Atorvastatin", "taken", "night")],
 }
 ALERTS = [  # (user, day, time, severity, text, acked)
