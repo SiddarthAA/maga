@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, MessageCircle, Music, Phone, Pill, ShieldAlert, TriangleAlert, X } from "lucide-react";
 import { api, clock, clockOf, dayStatus, hhmm, isScam, istNow, loadDay, pronoun, slots, useParents, type Alert, type Day, type Memory, type Parent, type Slot } from "@/lib/maga";
 import { cn } from "@/lib/utils";
@@ -22,12 +22,25 @@ const memKind = (m: Memory): Mark["kind"] | null =>
 function marks(day: Day, s: Slot[]): Mark[] {
   const out: Mark[] = s.map((x) => ({
     min: x.ts ? minOf(x.ts) : hhmm(x.time), kind: x.status,
-    label: `${x.med.name} ${x.status === "taken" ? `taken at ${clock(x.ts!)}` : x.status === "due" ? `due at ${clockOf(x.time)}` : x.status === "missed" ? `missed at ${clockOf(x.time)}` : `not marked yet (${clockOf(x.time)})`}`,
+    label: `${x.med.name} ${x.status === "taken" ? `taken${late(x) ? " late" : ""} at ${clock(x.ts!)}` : x.status === "due" ? `due at ${clockOf(x.time)}` : x.status === "missed" ? `missed at ${clockOf(x.time)}` : `not marked yet (${clockOf(x.time)})`}`,
   }));
   day.alerts.filter(isScam).forEach((a) => out.push({ min: minOf(a.ts), kind: "scam", label: `Scam message blocked at ${clock(a.ts)}` }));
   day.memories.forEach((m) => { const k = memKind(m); if (k) out.push({ min: minOf(m.ts), kind: k, label: `${clock(m.ts)}: ${m.text.split("\n")[0].slice(0, 90)}` }); });
   // keep markers from piling up: one per kind per 20 minutes
   return out.filter((m, i) => !out.slice(0, i).some((o) => o.kind === m.kind && Math.abs(o.min - m.min) < 20));
+}
+
+/** Taken more than an hour after it was due (the engine's 'late'). */
+const late = (x: Slot) => x.status === "taken" && !!x.ts && minOf(x.ts) - hhmm(x.time) > 60;
+// When markers are close in time, show the one that matters most, with a count.
+const PRIORITY: Mark["kind"][] = ["missed", "scam", "unmarked", "taken", "due", "call", "music", "talk"];
+function cluster(ms: Mark[], gap: number): Mark[][] {
+  const groups: Mark[][] = [];
+  [...ms].sort((a, b) => a.min - b.min).forEach((m) => {
+    const g = groups.at(-1);
+    if (g && m.min - g[0].min < gap) g.push(m); else groups.push([m]);
+  });
+  return groups.map((g) => [...g].sort((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind)));
 }
 
 const MARK_STYLE: Record<Mark["kind"], string> = {
@@ -41,8 +54,18 @@ function DayArc({ day, s }: { day: Day; s: Slot[] }) {
   const now = istNow().minutes;
   const n = at(now);
   const ms = marks(day, s);
+  // ~32 px of arc per marker: on a phone that's well over an hour, so close markers merge into one with a count
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(800);
+  useEffect(() => {
+    if (!box.current) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width || 800));
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, []);
+  const groups = cluster(ms, Math.max(20, 34000 / width));
   return (
-    <div className="relative w-full" style={{ aspectRatio: `${W} / ${H}` }}>
+    <div ref={box} className="relative w-full" style={{ aspectRatio: `${W} / ${H}` }}>
       <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 size-full overflow-visible" aria-hidden>
         <path d={`M ${CX - RX} ${BASE} A ${RX} ${RY} 0 0 1 ${CX + RX} ${BASE}`} pathLength={1} className="arc-path arc-draw" fill="none" stroke="var(--border)" strokeWidth="2" strokeLinecap="round" />
         {now > START && <path d={`M ${CX - RX} ${BASE} A ${RX} ${RY} 0 0 1 ${n.x} ${n.y}`} pathLength={1} className="arc-path arc-draw" fill="none" stroke="var(--highlight)" strokeOpacity="0.55" strokeWidth="2.5" strokeLinecap="round" />}
@@ -53,22 +76,19 @@ function DayArc({ day, s }: { day: Day; s: Slot[] }) {
         return <span key={l as string} className="absolute whitespace-nowrap text-[13px] text-muted-foreground" style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, transform: side === "top" ? "translate(-50%, -190%)" : "translate(-50%, 70%)" }}>{l}</span>;
       })}
       <ul aria-label="Today on the day arc">
-        {ms.sort((a, b) => a.min - b.min).map((m, i, all) => {
-          // markers close in time step outward from the arc instead of piling up
-          let lvl = 0;
-          for (let j = i - 1; j >= 0 && m.min - all[j].min < 30; j--) lvl++;
-          const p = at(m.min), dx = p.x - CX, dy = (p.y - BASE) * (RX / RY), len = Math.hypot(dx, dy) || 1;
-          const off = { x: (dx / len) * lvl * 34, y: (dy / len) * lvl * 34 }; // px, so it holds on phones too
-          const Icon = MARK_ICON[m.kind];
+        {groups.map((g, i) => {
+          const m = g[0], p = at(m.min), Icon = MARK_ICON[m.kind];
           return (
-            <li key={i} title={m.label} className={cn("arc-marker absolute grid size-7 place-items-center rounded-full sm:size-8", MARK_STYLE[m.kind])} style={{ left: `calc(${(p.x / W) * 100}% + ${off.x}px)`, top: `calc(${(p.y / H) * 100}% + ${off.y}px)`, ["--i" as string]: i }}>
-              <Icon className="size-4" strokeWidth={2} aria-hidden /><span className="sr-only">{m.label}</span>
+            <li key={i} title={g.map((x) => x.label).join("\n")} className={cn("arc-marker absolute grid size-7 place-items-center rounded-full sm:size-8", MARK_STYLE[m.kind])} style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%`, ["--i" as string]: i }}>
+              <Icon className="size-4" strokeWidth={2} aria-hidden />
+              {g.length > 1 && <span aria-hidden className="tnum absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-foreground px-1 text-[10px] font-semibold leading-none text-background">+{g.length - 1}</span>}
+              <span className="sr-only">{g.map((x) => x.label).join(". ")}</span>
             </li>
           );
         })}
       </ul>
       {now > START && now < END && (
-        <span className="arc-marker absolute" style={{ left: `${(n.x / W) * 100}%`, top: `${(n.y / H) * 100}%`, ["--i" as string]: ms.length }}>
+        <span className="arc-marker absolute" style={{ left: `${(n.x / W) * 100}%`, top: `${(n.y / H) * 100}%`, ["--i" as string]: groups.length }}>
           <span className="block size-3.5 rounded-full bg-highlight ring-4 ring-highlight/25" />
           <span className="sr-only">Now, {clockOf(`${Math.floor(now / 60)}:${now % 60}`)}</span>
         </span>
@@ -91,7 +111,8 @@ function sentence(p: Parent, day: Day, s: Slot[]) {
 type Event = { ts: number; icon: typeof Check; text: string; tone?: "ok" | "alert" };
 function happenings(day: Day): Event[] {
   const out: Event[] = [];
-  day.doses.forEach((d) => out.push({ ts: d.ts, icon: d.status === "taken" ? Check : X, text: `${d.status === "taken" ? "Took" : "Missed"} ${d.medication}`, tone: d.status === "taken" ? "ok" : "alert" }));
+  const midnight = istNow().midnight; // day.doses also holds last night's (fetched from 3 h before midnight for slot matching)
+  day.doses.filter((d) => d.ts >= midnight).forEach((d) => out.push({ ts: d.ts, icon: d.status === "taken" ? Check : X, text: `${d.status === "taken" ? "Took" : "Missed"} ${d.medication}`, tone: d.status === "taken" ? "ok" : "alert" }));
   day.alerts.forEach((a) => out.push({ ts: a.ts, icon: isScam(a) ? ShieldAlert : TriangleAlert, text: a.text, tone: a.severity === "info" ? undefined : "alert" }));
   day.memories.forEach((m) => {
     if (m.kind === "event") out.push({ ts: m.ts, icon: memKind(m) === "music" ? Music : memKind(m) === "call" ? Phone : MessageCircle, text: m.text });
@@ -182,7 +203,7 @@ export default function Today() {
                     <span className="font-medium">{x.med.name}</span> <span className="text-muted-foreground">{x.med.dose}</span>
                     <span className="block text-[13px] text-muted-foreground">{[x.med.purpose && `For ${x.med.purpose}`, x.med.food].filter(Boolean).join(", ")}</span>
                   </span>
-                  <Chip tone={SLOT_CHIP[x.status][0]}>{x.status === "taken" ? `Taken ${clock(x.ts!)}` : SLOT_CHIP[x.status][1]}</Chip>
+                  <Chip tone={SLOT_CHIP[x.status][0]}>{x.status === "taken" ? `Taken${late(x) ? " late," : ""} ${clock(x.ts!)}` : SLOT_CHIP[x.status][1]}</Chip>
                 </li>
               ))}
             </ul>

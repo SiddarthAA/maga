@@ -2,7 +2,7 @@
 // Client helpers: the backend proxy, shared parent state, and the day model behind Today.
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-export const TENANT = "maga";
+export const TENANT = process.env.NEXT_PUBLIC_MAGA_TENANT || "maga"; // an e2e build points at a test tenant
 const T = `/api/v1/tenants/${TENANT}`;
 
 /** Calls the backend through our proxy. Returns null on any failure, so pages can feature-detect. */
@@ -144,7 +144,7 @@ export const loadTraces = (user: string, limit = 50) => api<Trace[]>(`/users/${u
 /** Family tasks (contracts 'Family tasks'): the son asks, Maga does it on her phone, he approves Book/Pay. */
 export type TaskState = "queued" | "running" | "needs_approval" | "done" | "declined" | "failed" | "offline" | "cancelled";
 export type Task = {
-  id: string; user: string; expert: string; request: string; state: TaskState; ts?: number;
+  id: string; user: string; expert: string; request: string; state: TaskState; ts?: number; created?: number;
   steps: { ts: number; text: string }[]; approval?: { question: string; detail?: string; fare?: string | number }; result?: unknown; error?: string;
 };
 export const LIVE: TaskState[] = ["queued", "running", "needs_approval"];

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { BookOpen, Carrot, ChevronRight, HeartPulse, IndianRupee, Car, PlayCircle, Plus } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { api, APPS, useParents, type Settings } from "@/lib/maga";
+import { api, APPS, TENANT, useParents, type Settings } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { Chip, PageTitle } from "../ui";
 import { MakeExpert } from "./maker";
@@ -126,7 +126,7 @@ function TryIt({ e }: { e: Expert }) {
   const name = parents?.find((p) => p.id === who)?.name ?? "";
   const ask = async () => {
     setBusy(true); setRes(null);
-    const r = await api<Answer>(`/v1/experts/${e.name}/ask`, "POST", { question: q, tenant: "maga", user: who, asker: "siddarth" });
+    const r = await api<Answer>(`/v1/experts/${e.name}/ask`, "POST", { question: q, tenant: TENANT, user: who, asker: "siddarth" });
     setRes(r ?? "error"); setBusy(false);
   };
   return (

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Car, Check, LoaderCircle, Pill, PlayCircle, ShoppingBasket, Square } from "lucide-react";
 import {
-  answerTask, cancelTask, clock, getTask, listTasks, LIVE, normOnboarding, api, useParents,
+  answerTask, cancelTask, clock, getTask, TENANT, listTasks, LIVE, normOnboarding, api, useParents,
   type OnboardStep, type Parent, type Task,
 } from "@/lib/maga";
 import { cn } from "@/lib/utils";
@@ -33,6 +33,27 @@ const STATE_WORDS: Record<Task["state"], [string, "ok" | "check" | "alert" | "qu
   done: ["Done", "ok"], declined: ["You said no", "quiet"], failed: ["Didn't work", "alert"], offline: ["Her phone is offline", "alert"], cancelled: ["Stopped", "quiet"],
 };
 /** A finished task's result in plain words: a ride reads as a sentence, anything else as labelled parts. */
+/** Brain's step and question text, made calm: no empty 'About .', no doubled words ('Clear text Clear text'), no raw '(failed)'. */
+export function tidy(t: string): { text: string; failed: boolean } {
+  let x = String(t ?? "").replace(/\s*About\s*(₹\s*)?\.(?=\s|$)/g, "").replace(/\s+/g, " ").trim();
+  const failed = /\((failed|error)[^)]*\)\s*$/i.test(x);
+  x = x.replace(/\s*\((failed|error|ok)[^)]*\)\s*$/i, "");
+  const w = x.split(" ");
+  if (w.length % 2 === 0 && w.length > 1 && w.slice(0, w.length / 2).join(" ") === w.slice(w.length / 2).join(" ")) x = w.slice(0, w.length / 2).join(" ");
+  if (/^Tapped .{1,2}$/i.test(x)) x = "Tapped a key";
+  return { text: x.length > 160 ? x.slice(0, 157) + "…" : x, failed };
+}
+/** The approval's detail: a sentence, or the parts that matter from an object (never the raw screen). */
+const fareText = (f: unknown) => (typeof f === "number" ? `₹${f}` : typeof f === "string" && /\d/.test(f) ? f : "");
+function approvalLine(a: Task["approval"]): string {
+  if (!a) return "";
+  const d = a.detail as unknown;
+  const what = typeof d === "string" ? tidy(d).text
+    : d && typeof d === "object" ? [(d as { vehicle?: string }).vehicle, (d as { place?: string }).place && `to ${(d as { place: string }).place}`].filter(Boolean).join(" ") : "";
+  const fare = fareText(a.fare) || (d && typeof d === "object" ? fareText((d as { fare?: unknown }).fare) : "");
+  return [what, fare && `Fare ${fare}`].filter(Boolean).join(". ");
+}
+
 const resultText = (r: unknown): string => {
   if (r && typeof r === "object" && !Array.isArray(r)) {
     const o = r as Record<string, unknown>;
@@ -53,10 +74,8 @@ export function Approval({ t, name, onAnswered, compact }: { t: Task; name: stri
   return (
     <div role="alert" className={cn("rounded-[18px] border border-highlight/60 bg-highlight-bg", compact ? "flex flex-wrap items-center gap-3 px-4 py-3" : "p-5")}>
       <div className="min-w-0 flex-1">
-        <p className={cn("font-display font-semibold", compact ? "text-[17px]" : "text-[22px] leading-snug")}>{t.approval?.question ?? `Shall Maga go ahead for ${name}?`}</p>
-        {(t.approval?.detail || t.approval?.fare != null) && (
-          <p className="mt-1 text-[15px] text-muted-foreground">{[t.approval?.detail, t.approval?.fare != null && `Fare ${typeof t.approval.fare === "number" ? `₹${t.approval.fare}` : t.approval.fare}`].filter(Boolean).join(". ")}</p>
-        )}
+        <p className={cn("font-display font-semibold", compact ? "text-[17px]" : "text-[22px] leading-snug")}>{(t.approval?.question && tidy(t.approval.question).text) || `Shall Maga go ahead for ${name}?`}</p>
+        {approvalLine(t.approval) && <p className="mt-1 text-[15px] text-muted-foreground">{approvalLine(t.approval)}</p>}
         {!compact && <p className="mt-1 text-[13px] text-muted-foreground">Her screen says &lsquo;सिद्धार्थ से पूछ रहा हूँ…&rsquo; until you answer.</p>}
       </div>
       <div className={cn("flex gap-2", !compact && "mt-4")}>
@@ -133,8 +152,10 @@ function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled
           const last = i === t.steps.length - 1 && live;
           return (
             <li key={i} className="flex gap-3 text-[15px]">
-              {last ? <LoaderCircle className="size-5 shrink-0 animate-spin text-highlight" aria-hidden /> : <span className="grid size-5 shrink-0 place-items-center rounded-full bg-good-dot text-white"><Check className="size-3" aria-hidden /></span>}
-              <span className="min-w-0 flex-1">{s.text}</span><span className="tnum shrink-0 text-[13px] text-muted-foreground">{clock(s.ts)}</span>
+              {last ? <LoaderCircle className="size-5 shrink-0 animate-spin text-highlight" aria-hidden />
+                : tidy(s.text).failed ? <span className="mt-1 size-3 shrink-0 rounded-full ring-2 ring-highlight" style={{ margin: "4px" }} aria-hidden />
+                : <span className="grid size-5 shrink-0 place-items-center rounded-full bg-good-dot text-white"><Check className="size-3" aria-hidden /></span>}
+              <span className={cn("min-w-0 flex-1", tidy(s.text).failed && "text-muted-foreground")} title={s.text}>{tidy(s.text).text}{tidy(s.text).failed && <span className="text-[13px]"> (didn&rsquo;t work, trying another way)</span>}</span><span className="tnum shrink-0 text-[13px] text-muted-foreground">{clock(s.ts)}</span>
             </li>
           );
         })}
@@ -177,7 +198,7 @@ export function FamilyTasks({ p }: { p: Parent }) {
     if (!expert) { setErr("Say what kind of help it is: a ride, something to play, a medicine reminder or groceries."); return; }
     setErr(""); setSending(true);
     // fetch directly so the backend's own reason (e.g. her phone is offline) reaches the son
-    const res = await fetch(`/api/v1/tenants/maga/users/${p.id}/tasks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expert, request: text.trim(), asker: "siddarth" }) }).catch(() => null);
+    const res = await fetch(`/api/v1/tenants/${TENANT}/users/${p.id}/tasks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expert, request: text.trim(), asker: "siddarth" }) }).catch(() => null);
     const body = await res?.json().catch(() => null);
     setSending(false);
     const id = res?.ok && body ? (body.task ?? body.id) : null;
