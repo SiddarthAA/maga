@@ -66,7 +66,7 @@ machine's OOM at 07:22) and `pixel-r3.jsonl` (10:56-11:40). Both are scrubbed of
 | r2 | budget 12 used up / back pressed over suggestions | **FIXED** (22 steps, settle, no-op retry) |
 | r2 | backend never sent open_ride to the phone | **FIXED** (lead c271b81) |
 | r2 | Intercity products / promo fare asked as Book | **FIXED** (1caad1c), plus places moved to Hyderabad |
-| r2 | ghost taps logging 'taken' | relayed (frontend ghost-tap guard in d47cd56); no stray touches in r3 (touches log empty) |
+| r2 | ghost taps logging 'taken' | relayed (frontend ghost-tap guard in d47cd56); r3 logged one physical touch (11:07 device clock) and no wrong dose |
 | r2 | English turn switched later family speech to English | relayed (backend); not re-run |
 | r2 | request while Maga still speaks was lost | relayed (backend turn-scoped idle); not re-run |
 
@@ -93,7 +93,7 @@ Not tested: the web UI itself (Tailscale-owner gated; the web agent covers it). 
 - Chaos in the Maga app: orb tap, long-press, drag, double tap, rotation (the app stays portrait), the wrong family PIN '0000' (no feedback then; fixed in d47cd56), HOME mid-turn, and a server drop (red 'अभी इंटरनेट नहीं मिल रहा…' banner, reconnect in <1 s). **No crash** in the crash buffer.
 - Barge-in by tapping the orb works (barge_in + listen, the next question answered). A question injected while Maga's audio was still playing was dropped (test-harness limit: the injected mic feed is ignored during playback).
 - Silence and noise clips produce no turn. The server stayed 'listening' with no idle (relayed).
-- Ghost touches: getevent showed 3 real touchscreen taps on the reminder overlay's yes area during an unanswered reminder, which logged 'taken'. In r3 the touch log stayed empty.
+- Ghost touches: getevent showed 3 real touchscreen taps on the reminder overlay's yes area during an unanswered reminder, which logged 'taken'. In r3 one physical touch was logged (11:07 device clock), with no wrong dose.
 
 ## Tone: the 5 coldest lines, with warmer rewrites (for Sid's next pass)
 
