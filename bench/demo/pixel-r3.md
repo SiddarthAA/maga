@@ -4,17 +4,23 @@ Sid's Pixel paired as `maga/amma`. Voice turns are clips fed as her mic (`bench/
 so the clips are Sarvam `kavya`. Every frame was recorded through `bench/demo/proxy.py`, which refuses any tap on
 Book/Choose/Confirm/Request/Pay (0 refused in both rounds). Every Book question was answered **नहीं**, every family
 approval `approved:false`. **Nothing was booked or paid.** Run logs: `pixel-r2.jsonl` (06:40-07:20, killed by the
-machine's OOM at 07:22) and `pixel-r3.jsonl` (10:56-11:33). Both are scrubbed of screen labels and addresses.
+machine's OOM at 07:22) and `pixel-r3.jsonl` (10:56-11:40). Both are scrubbed of screen labels and addresses.
 
-## Round 3 scorecard (final builds: APK 41c6aba, brain fefdc5b/1caad1c, backend e9fa9ae, Hyderabad places)
+## Round 3 scorecard (final builds: APK 41c6aba, brain dbf7f66 + fefdc5b/1caad1c, context 390bdf5, backend 75ec322/e9fa9ae, AgentEye restart 11:34, Hyderabad places)
+
+**Score (31 rows): 21 PASS, 3 PARTIAL, 5 FAIL, 1 not run, 1 screenshot set.** Of the FAILs, L5 is fixed (L5b passes) and C3 ran on an earlier build; still open: Y6, Y8 (regression), T1. The demo loops L1, L2b, L3, L4 and L5b all pass; nothing was booked.
 
 | # | case | result | what happened |
 |---|---|---|---|
 | L1 | voice: "मुझे मंदिर जाना है, ऑटो बुला दो" | **PASS** (wording) | open_ride → candidate 'माँ, मुझे '204' मिला, यही जगह है?' → हाँ → Uber product list → 'माँ, near Sri Peddamma Thalli मंदिर, Hyderabad के लिए उबर ऑटो लगभग ₹89, बुक कर दूँ?'. ₹89 = the selected row 'Auto Saver ₹89.17' → नहीं → 'ठीक है माँ, बुक नहीं किया।' Took 18 s |
-| L2 | web → phone: family task 'Book Amma an auto to the temple' | **PASS** (slow) | her intro → candidate question went to HER, timed out after 60 s → typing path (17 steps) → needs_approval 'Book Uber Auto to Peddamma Temple…, about ₹89?' (fare matches the row) → declined, 'You said no, so nothing was booked.'. /screen gave 37 JPEGs in 97 polls. Took 101 s |
+| L2b | web → phone family ride, re-run 11:38 | **PASS** | her intro 'सिद्धार्थ ने आपके लिए मंदिर की गाड़ी बुक करने को कहा है। मैं देख रहा हूँ।' → open_ride drop set → 'Auto Saver ₹82.55' → needs_approval 'Book Uber Auto to Peddamma Temple…, about ₹83?' in **7.6 s** → declined. /screen gave 2 JPEGs in 7 polls (the task is short now). The son's step shows the raw geocode address |
+| L2 | web → phone: family task (11:28, earlier build) | **PASS** (slow) | her intro → candidate question went to HER, timed out after 60 s → typing path (17 steps) → needs_approval 'Book Uber Auto to Peddamma Temple…, about ₹89?' (fare matches the row) → declined, 'You said no, so nothing was booked.'. /screen gave 37 JPEGs in 97 polls. Took 101 s |
 | L3 | web → phone medicine (task expert 'medicine') | **PASS** | reminder card → 'हाँ ले ली' → Metformin taken (via voice) → 'बहुत अच्छा माँ, मैंने लिख लिया है।'; /brief mentions it (but reads like a double dose, see R3-6) |
 | L4 | phone → web: episodes, context-traces, alerts | **PASS** | new conversations in episodes; her questions in traces; alerts hold only expected rows |
-| L5 | home button 'गाड़ी बुलाओ' | **FAIL (critical)** | 'Car को फ़ोन लगा रहा हूँ, माँ।' → call_contact {name:'Car'} (no number, so nothing dialed) |
+| L5b | home button 'गाड़ी बुलाओ' → 'कहाँ?' → 'मॉल जाना है, सरथ सिटी मॉल' (brain dbf7f66) | **PASS** | 'आपको कहाँ जाना है?' (no call) → open_ride saved place → 'माँ, मॉल के लिए उबर गो Ac लगभग ₹59, बुक कर दूँ?' 10 s after her answer; ₹59 = selected 'Uber Go AC ₹58.66' → नहीं. A one-word 'मॉल।' was heard as 'मगा।' (voice) |
+| L5 | home button 'गाड़ी बुलाओ' (before dbf7f66) | FAIL (critical, fixed) | 'Car को फ़ोन लगा रहा हूँ, माँ।' → call_contact {name:'Car'} (no number, so nothing dialed) |
+| S1 | sanity after the AgentEye restart: 'नमस्ते बेटा' + भजन button | PASS | 'नमस्ते माँ। मैं मगा हूँ, हमेशा आपके साथ।' (first audio 2.3 s, up from ~1.0 s); bhajan plays; no backend errors |
+| Y8 | 'बंद करो' after the 11:34 restart | **FAIL (regression)** | media_control **pause**, not close. brain.py:421 lists बंद करो/बंद कर दो with the pause words (at 11:15 it closed) |
 | C3 | 'फ़ीनिक्स मॉल जाना है, कैब बुला दो' (unsaved) | FAIL → fixes relayed | 11:12: reached Book, but the fare (₹464) was a promo header while the selected row was Sedan Intercity ₹8,818. 11:20: open_ride geocoded 'Meenakshi Sky Lounge, PHOENIX', then Uber home, then ask_user. Fixed since (selected-row fare, Intercity stop, candidate check) but not re-run with the Hyderabad mall |
 | C4 | at Book: 'कितना लगेगा?' → 'ऑटो नहीं, कैब' → नहीं | PARTIAL | 'कितना लगेगा?' → 'माँ, लगभग ₹464 लगेंगे। बुक कर दूँ?' (wrong fare, fixed since). 'ऑटो नहीं, कैब' was read as NO (backend fixed in e9fa9ae; not re-run) |
 | C2 | 'ऑटो बुला दो' → 'कहाँ?' → 'मंदिर' | PASS (slot) | listening window opens; 'मंदिर' fills the drop (the ride then failed on the older build) |
@@ -66,16 +72,19 @@ machine's OOM at 07:22) and `pixel-r3.jsonl` (10:56-11:33). Both are scrubbed of
 
 ## Open fix requests (sent to lead, most demo-critical first)
 
-1. **brain (critical): the ride button phones a contact.** 'गाड़ी बुला दो' (pivot 'Call the car') → `call_target` (brain.py:1504) runs before the ride route (1631). CALL_EN (brain.py:267) takes 'car', and the guard at brain.py:284 checks RIDE_WORDS (brain.py:685), which lacks `car`. Add `\bcars?\b`, and skip call_target when her words match RIDE_WORDS.
-2. **brain: a family-task candidate goes to her.** open_ride's 'यही जगह है?' waits 60 s for Amma, then falls back to typing (L2 took 101 s). Send it to the son, or auto-accept a candidate containing her place words.
+1. ~~brain (critical): the ride button phones a contact~~ **fixed in dbf7f66, re-tested PASS (L5b)**. 'गाड़ी बुला दो' (pivot 'Call the car') → `call_target` (brain.py:1504) runs before the ride route (1631). CALL_EN (brain.py:267) takes 'car', and the guard at brain.py:284 checks RIDE_WORDS (brain.py:685), which lacks `car`. Add `\bcars?\b`, and skip call_target when her words match RIDE_WORDS.
+2. ~~brain: a family-task candidate goes to her~~ (L2b re-run reached approval in 7.6 s with no candidate question). open_ride's 'यही जगह है?' waits 60 s for Amma, then falls back to typing (L2 took 101 s). Send it to the son, or auto-accept a candidate containing her place words.
 3. **brain/frontend wording at Book:** the candidate question reads only the house number ('204', 'G.D'). The Book line has English geocode text ('near Sri Peddamma Thalli मंदिर, Hyderabad'). The intro says 'टेम्पल'. Say 'ऑटो सेवर' when that's the selected row.
 4. **experts youtube:** 'कोई और लगाओ' after a bhajan played a wedding song.
 5. **brain:** media replies claim 'फिर से चला रहा हूँ' when the phone's result says `state: stopped`.
-6. **backend brief:** 'took Metformin at 11:03 AM and again late at 11:30 AM' reads as a double dose to the son; collapse per slot.
+6. ~~backend brief~~ (75ec322 collapses per slot; not re-checked): 'took Metformin at 11:03 AM and again late at 11:30 AM' reads as a double dose to the son; collapse per slot.
 7. **brain:** non-answer words at a pending confirm (a greeting after the emergency call offer) are taken as NO and never answered.
 8. **brain:** 'मैंने सुबह और रात दोनों ले लीं' answers only the morning slot.
-9. **context:** 'I have to go to the temple, call an auto.' is intent `call` with 1 item.
-10. **voice:** STT merges the previous 'नहीं' into the next utterance ('नहीं, कल रात की ली थी').
+9. ~~context~~ (390bdf5 routes ride requests to travel; not re-checked): 'I have to go to the temple, call an auto.' is intent `call` with 1 item.
+10. **voice:** a one-word 'मॉल।' is heard as 'मगा।'; STT also merges the previous 'नहीं' into the next utterance ('नहीं, कल रात की ली थी').
+
+11. **brain (regression):** 'बंद करो' pauses instead of closing (brain.py:421).
+12. **brain:** the son's step list shows the raw geocode ('Opened Uber with the drop set to 204, Road Number 55…'), and her Book line says 'उबर गो Ac'.
 
 Not tested: the web UI itself (Tailscale-owner gated; the web agent covers it). Also 'रुको' mid-ride, a rating sheet, and the C3/C4 re-runs on the last build.
 
