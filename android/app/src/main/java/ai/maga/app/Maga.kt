@@ -50,6 +50,19 @@ data class Ask(val id: String, val question: String, val reminder: Boolean = fal
     }
 }
 
+/** One label per state, in her language, with Maga's self-gender from maga_voice (DECISIONS 54). */
+fun statusLabel(s: String, en: Boolean): String {
+    val rh = Maga.rh()
+    return when (s) {
+        "listening" -> if (en) "Listening…" else "सुन $rh हूँ…"
+        "thinking" -> if (en) "Understanding…" else "समझ $rh हूँ…"
+        "speaking" -> if (en) "Speaking… (tap to stop)" else "बोल $rh हूँ…"
+        "acting" -> if (en) "Doing it…" else "कर $rh हूँ…"
+        "offline" -> if (en) "No internet" else "इंटरनेट नहीं है"
+        else -> if (en) "Tap to talk" else "बोलने के लिए दबाइए"
+    }
+}
+
 /** Her words saying no (Hindi or English): while a card is open they block a yes tap. */
 val NEGATIVE = Regex("नहीं|नही|बाद में|मत |\\bno\\b|\\bnot\\b|\\blater\\b", RegexOption.IGNORE_CASE)
 
@@ -140,7 +153,19 @@ object Maga {
     }
     fun listeningTag() = if (lang.value.startsWith("en")) "Listening…" else "सुन ${rh()} हूँ…"
     /** While Maga works out the answer, the bubble says so instead of still showing her words. */
-    fun thinkingLine() = if (lang.value.startsWith("en")) "One moment…" else "एक सेकंड, $address… देख${if (female) "ती" else "ता"} हूँ"
+    fun thinkingLine() = statusLabel("thinking", lang.value.startsWith("en"))
+
+    /**
+     * A home-button tap ('भजन लगा दो', 'गाड़ी बुला दो', 'सिद्धार्थ को फ़ोन लगाओ'): sent as her turn, exactly as if she had
+     * said it ({type:'text', text}). The answer comes back like any spoken turn; a question back opens a mic window.
+     */
+    fun sendText(text: String) {
+        if (status.value == "speaking") { player.stop(); send(frame("barge_in")) }
+        connect()
+        heard.value = text; said.value = ""
+        send(frame("text").put("text", text).put("lang", if (lang.value.startsWith("en")) "en-IN" else "hi-IN"))
+        setStatus("thinking")
+    }
     val connected = MutableStateFlow(false)
     val modeFlow = MutableStateFlow("instruct")
     val lang = MutableStateFlow("hi-IN")        // language of the latest transcript/say: labels follow it

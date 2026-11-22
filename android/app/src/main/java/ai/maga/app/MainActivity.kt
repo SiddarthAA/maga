@@ -73,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -198,14 +199,6 @@ fun App() {
 // ---- elder screen: one greeting, one button, what was said -----------------------------------
 
 /** (what the button is doing, what she can do now) in her language. */
-private fun label(s: String, en: Boolean): Pair<String, String> = when (s) {
-    "listening" -> if (en) "Listening…" to "Speak now" else "सुन ${Maga.rh()} हूँ…" to "बोलिए"
-    "thinking" -> if (en) "Thinking…" to "" else "सोच ${Maga.rh()} हूँ…" to ""
-    "speaking" -> if (en) "Maga is speaking" to "Tap to stop" else "मगा बोल ${Maga.rh()} है" to "रोकने के लिए दबाइए"
-    "acting" -> if (en) "Doing it…" to "" else "कर ${Maga.rh()} हूँ…" to ""
-    else -> if (en) "Tap to talk" to "or say “Hey Maga”" else "बोलने के लिए दबाइए" to "या कहिए “हे मगा”"
-}
-
 private fun greeting(en: Boolean): String {
     val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
     val name = if (en) Maga.name else hindiName(Maga.name)
@@ -218,7 +211,10 @@ private fun greeting(en: Boolean): String {
     return "$hello, $name"
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Home (Phone polish): click a button, get things done. The glowing green orb (tap to talk), what Maga said last in
+ * large text, and three big buttons that say the request for her. Settings live behind the small gear.
+ */
 @Composable
 fun ElderScreen() {
     val status by Maga.status.collectAsState()
@@ -226,69 +222,71 @@ fun ElderScreen() {
     val said by Maga.said.collectAsState()
     val online by Maga.connected.collectAsState()
     val en = Maga.lang.collectAsState().value.startsWith("en")
+    val g = Maga.guardian.collectAsState().value
     var pin by remember { mutableStateOf(false) }
+    val shown = if (online) status else "offline"
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.fillMaxWidth()) {
-            // long-press the greeting to open the family side
-            Text(greeting(en), fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Indigo, lineHeight = 48.sp,
-                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { pin = true }))
-            Text(SimpleDateFormat("EEEE, d MMMM", if (en) Locale.ENGLISH else Locale("hi", "IN")).format(Date()), fontSize = 22.sp, color = MutedInk)
-            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).clip(CircleShape).background(if (online) Tulsi else Sindoor))
-                Spacer(Modifier.width(10.dp))
-                Text(if (online) (if (en) "Maga is connected" else "मगा जुड़ा हुआ है")
-                     else (if (en) "No internet right now. I'll keep trying." else "अभी इंटरनेट नहीं मिल रहा। मैं कोशिश कर रहा हूँ।"),
-                    fontSize = 22.sp, color = if (online) MutedInk else Sindoor)
+    Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(greeting(en), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Indigo, lineHeight = 40.sp, modifier = Modifier.weight(1f))
+            // family settings: a small gear (PIN), out of her way
+            Text("⚙", fontSize = 28.sp, color = MutedInk, modifier = Modifier.clip(CircleShape).clickable { pin = true }.padding(10.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        TalkButton(shown, if (said.length > 70) 190.dp else 230.dp)
+        Text(statusLabel(shown, en), fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (shown == "offline") MutedInk else Indigo,
+            textAlign = TextAlign.Center)
+        // what Maga said last (her words while she's talking), large; scrolls when long and follows new words
+        val scroll = rememberScrollState()
+        LaunchedEffect(said) { scroll.animateScrollTo(scroll.maxValue) }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp)) {
+            val line = when {
+                status == "listening" && heard.isNotBlank() -> "“$heard”"
+                said.isNotBlank() -> said
+                else -> ""
             }
+            if (line.isNotBlank()) Text(line, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = if (line.startsWith("“")) MutedInk else Indigo,
+                lineHeight = 38.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Paper)
+                    .border(1.dp, Stone, RoundedCornerShape(18.dp)).verticalScroll(scroll).padding(20.dp))
         }
-        Maga.taskBanner.collectAsState().value?.let { t ->   // a family task: who asked, and what's happening
-            Text(t, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Indigo,
-                modifier = Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Paper)
-                    .border(2.dp, Marigold, RoundedCornerShape(18.dp)).padding(horizontal = 20.dp, vertical = 14.dp))
-        }
-        // what she said and what Maga said back, large; a gentle hint when nothing has been said yet
-        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
-            if (heard.isBlank() && said.isBlank()) {
-                // instead of repeating "press the button", show what she can say
-                val she = Maga.name.lowercase() in setOf("amma", "maa", "dadi", "nani", "mummy", "aai")
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (en) "You can say:" else "आप कह ${if (she) "सकती" else "सकते"} हैं:", fontSize = 24.sp, color = MutedInk)
-                    val g = Maga.guardian.collectAsState().value
-                    val call = if (en) "Call ${g?.first ?: "my son"}" else "${g?.second?.ifBlank { null } ?: g?.first ?: "बेटे"} को फ़ोन लगाओ"
-                    (if (en) listOf(call, "Play bhajans", "When is my medicine?")
-                     else listOf(call, "भजन लगा दो", "मेरी दवाई कब है?")).forEach {
-                        Text("“$it”", fontSize = 28.sp, fontWeight = FontWeight.Medium, color = Indigo)
-                    }
-                }
-            } else {
-                // a long reply scrolls, and follows the words as they arrive so the newest line is always in view
-                val scroll = rememberScrollState()
-                LaunchedEffect(said) { scroll.animateScrollTo(scroll.maxValue) }
-                Column(Modifier.fillMaxWidth().align(Alignment.TopCenter).clip(RoundedCornerShape(18.dp)).background(Paper)
-                .border(1.dp, Stone, RoundedCornerShape(18.dp)).verticalScroll(scroll).padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (heard.isNotBlank()) Text("“$heard”", fontSize = 24.sp, color = MutedInk, lineHeight = 32.sp, maxLines = 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (said.isNotBlank()) Text(said, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Indigo, lineHeight = 40.sp)
+        // three big buttons: each says the request for her, exactly as if she had spoken it
+        val who = if (en) g?.first ?: "my son" else g?.second?.ifBlank { null } ?: g?.first ?: "बेटे"
+        val actions = if (en) listOf("♪  Play bhajans" to "Play some bhajans", "🚕  Call a cab" to "Get me a cab",
+                                     "📞  Call $who" to "Call $who")
+                      else listOf("♪  भजन लगाओ" to "भजन लगा दो", "🚕  गाड़ी बुलाओ" to "गाड़ी बुला दो", "📞  $who को फ़ोन" to "$who को फ़ोन लगाओ")
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            actions.forEach { (label, turn) ->
+                Box(Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(20.dp)).background(Paper)
+                    .border(2.dp, Marigold, RoundedCornerShape(20.dp)).clickable { Maga.sendText(turn) }
+                    .padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
+                    Text(label, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Indigo)
                 }
             }
         }
-        TalkButton(status, if (said.length > 70) 200.dp else 280.dp)   // a long reply gets the room
-        val (main, sub) = label(status, en)
-        Text(main, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Indigo, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
-        Text(sub.ifBlank { " " }, fontSize = 22.sp, color = MutedInk, textAlign = TextAlign.Center)
     }
     if (pin) PinDialog(onDismiss = { pin = false }) { pin = false; Maga.screen.value = Screen.Family }
 }
 
+/** True when the system says to reduce motion (animator duration scale 0): the orb then holds still per state. */
+fun reduceMotion() = !android.animation.ValueAnimator.areAnimatorsEnabled()
+
+/**
+ * The orb, one look per state so she learns what Maga is doing: idle breathes slowly (4 s), listening is brighter
+ * with rings that grow with her voice, thinking has a turning shimmer, speaking pulses with Maga's voice, acting holds a
+ * steady ring with a small moving arc, offline is grey. Colour and size ease over 250 ms between states.
+ */
 @Composable
-fun TalkButton(status: String, btn: androidx.compose.ui.unit.Dp = 280.dp) {
-    val t by rememberInfiniteTransition(label = "t").animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "p")
+fun TalkButton(status: String, btn: androidx.compose.ui.unit.Dp = 230.dp) {
+    val still = remember { reduceMotion() }
+    val inf = rememberInfiniteTransition(label = "t")
+    val t by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "p")
+    val breath by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "b")
     val lvl by Maga.level.collectAsState()
     val level by animateFloatAsState(lvl, label = "lvl")
     val outRaw by Maga.outLevel.collectAsState()
     val out by animateFloatAsState(outRaw, label = "out")
+    val core by androidx.compose.animation.animateColorAsState(when (status) {
+        "listening" -> Color(0xFF8FD14F); "offline" -> Color(0xFFB4BDB0); else -> Marigold }, tween(250), label = "c")
     val sz by androidx.compose.animation.core.animateDpAsState(btn, label = "btn")
     Canvas(Modifier.size(sz).pointerInput(Unit) {
         detectTapGestures(onPress = {
@@ -299,35 +297,32 @@ fun TalkButton(status: String, btn: androidx.compose.ui.unit.Dp = 280.dp) {
         })
     }) {
         val c = center
-        val r = size.minDimension * 0.34f
-        val wave = (sin(t * 2 * PI).toFloat() + 1) / 2
+        val r = size.minDimension * 0.33f
+        val tt = if (still) 0.25f else t
+        val bb = if (still) 0.5f else breath
         when (status) {
-            "listening" -> {   // a live level ring: the louder she speaks, the wider it opens
-                drawCircle(Marigold.copy(alpha = 0.22f), r * (1.1f + level * 0.32f), c)
-                drawCircle(Marigold, r * (1.1f + level * 0.32f), c, style = Stroke(r * 0.05f))
+            "listening" -> for (i in 0..2) {   // rings pulsing outward, wider when she's louder
+                val p = (tt + i / 3f) % 1f
+                drawCircle(core.copy(alpha = (1 - p) * 0.45f), r * (1.05f + p * (0.3f + level * 0.5f)), c, style = Stroke(r * 0.05f))
             }
-            "speaking" -> {   // pulses with Maga's real voice
-                drawCircle(Marigold.copy(alpha = 0.25f + out * 0.35f), r * (1.08f + out * 0.38f), c)
-                for (i in 0..1) {
-                    val p = (t + i / 2f) % 1f
-                    drawCircle(Marigold.copy(alpha = (1 - p) * 0.5f), r * (1.08f + p * 0.3f), c, style = Stroke(r * 0.05f))
-                }
+            "thinking" -> {   // a gentle turning shimmer
+                drawCircle(Marigold.copy(alpha = 0.18f), r * 1.28f, c)
+                drawArc(Brush.sweepGradient(listOf(Color.Transparent, Marigold, Color.Transparent), c), tt * 360f, 150f, false,
+                    Offset(c.x - r * 1.2f, c.y - r * 1.2f), androidx.compose.ui.geometry.Size(r * 2.4f, r * 2.4f), style = Stroke(r * 0.1f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
             }
-            "thinking" -> {   // full halo + a thick turning arc, mic dimmed: clearly "working on it"
-                drawCircle(Marigold.copy(alpha = 0.28f), r * 1.3f, c)
-                drawArc(Indigo.copy(alpha = 0.85f), t * 360f, 130f, false, Offset(c.x - r * 1.18f, c.y - r * 1.18f),
-                    androidx.compose.ui.geometry.Size(r * 2.36f, r * 2.36f), style = Stroke(r * 0.11f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            "speaking" -> drawCircle(Marigold.copy(alpha = 0.22f + out * 0.35f), r * (1.08f + out * 0.38f), c)
+            "acting" -> {   // a steady ring with a small progress arc moving round it
+                drawCircle(Marigold.copy(alpha = 0.35f), r * 1.2f, c, style = Stroke(r * 0.07f))
+                drawArc(Indigo.copy(alpha = 0.8f), tt * 360f, 50f, false, Offset(c.x - r * 1.2f, c.y - r * 1.2f),
+                    androidx.compose.ui.geometry.Size(r * 2.4f, r * 2.4f), style = Stroke(r * 0.07f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
             }
-            "acting" -> for (i in 0..2) {
-                val a = (t + i / 3f) * 2 * PI
-                drawCircle(Indigo, r * 0.08f, Offset(c.x + cos(a).toFloat() * r * 1.2f, c.y + sin(a).toFloat() * r * 1.2f))
-            }
-            else -> drawCircle(Marigold.copy(alpha = 0.16f), r * (1.06f + 0.05f * wave), c)
+            "offline" -> {}
+            else -> drawCircle(Marigold.copy(alpha = 0.12f + 0.12f * ((sin(bb * 2 * PI).toFloat() + 1) / 2)), r * (1.12f + 0.1f * ((sin(bb * 2 * PI).toFloat() + 1) / 2)), c)   // slow breathing glow
         }
-        drawCircle(Marigold, r, c)
-        drawCircle(Paper, r, c, style = Stroke(r * 0.05f))
+        drawCircle(core, r, c)
+        drawCircle(Color.White, r, c, style = Stroke(r * 0.05f))
         drawIntoCanvas { drawMic(it.nativeCanvas, c.x, c.y, r * 0.95f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG),
-            if (status == "thinking" || status == "acting") Indigo.copy(alpha = 0.4f).toArgb() else Indigo.toArgb()) }
+            if (status == "thinking" || status == "acting" || status == "offline") OnGreen.copy(alpha = 0.45f).toArgb() else OnGreen.toArgb()) }
     }
 }
 
@@ -335,7 +330,7 @@ fun TalkButton(status: String, btn: androidx.compose.ui.unit.Dp = 280.dp) {
 @Composable
 fun BigButton(text: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) =
     Button(onClick, modifier.height(84.dp), colors = ButtonDefaults.buttonColors(containerColor = color), shape = RoundedCornerShape(20.dp)) {
-        Text(text, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (color == Marigold) Indigo else Color.White)
+        Text(text, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (color == Marigold) OnGreen else Color.White)
     }
 
 @Composable
@@ -376,7 +371,7 @@ fun CardButton(text: String, primary: Boolean, onTap: () -> Unit) {
                 if (tryAwaitRelease() && System.currentTimeMillis() - t0 >= 80) onTap()
             })
         }, contentAlignment = Alignment.Center) {
-        Text(text, fontSize = if (primary) 28.sp else 26.sp, fontWeight = FontWeight.Bold, color = Indigo)
+        Text(text, fontSize = if (primary) 28.sp else 26.sp, fontWeight = FontWeight.Bold, color = if (primary) OnGreen else Indigo)
     }
 }
 

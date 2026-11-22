@@ -87,6 +87,12 @@ object Tools {
             }
             "open_app" -> {
                 val pkg = args.optString("package").ifBlank { findApp(args.optString("name")) } ?: return fail("app not found")
+                // an optional deep link (e.g. Uber with the drop filled in), in that app; else the plain launch
+                args.optString("uri").ifBlank { null }?.let { u ->
+                    val deep = Intent(Intent.ACTION_VIEW, Uri.parse(u)).setPackage(pkg)
+                    if (args.optBoolean("fresh")) deep.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    if (Maga.launch(deep)) return ok(JSONObject().put("package", pkg).put("uri", true))
+                }
                 val i = Maga.app.packageManager.getLaunchIntentForPackage(pkg) ?: return fail("not installed: $pkg")
                 if (!args.optBoolean("fresh")) return if (Maga.launch(i)) ok(JSONObject().put("package", pkg)) else fail("launch failed")
                 // fresh: a clean restart (e.g. Uber stuck on 'Something went wrong'): home first, then a new task that
@@ -99,6 +105,20 @@ object Tools {
             "confirm" -> Maga.showAsk(id, args.optString("question"), args.optString("kind"), args.optString("medication"))
             "media_control" -> {
                 val action = args.optString("action")
+                val am = Maga.app.getSystemService(AudioManager::class.java)
+                if (action == "volume_up" || action == "volume_down") {   // about 2 notches, with the system volume bar shown
+                    val dir = if (action == "volume_up") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                    repeat(2) { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI) }
+                    return ok(JSONObject().put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC)).put("max", am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)))
+                }
+                if (action == "close") {   // stop the video and bring Maga back, so YouTube is gone from her view
+                    MediaWatch.top()?.transportControls?.pause() ?: run {
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)); am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
+                    }
+                    Maga.screen.value = Screen.Home
+                    Maga.bringToFront()
+                    return ok(JSONObject().put("closed", true))
+                }
                 val c = MediaWatch.top()
                 if (c != null) c.transportControls.let { t ->
                     when (action) { "play" -> t.play(); "pause" -> t.pause(); "next" -> t.skipToNext(); "previous" -> t.skipToPrevious(); else -> return fail("unknown action $action") }

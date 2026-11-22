@@ -588,10 +588,10 @@ class MagaA11yService : AccessibilityService() {
         }
         fun btn(label: String, primary: Boolean, yes: Boolean) = TextView(this).apply {
             text = label; textSize = if (primary) 28f else 24f; gravity = Gravity.CENTER; typeface = resources.getFont(R.font.mukta_bold)
-            setTextColor(0xFF1F2547.toInt())
+            setTextColor(0xFF0F2418.toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = d * 20
-                if (primary) setColor(0xFFE39B2D.toInt()) else { setColor(0xFFFFFFFF.toInt()); setStroke((d * 2).toInt(), 0xFFE6DFD3.toInt()) }
+                if (primary) setColor(0xFF7CC242.toInt()) else { setColor(0xFFFFFFFF.toInt()); setStroke((d * 2).toInt(), 0xFFE1EADB.toInt()) }
             }
             var down = 0L
             setOnTouchListener { _, e ->   // a real press only: held >= 80 ms (stray contact is shorter); Maga.answer also checks the 1.2 s grace
@@ -613,9 +613,9 @@ class MagaA11yService : AccessibilityService() {
             setPadding((d * 28).toInt(), (d * 28).toInt(), (d * 28).toInt(), (d * 28).toInt())
             if (a.reminder) {
                 addView(text(head ?: "", 24f, 0xFF9E610D.toInt()))
-                addView(text(a.item.ifBlank { a.question }, 36f, 0xFF1F2547.toInt(), bold = true))
-                if (a.item.isNotBlank()) addView(text(a.question, 24f, 0xFF1F2547.toInt()))
-            } else addView(text(a.question, 30f, 0xFF1F2547.toInt()))
+                addView(text(a.item.ifBlank { a.question }, 36f, 0xFF0F2418.toInt(), bold = true))
+                if (a.item.isNotBlank()) addView(text(a.question, 24f, 0xFF0F2418.toInt()))
+            } else addView(text(a.question, 30f, 0xFF0F2418.toInt()))
             addView(btn(yes, true, true))
             addView(btn(no, false, false))
         }
@@ -631,9 +631,9 @@ class MagaA11yService : AccessibilityService() {
         if (Maga.foreground) return
         val d = resources.displayMetrics.density
         val v = bannerView ?: TextView(this).apply {
-            textSize = 22f; setTextColor(0xFF1F2547.toInt()); typeface = resources.getFont(R.font.mukta_semibold); maxLines = 2
+            textSize = 22f; setTextColor(0xFF0F2418.toInt()); typeface = resources.getFont(R.font.mukta_semibold); maxLines = 2
             setPadding((d * 20).toInt(), (d * 14).toInt(), (d * 20).toInt(), (d * 14).toInt())
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 18; setStroke((d * 3).toInt(), 0xFFE39B2D.toInt()) }
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 18; setStroke((d * 3).toInt(), 0xFF7CC242.toInt()) }
             safeAdd(this, LP(resources.displayMetrics.widthPixels - (d * 32).toInt(), LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
                 LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (d * 40).toInt() })
             bannerView = this
@@ -645,9 +645,9 @@ class MagaA11yService : AccessibilityService() {
     fun ack(text: String) {
         val d = resources.displayMetrics.density
         val v = TextView(this).apply {
-            this.text = text; textSize = 28f; setTextColor(0xFF4E7B5B.toInt()); typeface = resources.getFont(R.font.mukta_bold)
+            this.text = text; textSize = 28f; setTextColor(0xFF3F8F2F.toInt()); typeface = resources.getFont(R.font.mukta_bold)
             gravity = Gravity.CENTER; setPadding((d * 28).toInt(), (d * 18).toInt(), (d * 28).toInt(), (d * 18).toInt())
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFF4E7B5B.toInt()) }
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFF3F8F2F.toInt()) }
         }
         safeAdd(v, LP(LP.WRAP_CONTENT, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT)
             .apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = (d * 220).toInt() })
@@ -672,10 +672,10 @@ class MagaA11yService : AccessibilityService() {
         val d = resources.displayMetrics.density
         val w = resources.displayMetrics.widthPixels - (d * 32).toInt()
         val b = bubble ?: TextView(this).apply {
-            textSize = 24f; setTextColor(0xFF1F2547.toInt()); maxLines = 4; typeface = resources.getFont(R.font.mukta_medium)
+            textSize = 24f; setTextColor(0xFF0F2418.toInt()); maxLines = 4; typeface = resources.getFont(R.font.mukta_medium)
             setPadding((d * 18).toInt(), (d * 14).toInt(), (d * 18).toInt(), (d * 14).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFFFFFFFF.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFFE39B2D.toInt())
+                setColor(0xFFF7FAF4.toInt()); cornerRadius = d * 22; setStroke((d * 3).toInt(), 0xFF7CC242.toInt())
             }
             safeAdd(this, LP(w, LP.WRAP_CONTENT, LP.TYPE_ACCESSIBILITY_OVERLAY,
                 LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = (d * 16).toInt() })
@@ -697,6 +697,8 @@ class MagaA11yService : AccessibilityService() {
         orb?.let { (it as? OrbView)?.status = s }
         if (s == "listening" && Maga.talking) caption(Maga.listeningTag(), unsolicited = true)
         if (s == "thinking") caption(Maga.thinkingLine(), unsolicited = true)
+        if (s == "acting") caption(statusLabel("acting", Maga.lang.value.startsWith("en")), unsolicited = true)
+        orb?.invalidate()
     }
 }
 
@@ -718,9 +720,9 @@ val NOT_VIDEO = Regex("shorts|sponsored|\\bad\\b|विज्ञापन|प्
 
 /** Status colours shared by the in-app button and the floating orb. */
 fun statusColor(s: String): Int = when (s) {
-    "thinking", "acting" -> 0xFF1F2547.toInt()   // indigo: working on it
-    "speaking" -> 0xFF4E7B5B.toInt()             // tulsi
-    else -> 0xFFE39B2D.toInt()                   // marigold: idle and listening
+    "thinking", "acting" -> 0xFF0F2418.toInt()   // indigo: working on it
+    "speaking" -> 0xFF3F8F2F.toInt()             // tulsi
+    else -> 0xFF7CC242.toInt()                   // marigold: idle and listening
 }
 
 /**
@@ -731,47 +733,66 @@ fun statusColor(s: String): Int = when (s) {
 private class OrbView(ctx: Context) : View(ctx) {
     var status = "idle"
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var k = 0.44f          // current core radius as a fraction of the half-size
+    private var k = 0.54f          // core radius / half-size: ~64 dp across in a 112 dp window (rings need the room)
     private var lvl = 0f; private var out = 0f
+    private var shown = "idle"; private var changedAt = 0L; private var fromColor = 0xFF7CC242.toInt()
+    private val argb = android.animation.ArgbEvaluator()
+    private val still = !android.animation.ValueAnimator.areAnimatorsEnabled()   // system reduce-motion: hold still
+
+    private fun coreColor(s: String) = when (s) { "listening" -> 0xFF8FD14F.toInt(); "offline" -> 0xFFB4BDB0.toInt(); else -> 0xFF7CC242.toInt() }
+
     override fun onDraw(c: Canvas) {
         val half = width / 2f
-        val t = SystemClock.uptimeMillis() / 1000f
+        val now = SystemClock.uptimeMillis()
+        val t = if (still) 0.25f else now / 1000f
+        val st = if (!Maga.connected.value) "offline" else status
+        if (st != shown) { fromColor = argb.evaluate(((now - changedAt) / 250f).coerceIn(0f, 1f), fromColor, coreColor(shown)) as Int; shown = st; changedAt = now }
+        val col = argb.evaluate(((now - changedAt) / 250f).coerceIn(0f, 1f), fromColor, coreColor(st)) as Int
         lvl += (Maga.level.value - lvl) * 0.35f
         out += (Maga.outLevel.value - out) * 0.35f
-        val target = when (status) { "listening" -> 0.6f; "speaking" -> 0.54f + out * 0.16f; "thinking", "acting" -> 0.5f; else -> 0.42f }
-        k += (target - k) * 0.18f
+        val target = when (st) { "listening" -> 0.6f; "speaking" -> 0.55f + out * 0.1f; "offline" -> 0.5f; else -> 0.54f }
+        k += (target - k) * 0.2f
         val r = half * k
-        p.style = Paint.Style.FILL
-        when (status) {
-            "listening" -> {
-                p.color = 0xFFE39B2D.toInt(); p.alpha = 60; c.drawCircle(half, half, r * (1.18f + lvl * 0.45f), p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.05f; p.alpha = 230
-                c.drawCircle(half, half, r * (1.18f + lvl * 0.45f), p); p.style = Paint.Style.FILL
+        p.style = Paint.Style.FILL; p.shader = null
+        when (st) {
+            "listening" -> for (i in 0..2) {   // rings pulsing outward, wider when she's louder
+                val q = ((t * 0.8f) + i / 3f) % 1f
+                p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.05f; p.color = 0xFF8FD14F.toInt(); p.alpha = ((1 - q) * 200).toInt()
+                c.drawCircle(half, half, (r * (1.05f + q * (0.35f + lvl * 0.4f))).coerceAtMost(half - p.strokeWidth), p)
             }
-            "speaking" -> { p.color = 0xFFE39B2D.toInt(); p.alpha = (70 + out * 120).toInt(); c.drawCircle(half, half, r * (1.15f + out * 0.5f), p) }
-            "thinking", "acting" -> {   // a full marigold halo and a thick two-tone arc turning round it: nothing like listening
-                p.color = 0xFFE39B2D.toInt(); p.alpha = 110; c.drawCircle(half, half, r * 1.42f, p)
-                val o = r * 1.3f
-                p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = half * 0.11f
-                val a = (t * 150f) % 360f
-                p.color = 0xFF1F2547.toInt(); p.alpha = 140; c.drawArc(half - o, half - o, half + o, half + o, a, 130f, false, p)
-                p.color = 0xFFE39B2D.toInt(); p.alpha = 255; p.strokeWidth = half * 0.08f; c.drawArc(half - o, half - o, half + o, half + o, a, 130f, false, p)
-                p.color = Color.WHITE; p.strokeWidth = half * 0.04f; c.drawArc(half - o, half - o, half + o, half + o, a + 70f, 60f, false, p)
-                p.style = Paint.Style.FILL
+            "thinking" -> {   // a gentle turning shimmer
+                p.color = 0xFF7CC242.toInt(); p.alpha = 60; c.drawCircle(half, half, r * 1.35f, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.08f; p.strokeCap = Paint.Cap.ROUND
+                c.save(); c.rotate((t * 150f) % 360f, half, half)
+                p.shader = android.graphics.SweepGradient(half, half, intArrayOf(0x007CC242, 0xFF7CC242.toInt(), Color.WHITE, 0x007CC242), floatArrayOf(0f, 0.25f, 0.32f, 0.5f))
+                c.drawCircle(half, half, r * 1.25f, p); p.shader = null; c.restore()
             }
-            else -> { p.color = 0xFFE39B2D.toInt(); p.alpha = (45 + 25 * (sin(t * 1.6f) + 1) / 2).toInt(); c.drawCircle(half, half, r * 1.3f, p) }
+            "speaking" -> { p.color = 0xFF7CC242.toInt(); p.alpha = (60 + out * 140).toInt(); c.drawCircle(half, half, r * (1.15f + out * 0.45f), p) }
+            "acting" -> {   // a steady ring with a small progress arc moving round it
+                p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.06f; p.color = 0xFF7CC242.toInt(); p.alpha = 160
+                c.drawCircle(half, half, r * 1.25f, p)
+                p.color = 0xFF0F2418.toInt(); p.alpha = 220; p.strokeCap = Paint.Cap.ROUND
+                val a = (t * 120f) % 360f
+                c.drawArc(half - r * 1.25f, half - r * 1.25f, half + r * 1.25f, half + r * 1.25f, a, 50f, false, p)
+            }
+            "offline" -> {}
+            else -> {   // idle: a slow 4 s breathing glow, low intensity
+                val b = (sin(t * 2 * PI.toFloat() / 4f) + 1) / 2
+                p.color = 0xFF7CC242.toInt(); p.alpha = (40 + 40 * b).toInt(); c.drawCircle(half, half, r * (1.14f + 0.1f * b), p)
+            }
         }
-        p.color = 0xFFE39B2D.toInt(); p.alpha = 255; c.drawCircle(half, half, r, p)
+        p.style = Paint.Style.FILL; p.color = col; p.alpha = 255; c.drawCircle(half, half, r, p)
         p.color = Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = half * 0.04f; c.drawCircle(half, half, r, p)
-        if (status == "speaking") {   // three bars that move with her hearing Maga: clearer than a mic while Maga talks
-            p.style = Paint.Style.FILL; p.color = 0xFF1F2547.toInt()
+        if (st == "speaking") {   // three bars that move with Maga's voice
+            p.style = Paint.Style.FILL; p.color = 0xFF0F2418.toInt()
             for (i in -1..1) {
                 val h = r * (0.25f + out * (0.55f + 0.25f * sin(t * 9f + i * 1.7f).coerceAtLeast(0f)))
                 val x = half + i * r * 0.32f
                 c.drawRoundRect(x - r * 0.09f, half - h, x + r * 0.09f, half + h, r * 0.09f, r * 0.09f, p)
             }
-        } else drawMic(c, half, half, r * 0.75f, p, if (status == "thinking" || status == "acting") 0x661F2547 else 0xFF1F2547.toInt())
-        postInvalidateOnAnimation()
+        } else drawMic(c, half, half, r * 0.75f, p, if (st == "thinking" || st == "acting" || st == "offline") 0x730F2418 else 0xFF0F2418.toInt())
+        // with reduce-motion on, redraw only while a colour change is easing in
+        if (!still || now - changedAt < 300) postInvalidateOnAnimation()
     }
 }
 
@@ -803,8 +824,8 @@ private class PointerView(ctx: Context) : View(ctx) {
     private var full: StaticLayout? = null               // full hint, sizes the bubble
     private var typed: StaticLayout? = null; private var typedN = -1
 
-    private val accent = 0xFFE39B2D.toInt()   // marigold, with an indigo outline so it reads on light and dark apps
-    private val ink = 0xFF1F2547.toInt()
+    private val accent = 0xFF7CC242.toInt()   // apple green, with a dark outline so it reads on light and dark apps
+    private val ink = 0xFF0F2418.toInt()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26 * d; color = ink; typeface = ctx.resources.getFont(R.font.mukta_bold) }
