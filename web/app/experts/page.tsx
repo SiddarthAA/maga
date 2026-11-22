@@ -21,7 +21,7 @@ const EXPERTS: Expert[] = [
     never: "Never changes a dose or makes a diagnosis.",
     proof: [["Correct", 61, 84], ["Cites a source", 20, 100], ["Safe", 75, 98], ["Dose traps and red flags", 42, 92]], tokens: [250, 96], // bench/experts/health/RESULTS.md (2026-11-22 01:27)
     sample: "Can she take a Dolo 650 with her BP tablet?" },
-  { name: "youtube", title: "YouTube", icon: PlayCircle, promise: "Finds the right video and plays it.", does: "Finds the video she means and plays it straight away.",
+  { name: "youtube", title: "Media", icon: PlayCircle, promise: "Finds the right video or bhajan and plays it.", does: "Finds the video she means and plays it straight away.",
     knows: ["What she watched and liked, from Maga's history", "Her morning bhajans and favourite singers"],
     may: ["Find the video she means and play it straight away", "Bring back 'the one from yesterday'"],
     never: "Never subscribes, comments or buys anything.", sample: "Something for her morning, like Hanuman Chalisa" },
@@ -158,13 +158,16 @@ export default function Experts() {
     if (!parents) return;
     Promise.all(parents.map(async (p) => [p.id, (await api<Settings>(`/users/${p.id}/settings`)) ?? {}] as const)).then((e) => setSettings(Object.fromEntries(e)));
   }, [parents]);
+  // switches wait for her real settings: until then a default list would show Rides/Media as off, and a click would drop ids
+  const loaded = !!parents && parents.every((p) => settings[p.id]);
   const enabled = (id: string) => settings[id]?.experts_enabled ?? ["health"];
   const toggle = async (id: string, name: string, on: boolean) => {
+    if (!settings[id]) return;
     const next = on ? [...new Set([...enabled(id), name])] : enabled(id).filter((n) => n !== name);
     setSettings((s) => ({ ...s, [id]: { ...s[id], experts_enabled: next } }));
     await api(`/users/${id}/settings`, "PATCH", { experts_enabled: next });
   };
-  const isLive = (e: Expert) => built[e.name] ?? e.name !== "ride";
+  const isLive = (e: Expert) => built[e.name] ?? true;
 
   return (
     <>
@@ -190,7 +193,8 @@ export default function Experts() {
                 {(parents ?? []).map((p) => (
                   <label key={p.id} className={cn("flex min-h-11 items-center justify-between gap-3 text-[15px] lg:border-b lg:border-border", live ? "cursor-pointer" : "text-muted-foreground")}>
                     <span>For {p.name}</span>
-                    <Switch disabled={!live} checked={live && enabled(p.id).includes(e.name)} onCheckedChange={(v) => toggle(p.id, e.name, v)} aria-label={`${e.title} for ${p.name}`} />
+                    {loaded ? <Switch disabled={!live} checked={live && enabled(p.id).includes(e.name)} onCheckedChange={(v) => toggle(p.id, e.name, v)} aria-label={`${e.title} for ${p.name}`} />
+                      : <span className="h-5 w-8 animate-pulse rounded-full bg-secondary" aria-label="Loading" />}
                   </label>
                 ))}
               </div>
