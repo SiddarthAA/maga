@@ -258,13 +258,17 @@ async def draft(line: str, tenant: str, user: str) -> dict:
     """experts.draft: the son's one line ('help Amma with her knee pain') -> a spec to show and edit, then pass to
     create(). Her profile shapes the never-rules. ~3-6 s (fast model + parallel source checks); raises on failure.
     -> {name, title, goal, may:[3], never:[3], may_do, sources:[{title, url, kind, ref}] (2-4), users:[user]}"""
-    from .runtime import _mine
+    from .runtime import TRACE, _mine
     t0 = time.perf_counter()
     line = (line or "").strip()
     if not line:
         raise ValueError("draft needs a line")
     who = (user or "her").capitalize()
-    profile = await _mine(load_card("health"), line, tenant, user)
+    tok = TRACE.set(False)  # reading her profile to draft a card is not her question: keep it out of her X-ray
+    try:
+        profile = await _mine(load_card("health"), line, tenant, user)
+    finally:
+        TRACE.reset(tok)
     d = await asyncio.wait_for(_draft_llm(line, who, profile), 6)
     if not d.get("title"):
         raise RuntimeError("the model returned no draft")

@@ -392,7 +392,10 @@ def test_draft_spec(monkeypatch):
     async def verify(urls):
         return [dict(u) for u in urls]
 
+    traced = []
+
     async def no_rows(*a, **k):
+        traced.append(runtime.TRACE.get())
         return ContextPack()
     monkeypatch.setattr(cr, "_draft_llm", llm)
     monkeypatch.setattr(cr, "_wiki", wiki)
@@ -400,6 +403,7 @@ def test_draft_spec(monkeypatch):
     monkeypatch.setattr(runtime, "household", no_rows)
     d = asyncio.run(cr.draft("help Amma with her knee pain", "maga", "amma"))
     assert d["name"] == "knee-pain-help" and len(d["name"]) <= 24 and d["users"] == ["amma"]
+    assert traced == [False] and runtime.TRACE.get() is True  # her profile read stays out of her X-ray
     assert len(d["may"]) == 3 and "ibuprofen" in d["never"][0]
     assert [s["kind"] for s in d["sources"]] == ["web", "wikipedia"] and d["sources"][1]["ref"] == "Knee pain"
     cr.card_from_spec({**d, "sources": [{"kind": s["kind"], "ref": s["ref"]} for s in d["sources"]]})  # create() accepts it
@@ -413,3 +417,15 @@ def test_draft_spec(monkeypatch):
     monkeypatch.setattr(cr, "_wiki", nowiki)
     with pytest.raises(RuntimeError):
         asyncio.run(cr.draft("help Amma with her knee pain", "maga", "amma"))
+
+
+def test_fix_her_voice():
+    f = runtime.fix_her_voice
+    others = ("अम्मा", "मम्मी", "माताजी")
+    assert f("अम्मा, आप यह दवा रात में लेते हैं।", "माँ", True, others) == "माँ, आप यह दवा रात में लेती हैं।"
+    assert f("मगा अभी परिवार को अलर्ट कर रहा है।", "माँ", True, others) == "मैं अभी परिवार को अलर्ट कर रहा हूँ।"
+    assert f("मगा अभी परिवार को अलर्ट कर रहा है।", "माँ", True, others, "daughter") == "मैं अभी परिवार को अलर्ट कर रही हूँ।"
+    assert f("पापा, आप सुबह लेती हैं।", "पापा", False, ()) == "पापा, आप सुबह लेते हैं।"
+    assert f("डॉक्टर कहते हैं कि आराम करें।", "माँ", True, others) == "डॉक्टर कहते हैं कि आराम करें।"  # no आप: untouched
+    addr, female, oth = runtime.her_voice("maga", "amma", True)
+    assert addr == "माँ" and female and "अम्मा" in oth

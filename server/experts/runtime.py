@@ -304,6 +304,46 @@ _F2M = {"सकती": "सकता", "रही": "रहा", "करती"
 _SWAP = {"son": _F2M, "daughter": {v: k for k, v in _F2M.items()}}
 
 
+@lru_cache(maxsize=None)
+def her_voice(tenant: str | None, user: str | None, hindi: bool) -> tuple[str, bool, tuple[str, ...]]:
+    """(the word Maga calls her, female?, other words the model uses for her) from brain's persona pack
+    ([users.<user>] address / gender / other_words); else her name, female."""
+    try:
+        from brain.brain import persona
+        u = (persona(tenant or DEMO_TENANT).get("users") or {}).get(user or "") or {}
+    except Exception:
+        u = {}
+    addr = (u.get("address") or {}).get("hi-IN" if hindi else "en-IN") or (user or "").capitalize()
+    return addr, u.get("gender", "female") != "male", tuple(u.get("other_words") or ())
+
+
+_TO_HER = {"ते हैं": "ती हैं", "रहे हैं": "रही हैं", "गे?": "गी?"}  # masculine आप-forms -> feminine (and back)
+
+
+def fix_her_voice(text: str, addr: str, female: bool = True, others: tuple[str, ...] = (),
+                  speaker: str = "son") -> str:
+    """Cheap post-check on a Hindi answer to her: the persona's other words for her ('अम्मा', 'मम्मी') become her
+    address ('माँ'); third-person 'मगा ... है' becomes 'मैं ... हूँ'; आप-verbs agree with her gender
+    ('आप लेते हैं' -> 'आप लेती हैं' for her)."""
+    if addr and re.search(r"[\u0900-\u097F]", addr):
+        for w in sorted(others, key=len, reverse=True):
+            text = re.sub(rf"(?<![\u0900-\u097F]){re.escape(w)}(?![\u0900-\u097F])", addr, text)
+    out = []
+    for piece in re.split(r"([।.!?\n])", text):
+        if re.search(r"(?<![\u0900-\u097F])(मगा|मागा)(?![\u0900-\u097F])", piece):  # Maga about itself, 3rd person
+            piece = re.sub(r"(?<![\u0900-\u097F])(मगा|मागा)(?![\u0900-\u097F])", "मैं", piece, count=1)
+            piece = re.sub(r"(रहा|रही|सकता|सकती|देता|देती|करता|करती|बताता|बताती)\s+है(?![\u0900-\u097F])", r"\1 हूँ", piece)
+            piece = fix_self_gender(piece, speaker)
+        if "आप" in piece:
+            a = piece.index("आप")
+            head, tail = piece[:a], piece[a:]
+            for m, f in _TO_HER.items():
+                tail = tail.replace(m, f) if female else tail.replace(f, m)
+            piece = head + tail
+        out.append(piece)
+    return "".join(out)
+
+
 def fix_self_gender(text: str, speaker: str = "son") -> str:
     """Cheap post-check: Maga's own first-person forms in the wrong gender are swapped (son: 'मैं सलाह नहीं दे सकती'
     -> 'सकता'); forms addressed to her ('आप ले सकती हैं') and about others stay."""
@@ -381,7 +421,12 @@ def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, fla
         to = (f"{asker} (family) is asking about {who}. Refer to {who} in the third person by name, never as 'you' "
               f"(e.g. '{who} takes it for…', '{who}'s night medicine…'; in Hindi write the name in Devanagari).")
     else:
-        to = f"{who} is asking about their own {ud.get('label', 'data')}: address them as 'you'." if who else ""
+        hi_q = bool(re.search(r"[\u0900-\u097F]", question))
+        addr, female, _ = her_voice(tenant, user, hi_q)
+        to = (f"{who} is asking about their own {ud.get('label', 'data')}: talk to them directly as 'you' (आप) and "
+              f"call them '{addr}'"
+              + (" (in Hindi use feminine forms for her: आप लेती हैं, आप कर सकती हैं)" if female else
+                 " (in Hindi use masculine forms for him: आप लेते हैं, आप कर सकते हैं)") + "." if who else "")
     body = (f"Sources:\n{src}\n\n{label} own {ud.get('label', 'data')}:\n{data}\n\nQuestion: {question}\n\n"
             f"{lang} {to}".rstrip())
     return system, body
@@ -468,6 +513,11 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
         risk = risk if risk == "emergency" else "caution"
     if re.search(r"[\u0900-\u097F]", raw):  # Maga's own Hindi verbs follow the speaker, whatever the model wrote
         raw = fix_self_gender(raw, speaker)
+        if user and not (asker and asker.lower() != user.lower()):  # talking to her: her address + her gender
+            addr, female, others = her_voice(tenant, user, True)
+            raw = fix_her_voice(raw, addr, female, others, speaker)
+    elif user and not (asker and asker.lower() != user.lower()):  # English: Maga speaks as 'I'
+        raw = re.sub(r"\bMaga is\b", "I am", re.sub(r"\bMaga will\b", "I will", raw))
     n_src = len(kb.items)  # a ref past the last source ('[7]' of 6) is dropped
     answer = _REF.sub(lambda m: m.group(0) if all(1 <= int(x) <= n_src for x in m.group(1).split(",")) else "",
                       clean(raw)).strip()
