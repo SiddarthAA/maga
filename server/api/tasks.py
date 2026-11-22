@@ -139,7 +139,7 @@ def create(v, tenant: str, user: str, expert: str, request: str, asker: str) -> 
     return get(tid)
 
 
-async def run(v, s, tid: str):
+async def run(v, s, tid: str, action: str | None = None):
     t = get(tid)
     RUNNING[tid] = asyncio.current_task()
     agenteye.enter(f"task-{tid}", "family-task")  # its model/tool/expert events land in the task's session
@@ -153,12 +153,17 @@ async def run(v, s, tid: str):
             update(tid, state="failed", error="Maga can't do this kind of task yet.")
             return
         task = {"id": tid, "expert": t["expert"], "request": t["request"], "asker": t["asker"]}
+        if action == "cancel_ride":  # the son asked to cancel a booked ride: brain drives Cancel ride -> reason -> Confirm
+            task |= {"action": "cancel_ride", "request": "cancel the booked ride", "trip": trip_of(t)}
         from . import family
         family.log_expert_use(t["tenant"], t["user"], t["expert"], t["request"], "family")
         declined = []
 
         async def ask_family(question: str, detail: dict | None = None) -> bool:
             detail = detail or {}
+            if action == "cancel_ride" and not detail.get("fee"):
+                step(tid, f"Confirmed for you: {question}")  # his cancel request is the yes; a fee asks him again
+                return True
             loop = asyncio.get_running_loop()
             fut = APPROVALS[tid] = loop.create_future()
             update(tid, state="needs_approval", approval={"question": question, "detail": detail, "fare": detail.get("fare")})
@@ -189,6 +194,15 @@ async def run(v, s, tid: str):
         res = task.get("result")
         out = res if isinstance(res, dict) and "state" in res else {}
         end, reason = task.get("state") or out.get("state"), task.get("reason") or out.get("reason")
+        if end in ("booked", "ride_cancelled"):
+            finish(tid, end, reason, out.get("trip") or task.get("trip") or trip_of(t))
+            return
+        if action == "cancel_ride":  # Uber didn't confirm the cancel: the ride is still booked
+            update(tid, state="booked", error=reason or "Maga couldn't cancel the ride.")
+            step(tid, f"Maga couldn't cancel the ride: {reason or 'Uber did not confirm it.'}")
+            tell_son(get(tid), f"Maga couldn't cancel {store.who(t['tenant'], t['user'])['name']}'s ride: "
+                               f"{reason or 'Uber did not confirm it.'} It is still booked.")
+            return
         if end == "cancelled":
             update(tid, state="cancelled", result=reason)
             return
@@ -213,6 +227,85 @@ async def run(v, s, tid: str):
             update(tid, state="failed", error=f"Maga couldn't finish this: {str(e)[:150] or type(e).__name__}.")
     finally:
         RUNNING.pop(tid, None)
+
+
+def trip_of(t: dict) -> dict:
+    r = t.get("result")
+    return (r.get("trip") or {}) if isinstance(r, dict) else {}
+
+
+def trip_text(trip: dict) -> str:
+    """'Uber Auto to the temple, about ₹142. Driver Ramesh Kumar, car KA 01 AB 1234, OTP 4271, arriving in 4 min.'"""
+    head = " ".join(x for x in (trip.get("vehicle"), f"to {trip['place']}" if trip.get("place") else "") if x)
+    head += f", {trip['fare']}" if trip.get("fare") else ""
+    tail = ", ".join(x for x in (f"Driver {trip['driver']}" if trip.get("driver") else "",
+                                 f"car {trip['plate']}" if trip.get("plate") else "",
+                                 f"OTP {trip['otp']}" if trip.get("otp") else "",  # the son's own family ride: he needs it
+                                 f"arriving in {trip['eta']}" if trip.get("eta") else "") if x)
+    return ". ".join(x for x in (head, tail) if x) + ("." if head or tail else "")
+
+
+TRIP_KEYS = ("vehicle", "place", "fare", "driver", "plate", "otp", "eta")
+
+
+def finish(tid: str, state: str, reason: str | None, trip: dict | None):
+    """A ride's end: 'booked' (with the trip and OTP) or 'ride_cancelled'. The son gets the same line in the app and Telegram."""
+    t = get(tid)
+    trip = {k: trip[k] for k in TRIP_KEYS if trip and trip.get(k) not in (None, "")}
+    who = store.who(t["tenant"], t["user"])["name"]
+    if state == "booked":
+        text = f"Booked for {who}: {trip_text(trip)}" if trip else (reason or f"Booked for {who}.")
+    else:
+        text = reason or f"{who}'s ride was cancelled."
+    update(tid, state=state, result={"text": reason or text, "trip": trip}, error=None)
+    step(tid, text)
+    store.add_alert(t["tenant"], t["user"], "info", text, notify=False)  # the dashboard's alert list
+    tell_son(get(tid), text)
+
+
+def cancel_ride(v, tid: str) -> dict | None:
+    """The son cancels a booked ride: brain runs Uber's cancel flow on her phone (his request is the yes)."""
+    t = get(tid)
+    if not t or t["state"] != "booked":
+        return None
+    live = list(session.CONNECTED.get((t["tenant"], t["user"]), ()))
+    if not live:
+        step(tid, "Her phone isn't connected to Maga right now, so the ride couldn't be cancelled from here.")
+        return {**get(tid), "offline": True}
+    step(tid, "You asked Maga to cancel the ride")
+    update(tid, state="running")
+    job = asyncio.create_task(run(v, live[0], tid, action="cancel_ride"))
+    TASKS.add(job)
+    job.add_done_callback(TASKS.discard)
+    return get(tid)
+
+
+def begin_voice(tenant: str, user: str, expert: str, request: str) -> dict:
+    """Her own voice started a ride: the same task row as a family task (asker = her), so the dashboard shows it live."""
+    tid = f"t-{secrets.token_hex(5)}"
+    now = time.time()
+    store.insert("tasks", id=tid, tenant=tenant, user=user, expert=expert or "ride", request=request[:500], asker=user,
+                 state="queued", steps=[], created=now, updated=now)
+    update(tid, state="running")
+    return get(tid)
+
+
+def voice_state(tenant: str, user: str, tid: str, state: str, reason: str | None = None, trip: dict | None = None,
+                approval: dict | None = None) -> dict | None:
+    t = get(tid)
+    if not t or (t["tenant"], t["user"]) != (tenant, user):
+        return None
+    if state in ("booked", "ride_cancelled"):
+        finish(tid, state, reason, trip or trip_of(t))
+    elif state == "needs_approval":
+        update(tid, state=state, approval=approval or {})
+    elif state in ("failed", "declined", "cancelled"):
+        update(tid, state=state, **({"error": reason} if state == "failed" else {"result": reason}))
+        if reason:
+            step(tid, reason)
+    else:
+        update(tid, state=state)
+    return get(tid)
 
 
 RESULT_WORDS = {"driver": "Driver {}", "car": "car {}", "plate": "car {}", "vehicle": "{}", "trip": "{}", "eta": "arriving in {}",

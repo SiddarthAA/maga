@@ -705,6 +705,18 @@ async def cancel_task(tid: str):  # async: it touches the loop (futures, tasks, 
     return _task(t)
 
 
+@app.post("/v1/tasks/{tid}/cancel_ride")
+async def cancel_ride(tid: str):
+    """A booked ride: brain cancels it on her phone (Cancel ride -> reason -> Confirm); ends ride_cancelled, or stays booked."""
+    must(tasks.get(tid), "task")
+    t = tasks.cancel_ride(app.state.v, tid)
+    if t is None:
+        raise HTTPException(409, "this ride isn't booked")
+    if t.get("offline"):
+        raise HTTPException(409, "her phone isn't connected to Maga right now")
+    return _task(t)
+
+
 @app.get("/v1/tasks/{tid}/screen")
 def task_screen(tid: str):
     must(tasks.get(tid), "task")  # 404 only for an unknown task
