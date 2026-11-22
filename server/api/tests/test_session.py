@@ -1,4 +1,5 @@
 import asyncio
+import time
 import json
 
 from api import stubs
@@ -525,3 +526,32 @@ def test_vehicle_words_dont_swallow_yes():
     said = "yes, go ahead हाँ"
     assert not VEHICLE.search(said) and YES.search(said) and not NO.search(said)
     assert VEHICLE.search("auto नहीं, cab.") and VEHICLE.search("uber go कर दो")
+
+
+def test_stt_gets_her_places_and_the_listen(client, monkeypatch):
+    """voice 4e66a82: keyterms include saved places; stt.stream gets listen() -> (listen id, is a Maga-asked window)."""
+    got = {}
+
+    async def stream(self, audio, lang, session="", keyterms=None, listen=None):
+        got.update(keyterms=keyterms, listen=listen)
+        async for _ in audio:
+            got["now"] = listen()
+            break
+        if False:
+            yield
+    monkeypatch.setattr(stubs.StubSTT, "stream", stream)
+    client.post("/v1/tenants/maga/users/amma/profile/places", json={"name": "Temple", "aliases": ["मंदिर", "पेद्दम्मा मंदिर"]})
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "listen", "id": "L9"})
+        frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
+        ws.send_bytes(PCM)
+        for _ in range(100):
+            if "now" in got:
+                break
+            time.sleep(0.02)
+    terms = got["keyterms"]
+    assert terms[:4] == ["Maga", "Hey Maga", "Hi Maga", "मगा"] and "मंदिर" in terms and "पेद्दम्मा मंदिर" in terms
+    assert terms.index("Ravi") < terms.index("Temple") and len(terms) <= 50
+    assert got["now"] == ("L9", False)

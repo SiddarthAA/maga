@@ -469,7 +469,9 @@ class Session:
 
     async def listen(self):
         # voice logs stt_first_partial / endpoint / stt_final itself; we pass it the session id and name hints
-        kw = accepted(self.v.stt.stream, session=self.id, keyterms=self.keyterms())
+        # listen: voice asks which listen it's hearing (id, and whether it's a Maga-asked window) - voice 4e66a82
+        kw = accepted(self.v.stt.stream, session=self.id, keyterms=self.keyterms(),
+                      listen=lambda: (self.listen_ids.get(self.listen_seq), self.window is not None))
         while True:
             partial = False
             try:
@@ -698,8 +700,10 @@ class Session:
         terms = [name, f"Hey {name}", f"Hi {name}", *NAME_SCRIPT.get(name, [])]
         for p in store.rows("select name, aliases from people where tenant=? and user=?", self.tenant, self.user):
             terms += [p["name"], *p["aliases"]]
+        for pl in store.rows("select data from profile where tenant=? and user=? and kind='place'", self.tenant, self.user):
+            terms += [pl["data"].get("name", ""), *(pl["data"].get("aliases") or [])]  # her saved places: 'मंदिर', 'शरत सिटी'
         terms += [r["title"] for r in store.rows("select title from routines where tenant=? and user=?", self.tenant, self.user)]
-        return list(dict.fromkeys(terms))[:50]
+        return list(dict.fromkeys(t for t in terms if t))[:50]
 
     async def ack_later(self):
         """An instant 'haan maa' (voice's cached clip) when the real reply is slow to start."""
