@@ -80,7 +80,7 @@ object Tools {
                 if (query.isBlank()) return fail("no destination")
                 if (!android.location.Geocoder.isPresent()) return fail("no geocoder on this phone")
                 Thread {
-                    val found = runCatching { geocode(query) }.onFailure { Log.w("Maga", "geocode failed", it) }.getOrNull()
+                    val found = runCatching { geocode(query, args.optBoolean("accept")) }.onFailure { Log.w("Maga", "geocode failed", it) }.getOrNull()
                     Handler(Looper.getMainLooper()).post {
                         val (a, used) = found ?: return@post Maga.toolResult(id, false, JSONObject()
                             .put("error", if (candidate != null) "no good match" else "no match").apply { candidate?.let { put("candidate", it) } })
@@ -238,7 +238,7 @@ object Tools {
     /** The first address Geocoder offered, even if it didn't match well (sent back as `candidate`). */
     @Volatile private var candidate: String? = null
 
-    private fun geocode(q: String): Pair<android.location.Address, String>? {
+    private fun geocode(q: String, accept: Boolean = false): Pair<android.location.Address, String>? {
         candidate = null
         val deadline = System.currentTimeMillis() + 5000
         fun left() = (deadline - System.currentTimeMillis()).coerceAtLeast(0)
@@ -260,7 +260,9 @@ object Tools {
             else if (box != null) g.getFromLocationName(query, 5, box[0], box[1], box[2], box[3]) else g.getFromLocationName(query, 5)
         }.getOrNull()?.let { list ->
             if (candidate == null) candidate = list.firstOrNull()?.getAddressLine(0)
-            list.firstOrNull { goodMatch(q, it.featureName.orEmpty() + " " + (0..it.maxAddressLineIndex).joinToString(" ") { i -> it.getAddressLine(i) }) }
+            // accept: she already said yes to this place (the candidate), so take Geocoder's answer as is
+            if (accept) list.firstOrNull()
+            else list.firstOrNull { goodMatch(q, it.featureName.orEmpty() + " " + (0..it.maxAddressLineIndex).joinToString(" ") { i -> it.getAddressLine(i) }) }
         }
         @Suppress("DEPRECATION")
         fun reverse(lat: Double, lng: Double): android.location.Address? = runCatching {
