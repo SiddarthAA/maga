@@ -581,8 +581,9 @@ async def nudge_now(tenant: str, user: str, routine: str = ""):
 def list_doses(tenant: str, user: str, since: float = 0):
     """Family view: [{medication, status: taken|missed, ts, slot}], oldest first; poll with ?since=<epoch s>."""
     get_user(tenant, user)
-    return store.rows("select medication, status, ts, slot from doses where tenant=? and user=? and ts>? order by ts",
-                      tenant, user, since)
+    rows = store.rows("select medication, status, ts, slot, via, late from doses where tenant=? and user=? and ts>? "
+                      "and superseded=0 order by ts", tenant, user, since)  # a late 'taken' replaces its 'missed'
+    return [r | {"late": bool(r["late"])} for r in rows]
 
 
 @app.post("/v1/tenants/{tenant}/summary-now")

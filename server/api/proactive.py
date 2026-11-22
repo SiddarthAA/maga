@@ -55,15 +55,46 @@ class Reminder:
         spawn(self.dose_event("taken", via))
 
     async def dose_event(self, status: str, via: str = ""):
-        store.insert("doses", tenant=self.tenant, user=self.user, medication=self.med["name"], status=status,
-                     slot=self.slot, ts=time.time())
-        store.log_activity(self.tenant, self.user, f"dose_{status}", f"{self.label} ({self.slot}){' via ' + via if via else ''}")
-        try:
-            await self.v.engine.write(self.tenant, self.user, f"{self.user} {'took' if status == 'taken' else 'missed'} "
-                                      f"{self.label} ({self.slot} dose) at {time.strftime('%H:%M')}.", "dose_event",
-                                      {"medication": self.med["name"], "status": status, "ts": time.time(), "slot": self.slot})
-        except Exception:
-            log.exception("dose_event write failed")
+        await record_dose(self.v, self.tenant, self.user, self.med, self.slot, status, via)
+
+
+async def record_dose(v, tenant: str, user: str, med: dict, slot_: str, status: str, via: str = "") -> bool:
+    """The one place a dose lands: the doses row (the son's Today), activity, and the engine's dose_event.
+    A 'taken' after a 'missed' for the same medicine and slot (within 18 h) supersedes it and is marked late.
+    A second 'taken' for the same medicine and slot within 10 min is the same dose, logged once. Returns False then."""
+    now, name = time.time(), med.get("name") or "medicine"
+    label = f"{name} {med.get('dose', '')}".strip()
+    if status == "taken" and store.one("select id from doses where tenant=? and user=? and medication=? and slot=? and "
+                                       "status='taken' and ts>?", tenant, user, name, slot_, now - 600):
+        return False
+    late = 0
+    if status == "taken":
+        missed = store.one("select id from doses where tenant=? and user=? and medication=? and slot=? and status='missed' "
+                           "and superseded=0 and ts>? order by ts desc limit 1", tenant, user, name, slot_, now - 18 * 3600)
+        if missed:
+            store.update("doses", {"id": missed["id"]}, superseded=1)
+            late = 1
+    store.insert("doses", tenant=tenant, user=user, medication=name, status=status, slot=slot_, ts=now, via=via, late=late)
+    store.log_activity(tenant, user, f"dose_{status}", f"{label} ({slot_}){' late' if late else ''}{' via ' + via if via else ''}")
+    try:
+        await v.engine.write(tenant, user, f"{user} {'took' if status == 'taken' else 'missed'} {label} ({slot_} dose)"
+                             f"{' late' if late else ''} at {time.strftime('%H:%M')}.", "dose_event",
+                             {"medication": name, "status": status, "ts": now, "slot": slot_, "via": via, "late": bool(late)})
+    except Exception:
+        log.exception("dose_event write failed")
+    return True
+
+
+def due_med(tenant: str, user: str, name: str = "") -> tuple[dict | None, str]:
+    """(medication data, slot) for a dose she reports: the named medicine, else the one due nearest now."""
+    meds = [m["data"] for m in store.rows("select data from profile where tenant=? and user=? and kind='medication'", tenant, user)]
+    if name:
+        meds = [m for m in meds if name.lower() in m["name"].lower() or m["name"].lower() in name.lower()] or meds
+    now = time.localtime()
+    mins = now.tm_hour * 60 + now.tm_min
+    best = min(((abs(int(t[:2]) * 60 + int(t[3:]) - mins), m, t) for m in meds for t in (m.get("times") or ["12:00"])),
+               default=None, key=lambda x: x[0])
+    return (best[1], slot(best[2])[0]) if best else (None, slot(time.strftime("%H:%M"))[0])
 
 
 def lines(user: dict, settings: dict, r: Reminder) -> tuple[str, str, str]:
@@ -84,7 +115,7 @@ async def nudge(r: Reminder, second: bool):
         s.sit.note(f"reminded her to take {r.label} ({r.slot})")
         try:
             if await s.remind(again if second else first, question, kind="reminder", medication=r.label, user=r.user):
-                r.take("confirm")
+                r.take(s.confirm_via or "card")
                 await s.announce(s.fixed("dose_noted", "बहुत अच्छा, मैंने लिख लिया है।"))  # F10: say it's noted
         except Exception:
             log.exception("reminder speech failed")

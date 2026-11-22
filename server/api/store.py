@@ -35,7 +35,8 @@ create table if not exists tasks(
   error text, created real not null, updated real not null);
 create table if not exists doses(
   id integer primary key, tenant text not null, user text not null, medication text not null,
-  status text not null check(status in ('taken','missed')), slot text not null default '', ts real not null);
+  status text not null check(status in ('taken','missed')), slot text not null default '', ts real not null,
+  via text not null default '', late integer not null default 0, superseded integer not null default 0);
 create table if not exists households(tenant text not null, id text not null, name text not null default '',
   primary key(tenant, id));
 create table if not exists profile(
@@ -213,6 +214,11 @@ def init() -> list[tuple[str, int]]:
             c.execute("alter table users add column household text not null default 'home'")
         if "aliases" not in cols:
             c.execute("alter table users add column aliases text not null default '[]'")
+        dcols = [r[1] for r in c.execute("pragma table_info(doses)")]
+        for col, ddl in (("via", "text not null default ''"), ("late", "integer not null default 0"),
+                         ("superseded", "integer not null default 0")):
+            if col not in dcols:  # DBs from before Pixel r2
+                c.execute(f"alter table doses add column {col} {ddl}")
     local = PATH.parent / "seed.local.json"
     raw = local.read_bytes() if local.exists() else b""
     src = f"local:{hashlib.sha1(raw).hexdigest()[:12]}" if raw else "fake"

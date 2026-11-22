@@ -258,6 +258,8 @@ class Session:
         self.last_screen: dict = {}           # the latest screen the app pushed (auto mode)
         self.proactive = False                # turn_task is Maga's own ask (a reminder or nudge), not her turn
         self.proactive_from: float | None = None
+        self.confirm_via = ""                 # how she answered the last proactive card: card | overlay | voice
+        self.home_lang = self.lang if self.lang != "auto" else "hi-IN"  # her profile language: Maga's own lines
         self.sit = SITUATIONS.setdefault((tenant, user), Situation())
         self.said = ""                        # Maga's words this turn (for the situation)
         self.play_end = 0.0                   # when the app will finish playing the audio sent so far (perf_counter)
@@ -487,6 +489,7 @@ class Session:
             if text:
                 await self.say(text)
             r = await self.tool(ToolCall(f"rem-{uuid.uuid4().hex[:8]}", "confirm", {"question": question, **card}))
+            self.confirm_via = r.data.get("via") or ("card" if r.ok else "")  # card | overlay | voice
             return r.data.get("confirmed") if r.ok else None
         self.turn_task = asyncio.create_task(go())
         self.proactive = True
@@ -498,8 +501,10 @@ class Session:
         return t.result() if t.done() and not t.cancelled() and not t.exception() else None
 
     def proactive_start(self):
-        """Speech Maga starts on her own: log its latency as 'proactive', never as a turn's ttfa."""
+        """Speech Maga starts on her own: in her profile language (one English sentence from her must not switch
+        reminders to English), and its latency logged as 'proactive', never as a turn's ttfa."""
         self.ttfa_from, self.proactive_from = None, perf_counter()
+        self.speak_lang = self.home_lang
 
     def drop_proactive(self):
         """Close a proactive card that's still waiting (the reminder ended another way)."""
@@ -532,6 +537,7 @@ class Session:
         """A task the son asked for (brain.run_task): spoken and acted in her session like a turn, never over one."""
         if self.turn_task and not self.turn_task.done():
             await asyncio.wait({self.turn_task})
+        self.proactive_start()
         self.turn_task = asyncio.create_task(self.reply(stream))
         try:
             await self.turn_task
@@ -556,6 +562,7 @@ class Session:
 
     async def onboard(self, step: str):
         """Voice-guided onboarding: say the line for this permission step (brain.fixed_lines 'onboard_<step>')."""
+        self.proactive_start()
         try:
             from brain import fixed_lines
             key = ONBOARD_LINE.get(step, step)  # the app's step names -> brain's onboard_* lines
@@ -570,6 +577,19 @@ class Session:
         self.turn_task = asyncio.create_task(self.say(text))
         await asyncio.wait({self.turn_task})
         await self.go_idle()
+
+    async def dose(self, a: dict) -> dict:
+        """remember{kind:'dose_event', taken, medication?}: an open reminder for it is taken (one write), else a dose row."""
+        from . import proactive
+        name, taken = str(a.get("medication") or ""), a.get("taken", True) is not False
+        for rem in REMINDERS.get((self.tenant, self.user), []):
+            if taken and (not name or name.lower() in rem.med["name"].lower() or rem.med["name"].lower() in name.lower()):
+                rem.take("voice")
+                return {"medication": rem.med["name"], "status": "taken", "slot": rem.slot, "reminder": True}
+        med, slot_ = proactive.due_med(self.tenant, self.user, name)
+        med = med or {"name": name or "medicine"}
+        logged = await proactive.record_dose(self.v, self.tenant, self.user, med, slot_, "taken" if taken else "missed", "voice")
+        return {"medication": med["name"], "status": "taken" if taken else "missed", "slot": slot_, "logged": logged}
 
     def busy(self) -> bool:
         return bool(self.turn_task and not self.turn_task.done()) or bool(self.pending)
@@ -807,6 +827,8 @@ class Session:
                 return ToolResult(call.id, True, {"already_alerted": True})
             sev = a.get("severity") if a.get("severity") in ("info", "attention", "critical") else "attention"
             return ToolResult(call.id, True, {"alert_id": (await self.alert(sev, a.get("summary", "")))["id"]})
+        if call.name == "remember" and a.get("kind") == "dose_event":  # she took (or missed) a medicine: the son's Today
+            return ToolResult(call.id, True, await self.dose(a))
         if call.name == "remember":
             await self.v.engine.write(self.tenant, self.user, a.get("fact", ""), "fact", {"session": self.id})
             return ToolResult(call.id, True)

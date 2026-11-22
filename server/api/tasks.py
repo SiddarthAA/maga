@@ -174,7 +174,7 @@ async def run(v, s, tid: str):
             update(tid, state="running" if ok else "declined")
             return ok
 
-        turn = Turn(tenant=t["tenant"], user=t["user"], session=s.id, text=t["request"], lang=s.speak_lang,
+        turn = Turn(tenant=t["tenant"], user=t["user"], session=s.id, text=t["request"], lang=s.home_lang,
                     ts=time.time(), native="", speaker=s.voice)
         update(tid, state="running")
         await s.family_task(f(turn, task, lambda text: step(tid, text), ask_family))
