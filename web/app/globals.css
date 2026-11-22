@@ -132,7 +132,7 @@
 
 @layer base {
   * { @apply border-border outline-ring/50; }
-  html { -webkit-text-size-adjust: 100%; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding-bottom: 120px; } /* focus and in-page jumps stop above the chat bar */
   body { @apply bg-background text-foreground; font-size: 15px; line-height: 1.6; font-feature-settings: "cv11", "ss01"; }
   h1, h2, h3 { text-wrap: balance; }
 }

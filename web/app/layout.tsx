@@ -30,7 +30,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <SidebarInset className="bg-background transition-[padding] duration-200 min-[1200px]:pr-[var(--chat-w,0px)]">
                 <Suspense><TopBar /></Suspense>
                 <ApprovalBanner />
-                <div className="mx-auto w-full max-w-[1120px] px-4 pb-32 pt-2 sm:px-8">{children}</div>
+                <div className="mx-auto w-full max-w-[1120px] px-4 pb-36 pt-2 sm:px-8">{children}</div>
                 <ChatDock />
               </SidebarInset>
             </SidebarProvider>
