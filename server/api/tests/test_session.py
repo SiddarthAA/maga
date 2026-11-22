@@ -378,10 +378,10 @@ def test_confirm_done_on_timeout_and_when_a_new_turn_replaces_it(client, monkeyp
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
         speak(ws)
         cid = frames(ws, lambda k, m: k == "confirm")[-1][1]["id"]
-        monkeypatch.setattr(stubs.StubSTT, "english", "what time is it")  # she says something else: a new turn
+        monkeypatch.setattr(stubs.StubSTT, "english", "what time is it")  # other words at a brain card: brain gets them
         speak(ws)
         done_ = frames(ws, lambda k, m: k == "confirm_done")[-1][1]
-        assert done_ == {"type": "confirm_done", "id": cid, "confirmed": False}
+        assert done_ == {"type": "confirm_done", "id": cid, "confirmed": None}
 
 
 def test_keyterms_say_maga_whatever_the_tenant_is_called(client):
@@ -453,3 +453,45 @@ def test_a_silent_listen_still_ends_with_idle(client, monkeypatch):
         assert frames(ws, lambda k, m: k == "state")[-1][1] == {"type": "state", "status": "listening", "listen": "L7"}
         speak(ws, 10)
         assert frames(ws, idle)[-1][1] == {"type": "state", "status": "idle", "listen": "L7"}
+
+
+def test_home_button_is_a_text_turn(client, monkeypatch):
+    seen = {}
+
+    async def respond(self, turn, context, mode, verdict):
+        seen.update(text=turn.text, native=turn.native, lang=turn.lang)
+        yield "भजन लगा रहा हूँ।"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "text", "text": "भजन लगा दो", "lang": "hi-IN"})
+        out = frames(ws, done)
+        out += frames(ws, idle)
+    kinds = [k if k != "state" else f"state:{m['status']}" for k, m in out]
+    assert kinds.index("transcript") < kinds.index("state:thinking") < kinds.index("say") < kinds.index("audio_start")
+    assert [m for k, m in out if k == "transcript"] == [{"type": "transcript", "text": "भजन लगा दो", "final": True}]
+    assert seen == {"text": "भजन लगा दो", "native": "भजन लगा दो", "lang": "hi-IN"}
+
+
+def test_other_words_at_the_book_card_reach_the_brain(client, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(stubs.StubSTT, "native", "कितना लगेगा?")
+    monkeypatch.setattr(stubs.StubSTT, "english", "How much will it cost?")
+
+    async def respond(self, turn, context, mode, verdict):
+        yield stubs.ToolCall(id="book1", name="confirm", args={"question": "Uber Auto बुक कर दूँ?"})
+        seen["r"] = self.results.pop("book1")
+        yield "लगभग 142 रुपये।"
+    monkeypatch.setattr(stubs.StubBrain, "respond", respond)
+    with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
+        ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
+        frames(ws, idle)
+        ws.send_json({"type": "text", "text": "गाड़ी बुला दो", "lang": "hi-IN"})
+        frames(ws, lambda k, m: k == "confirm")
+        speak(ws)  # at the card she asks the fare instead of yes/no
+        out = frames(ws, lambda k, m: k == "say" and "142" in m["text"])
+        out += frames(ws, idle)
+    assert seen["r"].data == {"confirmed": None, "heard": "कितना लगेगा?", "english": "How much will it cost?", "via": "voice"}
+    assert {"type": "confirm_done", "id": "book1", "confirmed": None} in [m for k, m in out]
+    assert [k for k, m in out].count("state") and "thinking" not in [m.get("status") for k, m in out if k == "state"]  # no new turn

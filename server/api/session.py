@@ -20,7 +20,7 @@ from time import perf_counter
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from core.contracts import ContextItem, ContextPack, ToolCall, ToolResult, Turn, Verdict
+from core.contracts import ContextItem, ContextPack, ToolCall, ToolResult, Transcript, Turn, Verdict
 from core.latency import mark, timed
 
 from . import store
@@ -445,6 +445,8 @@ class Session:
                         fut.set_result(ToolResult(cid, ev == "tapped", {"tapped": ev == "tapped", "event": ev}))
         elif t == "notification":
             self.spawn(self.on_notification(msg))
+        elif t == "text":  # a home button: her turn, typed for her
+            self.spawn(self.text_turn(msg))
         elif t == "onboard":
             self.spawn(self.onboard(str(msg.get("step", ""))))
         elif t == "foreground":
@@ -484,26 +486,46 @@ class Session:
                     self.ttfa_from = min(t for t in (self.last_voice, self.eos_at, perf_counter()) if t)
                     self.eos_at = self.last_voice = None
                     partial = False
-                    await self.send(type="transcript", text=tr.text, final=True)
-                    self.mic_open = False  # her turn is over; the mic reopens only on a tap or a question from Maga
-                    if self.window:
-                        self.window.cancel()
-                    if tr.lang in ("hi-IN", "en-IN"):  # DECISIONS #39: answer in the language she just used
-                        self.speak_lang = tr.lang
-                    took = TOOK.search(f"{tr.english or ''} {tr.text}".lower())
-                    card_up = any(n == "confirm" and not f.done() for n, f in self.pending.values())
-                    for rem in REMINDERS.get((self.tenant, self.user), []) if took and not card_up else []:
-                        rem.take("voice")  # 'मैंने दवाई ले ली' later on; with the card up, the card's answer takes it
-                    if self.answer_confirm(tr):
-                        continue
-                    if self.turn_task and not self.turn_task.done():
-                        self.turn_task.cancel()  # she spoke again: the new utterance wins
-                    self.turn_task, self.proactive = asyncio.create_task(self.turn(tr)), False
+                    await self.on_final(tr)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("stt stream failed; restarting")
                 await asyncio.sleep(2)
+
+    async def on_final(self, tr):
+        """Her words, final (from STT, or a home button as a text turn): caption, then answer, a card, or a new turn."""
+        await self.send(type="transcript", text=tr.text, final=True)
+        self.mic_open = False  # her turn is over; the mic reopens only on a tap or a question from Maga
+        if self.window:
+            self.window.cancel()
+        if tr.lang in ("hi-IN", "en-IN"):  # DECISIONS #39: answer in the language she just used
+            self.speak_lang = tr.lang
+        took = TOOK.search(f"{tr.english or ''} {tr.text}".lower())
+        card_up = any(n == "confirm" and not f.done() for n, f in self.pending.values())
+        for rem in REMINDERS.get((self.tenant, self.user), []) if took and not card_up else []:
+            rem.take("voice")  # 'मैंने दवाई ले ली' later on; with the card up, the card's answer takes it
+        if self.answer_confirm(tr):
+            return
+        if self.turn_task and not self.turn_task.done():
+            self.turn_task.cancel()  # she spoke again: the new utterance wins
+        self.turn_task, self.proactive = asyncio.create_task(self.turn(tr)), False
+
+    async def text_turn(self, msg: dict):
+        """A home button ('भजन लगा दो'): exactly a final transcript of her turn. English pivot via the cached translator."""
+        text, lang = str(msg.get("text") or "").strip()[:500], msg.get("lang") or self.speak_lang
+        if not text:
+            return
+        english = None
+        if self.v.real.get("brain") and re.search(r"[\u0900-\u097F]", text):
+            from . import family
+            try:
+                english = (await asyncio.wait_for(family.translate([text]), 3))[0]
+            except Exception:
+                english = None
+            english = None if english == text else english
+        self.ttfa_from = perf_counter()
+        await self.on_final(Transcript(text=text, final=True, lang=lang, english=english))
 
     def start(self, m: dict):
         self.mode = m.get("mode", self.mode)
@@ -652,8 +674,15 @@ class Session:
         pending = [(cid, fut) for cid, (name, fut) in self.pending.items() if name == "confirm" and not fut.done()]
         said = f"{tr.english or ''} {tr.text}".lower()
         yes = False if NO.search(said) else True if YES.search(said) else None
-        if not pending or yes is None:
+        if not pending:
             return False
+        if yes is None:
+            if self.proactive:
+                return False  # a reminder/nudge card: her other words are a new turn, as before
+            for cid, fut in pending:  # 'कितना लगेगा?' at the Book card: brain answers right there (brain 10fab07)
+                fut.set_result(ToolResult(cid, True, {"confirmed": None, "heard": tr.text, "english": tr.english or tr.text,
+                                                      "via": "voice"}))
+            return True
         for cid, fut in pending:
             fut.set_result(ToolResult(cid, True, {"confirmed": yes, "via": "voice"}))
         return True
@@ -877,7 +906,8 @@ class Session:
                 if call.name == "confirm":  # answered any way but a tap on its card: tell the app to close the card
                     r = fut.result() if fut.done() and not fut.cancelled() else None
                     if r is None or r.data.get("via") == "voice" or r.data.get("error") == "replaced":
-                        self.spawn(self.send(type="confirm_done", id=call.id, confirmed=bool(r and r.data.get("confirmed"))))
+                        self.spawn(self.send(type="confirm_done", id=call.id,
+                                             confirmed=None if r and "heard" in r.data else bool(r and r.data.get("confirmed"))))
         if call.name == "alert_family":
             if self.alerted:
                 return ToolResult(call.id, True, {"already_alerted": True})
