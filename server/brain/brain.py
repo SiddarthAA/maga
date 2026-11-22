@@ -68,6 +68,14 @@ def drop_on_screen(s: dict, drop: str) -> bool:
     return any(w in labels for w in want)
 
 
+def short_place(address: str) -> str:
+    """'Phoenix Marketcity, Whitefield Main Road, Mahadevapura, Bengaluru, Karnataka 560048' -> 'Phoenix Marketcity, Mahadevapura'."""
+    # ponytail: name + the last area-looking part; a geocoder field for the locality would be exact
+    parts = [x.strip() for x in address.split(",") if x.strip() and not re.search(
+        r"\d{3}|\b(india|karnataka|bengaluru|bangalore|road|rd|street|main|cross)\b", x, re.I)]
+    return ", ".join(parts[:1] + parts[-1:]) if len(parts) > 1 else (parts[0] if parts else "")
+
+
 def row_name(label: str) -> str:
     return re.split(r"₹|\d+\s*min|/", re.sub(r"^\s*selected\s*,?\s*", "", label, flags=re.I).split(",")[0])[0].strip().lower()
 
@@ -2015,7 +2023,7 @@ class LLMBrain:
         app_name = str(plan.get("app") or "Uber").capitalize()
         self._last_ride[(turn.tenant, turn.user)] = {"r": r, "ts": time.time()}  # for 'cab nahi auto' / 'कितना लगेगा?' next
         deeplink = plan.get("deeplink") if reopen else None
-        drop_set, ride_args = False, None
+        drop_set, ride_args, where = False, None, {"text": ""}
         if reopen:  # open_ride FIRST: the phone geocodes the drop and opens Uber on the product list with it set
             city = plan.get("city") or os.environ.get("MAGA_CITY", "")
             dq = re.sub(r"\s*\([^)]{1,40}\)\s*$", "", str(plan.get("drop") or place)).strip()
@@ -2026,7 +2034,19 @@ class LLMBrain:
             yield call
             res = await self._wait(call)
             drop_set = res.ok
+            if cand := str(res.data.get("candidate") or "").strip():  # a geocode without her words: say it back once
+                q = ToolCall(_id(), "confirm", {"question": lines["ride_candidate"].format(place=cand.split(",")[0].strip())})
+                yield q
+                if (a := await self._wait(q)).ok and a.data.get("confirmed"):
+                    if not res.ok:  # the phone held it back: open it now, as she agreed
+                        call = ToolCall(_id(), "open_ride", {**ride_args, "drop_query": cand, "accept": True})
+                        yield call
+                        res = await self._wait(call)
+                        drop_set = res.ok
+                else:  # not her place: the typing path with her words
+                    res, drop_set = ToolResult("", False), False
             if res.ok:
+                where["text"] = short_place(str(res.data.get("address") or ""))
                 await _call(on_step, f"Opened {app_name} with the drop set to {res.data.get('address') or dq}")
             else:  # nothing resolved: the screen-driving path (open the app FRESH so no old drop lingers, type the drop)
                 ride_args = None
@@ -2062,7 +2082,8 @@ class LLMBrain:
         if drop_set or not reopen:
             goal = (f"{app_name} is open on the ride options with the drop already set to {drop}. Pick {vehicle}, check its fare, "
                     f"then tap Choose/Book, then Confirm pickup, then Request (Maga asks her once before the first of these). "
-                    f"Don't retype the destination unless the screen asks for it.")
+                    f"Don't retype the destination unless the screen asks for it. If {app_name} shows its home ('Where to?') "
+                    f"instead, tap 'Where to?', type exactly '{drop}' and tap the matching row.")
         else:  # the typing path (Sid's demo): 'Where to?' -> type -> best suggestion -> vehicle -> fare -> stop
             goal = (f"Book {vehicle} on {app_name} to {drop}. 1) Tap 'Where to?' (or the destination box); if it already holds a "
                     f"different place, tap its Clear/× first. 2) Type exactly "
@@ -2070,8 +2091,12 @@ class LLMBrain:
                     f"(not a random nearby place). 4) If asked, confirm the pickup as her current location. 5) Pick {vehicle}. "
                     f"6) Stop before the final Book/Choose/Confirm tap. Plan steps: {steps_}.")
         out: dict = {}
-        async for x in self._auto(turn, goal, p, out, pkg, confirm_line={"fare": lines["ride_confirm"].replace("{vehicle}", vehicle),
-                                                                         "nofare": lines["ride_confirm_nofare"].replace("{vehicle}", vehicle)},
+        if where["text"] and lang_key(turn.lang) == "hi-IN":  # her place read back in Devanagari, like every Hindi line
+            where["text"] = hindi_names(deva(where["text"], p), {**names_hi(None, p), **self._dev_names})
+        at = "_at" if where["text"] else ""
+        async for x in self._auto(turn, goal, p, out, pkg, confirm_line={
+                "fare": lines[f"ride_confirm{at}"].replace("{vehicle}", vehicle).replace("{where}", where["text"]),
+                "nofare": lines[f"ride_confirm{at}_nofare"].replace("{vehicle}", vehicle).replace("{where}", where["text"])},
                                   label=f"book {family_name(p, turn)}'s ride to {place}", fare=fare,
                                   family_question=f"Book {vehicle} to {drop}{{fare}}?", prefer=f"{place_name} {drop}",
                                   ride_vehicle=vehicle, ride_place=str(place), ride_drop=f"{place_name} {drop}",
@@ -2154,7 +2179,7 @@ class LLMBrain:
             return
         last_tap, pre_digest, retried, deferred, last_call, agreed = None, None, False, False, None, None
         picked = ""  # the product row this run tapped (by name)
-        refusals, drop_reset, drop_ok = 0, False, drop_fresh or not ride_drop
+        refusals, drop_reset, drop_ok, nudges = 0, False, drop_fresh or not ride_drop, 0
         for step in range(1, AUTO_BUDGET + 1):
             if step > 1:  # after an action the next screen may still be loading
                 await self._quiet(turn.session)  # wait for Uber's sheet to stop animating (pushed frames), at most 1.5 s
@@ -2237,6 +2262,9 @@ class LLMBrain:
                 break
             wins = [(w.get("type"), w.get("title"), w.get("app"), bool(w.get("pip"))) for w in s.get("windows") or []]
             log.info("auto step=%d windows=%s", step, [f"{t}:{ti}" for t, ti, _, _ in wins] or [s.get("app")])
+            if ride_drop and str(s.get("app")) in scr.RIDE_PKGS and any(re.match(r"\s*where to\b", scr.label(n_), re.I) for n_ in s.get("nodes", [])) \
+                    and not product_rows(s):
+                drop_ok = False  # Uber on its home: no drop is set, whatever open_ride said; it latches again once hers is typed
             drop_ok = drop_ok or drop_on_screen(s, ride_drop)  # SAFETY (11:15): never a stale drop from the last run
             rows = product_rows(s) if ride_vehicle and str(s.get("app")) in scr.RIDE_PKGS else []
             if len(rows) < 2 and not any(re.match(r"\s*(choose|book)\b", str(n_.get("text") or ""), re.I) for n_ in s.get("nodes", [])):
@@ -2351,6 +2379,20 @@ class LLMBrain:
                 done.append("don't press back now: the search has text and suggestions; tap the matching suggestion")
                 prev = None
                 continue
+            if ride_vehicle and (a == "ask_user" or (a == "done" and not out.get("confirmed"))):
+                nudges += 1  # a ride drives the screen, confirms at a real Book/Choose, or stops plainly: never a free question
+                done.append(f"don't {a.replace('_', ' ')}: the ride isn't booked; drive the screen "
+                            f"(on 'Where to?': tap it, type '{ride_drop}', tap the matching row; then pick {ride_vehicle})")
+                self._trace(turn.session, {"step": step, "refused": a, "say": say})
+                if nudges < 3:
+                    prev = None
+                    continue
+                yield lines["auto_trouble"].format(app=app_label(s.get("app") or app))
+                await _call(on_step, f"Stopped: Maga couldn't reach {ride_vehicle} on {app_label(s.get('app') or app)}. Nothing was booked.")
+                out.update(ok=False, why="the ride screens didn't get to Book")
+                return
+            if ride_vehicle and a == "done":
+                say = ""  # booked: the readback (plate, ETA) is _ride's, never the model's words
             if a in ("done", "ask_user") or not a:
                 if say:
                     yield say

@@ -1876,3 +1876,36 @@ def test_a_stale_drop_is_never_booked(monkeypatch):
     from brain import brain as B_
     assert B_.drop_on_screen({**GO_ONLY, "nodes": GO_ONLY["nodes"] + [{"id": 9, "text": "ISKCON Temple, Rajajinagar"}]}, "Temple ISKCON Temple, Rajajinagar")
     assert not B_.drop_on_screen(GO_ONLY, "Temple ISKCON Temple, Rajajinagar")
+
+
+def test_ride_never_asks_free_questions_and_reads_the_place_back(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide({**TEMPLE, "vehicle_label": "Uber Auto"}, spoken=""))
+    home = {"app": "com.ubercab", "nodes": [{"id": 0, "text": "Where to?", "clickable": True}, {"id": 1, "text": "Rides"}]}
+
+    def fn(model, tools, force, msgs):  # the 11:20 trace: Uber's home, and the model asks her instead of driving
+        yield ToolCall("a", "act", {"action": "ask_user", "risk": "none", "say": "माँ, पहले मैं एक बार किराया देख लूँ?"})
+    scripted(monkeypatch, fn)
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
+              lambda c: ToolResult(c.id, True, home if c.name == "read_screen" else {}))
+    assert "माँ, पहले मैं एक बार किराया देख लूँ?" not in out and out[-1] == "माँ, उबर में दिक्कत आ रही है, मैंने कुछ बुक नहीं किया।", out
+    # a geocode without her words: said back once; 'नहीं' -> the typing path (Uber opened fresh)
+    cand = {"candidate": "Phoenix Marketcity, Whitefield Main Road, Mahadevapura, Bengaluru 560048"}
+    dev = lambda c: ToolResult(c.id, c.name != "open_ride", cand if c.name == "open_ride" else home if c.name == "read_screen" else
+                               {"confirmed": False} if c.name == "confirm" else {})
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON, dev)
+    qs = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"]
+    assert qs[0] == "माँ, मुझे 'Phoenix Marketcity' मिला, यही जगह है?", qs
+    assert next(x for x in out if isinstance(x, ToolCall) and x.name == "open_app").args["fresh"] is True
+    # 'हाँ' -> open_ride again with that place, accepted
+    dev = lambda c: ToolResult(c.id, c.name != "open_ride" or c.args.get("accept") is True,
+                               {**cand, "address": cand["candidate"]} if c.name == "open_ride" and c.args.get("accept") else
+                               cand if c.name == "open_ride" else CHOOSE_AUTO if c.name == "read_screen" else
+                               {"confirmed": False} if c.name == "confirm" else {})
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
+              lambda c: dev(c) if c.name != "confirm" or "मिला" not in c.args["question"] else ToolResult(c.id, True, {"confirmed": True}))
+    rides = [x.args for x in out if isinstance(x, ToolCall) and x.name == "open_ride"]
+    assert rides[1]["accept"] is True and rides[1]["drop_query"] == cand["candidate"], rides
+    # ok with a resolved address: the Book question names the place so she can catch a wrong one
+    book = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"][-1]
+    assert book == "माँ, Phoenix Marketcity, Mahadevapura के लिए उबर ऑटो लगभग ₹95, बुक कर दूँ?", book
