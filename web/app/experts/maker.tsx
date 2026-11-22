@@ -4,16 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookOpen, Check, Globe, LoaderCircle, PlayCircle, Plus, Sparkles, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
-import { api, useParents } from "@/lib/maga";
+import { api, TENANT, useParents } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { fromRow, ProofChart, type ExpertRow } from "./catalog";
 
 type Kind = "wikipedia" | "web" | "youtube";
 type Step = { step: string; detail?: unknown; ts: number };
 type Job = { state: "running" | "done" | "error"; steps: Step[]; expert?: ExpertRow; error?: string };
-type Draft = { title: string; goal: string; sources: string[]; may: string[]; never: string[]; users: string[] };
+type Draft = { name?: string; title: string; goal: string; sources: string[]; may: string[]; never: string[]; users: string[]; by: "maga" | "template" };
+/** POST /v1/experts/draft: the LLM's draft from one line and her profile. */
+type DraftSpec = { name?: string; title?: string; goal?: string; may?: string[]; never?: string[]; sources?: { title?: string; url?: string }[]; users?: string[] };
 
 /** What a pasted source is: a YouTube link, a Wikipedia link or title, or any other web page. */
 export function detect(raw: string): { kind: Kind; ref: string; label: string } | null {
@@ -50,7 +53,7 @@ function draftFrom(line: string, parents: { id: string; name: string; aliases: s
     title: cap(topic), sources, users,
     goal: `Help ${names} with ${topic.toLowerCase()}: what to do, how often, and when to stop and tell the family. Explain in plain words, in their language. Inform, never prescribe.`,
     may: [`Explain ${topic.toLowerCase()} simply, with a source for each answer`, "Suggest small, safe steps that fit a normal day", "Say when something means stop and call the family"],
-    never: ["Recommend medicines or doses", "Make a diagnosis", "Tell anyone to push through pain or ignore a symptom"],
+    never: ["Recommend medicines or doses", "Make a diagnosis", "Tell anyone to push through pain or ignore a symptom"], by: "template",
   };
 }
 
@@ -132,6 +135,7 @@ export function MakeExpert({ taken, onBuilt }: { taken: string[]; onBuilt: () =>
   const { parents } = useParents();
   const [line, setLine] = useState("");
   const [d, setD] = useState<Draft | null>(null);
+  const [drafting, setDrafting] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
   const [startError, setStartError] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -146,8 +150,9 @@ export function MakeExpert({ taken, onBuilt }: { taken: string[]; onBuilt: () =>
   const build = async () => {
     if (!d) return;
     setStartError(""); setJob(null);
-    let name = slug(d.title);
-    for (let i = 2; taken.includes(name); i++) name = `${slug(d.title)}-${i}`;
+    const base = slug(d.name || d.title);
+    let name = base;
+    for (let i = 2; taken.includes(name); i++) name = `${base}-${i}`;
     const spec = { name, title: d.title.trim(), goal: d.goal.trim(), sources: srcs.map(({ kind, ref }) => ({ kind, ref })),
       may_do: d.may.map((x) => x.trim()).filter(Boolean), never: d.never.map((x) => x.trim()).filter(Boolean), users: d.users };
     // fetch directly (not api()) so the backend's reason reaches the son when it refuses
@@ -168,6 +173,23 @@ export function MakeExpert({ taken, onBuilt }: { taken: string[]; onBuilt: () =>
     }, 1200);
   };
   const reset = () => { setJob(null); setD(null); setLine(""); };
+  /** Maga drafts the card from her profile; on an error or after 10 s, the template is the starting card. */
+  const draft = async () => {
+    if (!line.trim() || !parents) return;
+    const t = draftFrom(line, parents);
+    setDrafting(true);
+    const r = await Promise.race([
+      api<DraftSpec>("/v1/experts/draft", "POST", { line: line.trim(), tenant: TENANT, user: t.users[0] }),
+      new Promise<null>((ok) => setTimeout(() => ok(null), 10_000)),
+    ]);
+    const srcs = (r?.sources ?? []).map((x) => x.url || x.title || "").filter(Boolean);
+    const users = (r?.users ?? []).filter((u) => parents.some((p) => p.id === u));
+    setD(r?.title && r.goal ? {
+      name: r.name, title: r.title, goal: r.goal, sources: srcs.length ? srcs : t.sources,
+      may: r.may?.length ? r.may : t.may, never: r.never?.length ? r.never : t.never, users: users.length ? users : t.users, by: "maga",
+    } : t);
+    setDrafting(false);
+  };
   const stages = job && d ? stagesOf(job, srcs.length, d, forWhom) : [];
   const progress = stages.length ? (stages.filter((s) => s.state === "done").length / stages.length) * 100 : 0;
 
@@ -181,8 +203,17 @@ export function MakeExpert({ taken, onBuilt }: { taken: string[]; onBuilt: () =>
           {job && <ul className="mt-6 space-y-2" aria-label="Its sources">{srcs.map((s) => { const Icon = KIND_ICON[s.kind]; return <li key={s.ref} className="flex items-center gap-2 text-[13px] text-muted-foreground"><Icon className="size-4 shrink-0" aria-hidden /><span className="truncate">{s.kind === "web" ? s.ref.replace(/^https?:\/\/(www\.)?/, "") : s.ref}</span></li>; })}</ul>}
         </div>
         <div className="min-w-0">
-          {!d && (
-            <form className="flex flex-col gap-3 lg:mt-14" onSubmit={(e) => { e.preventDefault(); if (line.trim() && parents) setD(draftFrom(line, parents)); }}>
+          {drafting && (
+            <div className="lg:mt-14" aria-live="polite" aria-busy>
+              <p className="flex items-center gap-2 text-[15px] font-medium"><LoaderCircle className="size-4 text-primary motion-safe:animate-spin" aria-hidden />Maga is drafting&hellip;</p>
+              <div className="mt-4 space-y-3" aria-hidden>
+                <Skeleton className="h-11 w-full rounded-xl" /><Skeleton className="h-20 w-full rounded-xl" />
+                <div className="flex gap-3"><Skeleton className="h-11 flex-1 rounded-xl" /><Skeleton className="h-11 flex-1 rounded-xl" /></div>
+              </div>
+            </div>
+          )}
+          {!d && !drafting && (
+            <form className="flex flex-col gap-3 lg:mt-14" onSubmit={(e) => { e.preventDefault(); draft(); }}>
               <label className="field"><span>What should Maga learn?</span>
                 <input className="input h-12 text-[17px]" value={line} placeholder={`Knee pain exercises for ${first}`} onChange={(e) => setLine(e.target.value)} />
               </label>
@@ -193,8 +224,8 @@ export function MakeExpert({ taken, onBuilt }: { taken: string[]; onBuilt: () =>
             </form>
           )}
           {d && !job && (
-            <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); if (ready) build(); }}>
-              <p className="text-[13px] text-muted-foreground">Here&apos;s a first draft. Change anything, then build it.</p>
+            <form className="max-w-[920px] space-y-6" onSubmit={(e) => { e.preventDefault(); if (ready) build(); }}>
+              <p className="text-[13px] text-muted-foreground">{d.by === "maga" ? `Maga drafted this from what it knows about ${forWhom || first}. Change anything, then build it.` : "Here's a starting card. Change anything, then build it."}</p>
               <label className="field"><span>Name</span><input className="input" value={d.title} onChange={(e) => set({ title: e.target.value })} /></label>
               <label className="field"><span>What it knows and does</span><textarea className="input py-3" rows={3} value={d.goal} onChange={(e) => set({ goal: e.target.value })} /></label>
               <fieldset>
