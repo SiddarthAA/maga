@@ -155,8 +155,9 @@ export function rowsOf(day: Day, traces: Trace[], him: string): Row[] {
   return rows.sort((a, b) => b.ts - a.ts);
 }
 
-export function ExpertTag({ name }: { name?: Row["expert"] }) {
+export function ExpertTag({ name, plain }: { name?: Row["expert"]; plain?: boolean }) {
   if (!name) return null;
+  if (plain) return <span className="rounded-full bg-background px-2 py-0.5 text-[12px] font-medium ring-1 ring-border">{EXPERT_TAG[name]}</span>; // inside another link
   return <Link href={`/experts/${name}`} onClick={(e) => e.stopPropagation()} className="rounded-full bg-secondary px-2 py-0.5 text-[12px] font-medium text-foreground ring-1 ring-border hover:shadow-[var(--glow)]">{EXPERT_TAG[name]}</Link>;
 }
 
