@@ -171,3 +171,8 @@ Every stage calls `mark(session, stage, ms, **extra)` or uses `with timed(sessio
 ```
 
 Standard stage names: `stt_first_partial`, `stt_final`, `endpoint`, `guard`, `context`, `llm_first_token`, `llm_done`, `tts_first_byte`, `ttfa` (end of her speech to the first audio byte), `tool:<name>`.
+
+## Son's app v2 data (context/design/web-v2.md, 2026-11-22)
+
+- `GET /v1/tenants/{t}/users/{u}/brief` → `{brief: str, nudges: [{text, why, action?: {label, kind: 'call'|'remind'|'ask', arg?}}], ts, source: 'llm'|'rules'}`. `brief` is 1-2 plain English sentences about her day so far, written by brain.llm (the summary model) ONLY from today's doses, alerts, episodes and tasks; `nudges` (0-2) come from the last 7 days, each with `why` = the evidence ('asked what Metformin is for on 21 and 22 Nov'). Cached per user for 5 min and dropped when a dose, alert, episode or task lands; on an LLM error or >6 s, a rules sentence ('Took 2 of 3 medicines; 1 scam stopped.') and no nudges. Never invents: if the logs are empty, `brief` = 'A quiet day so far.'
+- `POST /v1/translate {texts: [str], to: 'en'}` → `{texts: [str]}` in the same order. Hindi/Hinglish → plain English (brain.llm, fast model), cached in sqlite by sha1(text); text with no Devanagari comes back unchanged. Up to 40 texts per call.
