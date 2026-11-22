@@ -62,7 +62,16 @@ function Dock() {
     if (!open) return;
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     addEventListener("keydown", esc);
-    return () => removeEventListener("keydown", esc);
+    // on wide screens the page makes room (layout pads by --chat-w); below 1200 px the panel overlays
+    const wide = matchMedia("(min-width: 1200px)");
+    const room = () => document.documentElement.style.setProperty("--chat-w", wide.matches ? "420px" : "0px");
+    room();
+    wide.addEventListener("change", room);
+    return () => {
+      removeEventListener("keydown", esc);
+      wide.removeEventListener("change", room);
+      document.documentElement.style.setProperty("--chat-w", "0px");
+    };
   }, [open]);
 
   const say = (m: Omit<Msg, "id">) => setMsgs((l) => [...l, { id: uid(), ...m }]);
