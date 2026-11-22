@@ -1205,80 +1205,139 @@ class Engine:
         return n > 0
 
     def graph(self, tenant: str, user: str, max_nodes: int = 150, facts_per_node: int = 30) -> dict:
-        """The son's Memory graph (contracts: 'Son's app v3 data'): her entities across her own file and her
-        household's, merged by name, plus a centre node for her; edges from relations and her->entity; every live fact
-        id mapped to the nodes it mentions; and stats. Synchronous, reads only, a few ms."""
+        """The son's Memory graph (contracts: 'Son's app v3 data'). Read-only, a few ms.
+        Nodes are the things her profile DEFINES (people, doctors, medicines, places, conditions, routines from the
+        structured facts), labelled with their display name; every alias, script variant, name part or 'EUREPA 650'
+        style variant folds into its owner; address fragments and bare alias words never become nodes. Entities the
+        extraction found that match nothing are kept only if they're real (2+ live facts, not an alias or address
+        word). Dose events attach to their medicine; episodes/actions sit on the nodes they mention or on her."""
         hid, h = self.household_of(tenant, user)
         me = next((m for m in (h or {}).get("members", []) if m["user"] == user), {"user": user})
-        my_names = {" ".join(fold(x)) for x in (user, me.get("name") or "", *(me.get("aliases") or [])) if x}
+        norm = lambda x: " ".join(fold(str(x or "")))  # noqa: E731
+        my_names = {norm(x) for x in (user, me.get("name"), *(me.get("aliases") or [])) if x}
         center = "me"
-        nodes: dict[str, dict] = {center: {"id": center, "label": me.get("name") or user, "kind": "self",
-                                           "scope": "personal", "facts": []}}
-        edges, fact_nodes, live = [], {}, []
-        rel_of: dict[str, str] = {}
-        day0 = _local(time.time()).date()
+        files = []
         for owner, scope in self._files(tenant, user):
             ns = self.ns(tenant, owner)
             with ns.lock:
-                rows = ns.db.execute("select id, kind, text, observed, meta from fact where superseded_by is null "
-                                     "order by id desc").fetchall()
-                ents = ns.db.execute("select id, name, type from entity").fetchall()
-                mentions = ns.db.execute("select entity, fact from mention").fetchall()
-                rels = ns.db.execute("select src, rel, dst from edge").fetchall()
+                files.append((scope, ns.db.execute("select id, kind, text, observed, meta from fact where superseded_by"
+                                                   " is null order by id desc").fetchall(),
+                              ns.db.execute("select id, name, type from entity").fetchall(),
+                              ns.db.execute("select norm, entity from alias").fetchall(),
+                              ns.db.execute("select entity, fact from mention").fetchall(),
+                              ns.db.execute("select src, rel, dst from edge").fetchall()))
+        kind_of = {"person": "person", "doctor": "doctor", "medication": "medicine", "place": "place",
+                   "condition": "condition", "routine": "routine"}
+        nodes: dict[str, dict] = {center: {"id": center, "label": me.get("name") or user, "kind": "self",
+                                           "scope": "personal", "facts": []}}
+        alias_to: dict[str, str] = {k: center for k in my_names}
+        addr_words: set[str] = set()
+        rel_of: dict[str, str] = {}
+        # 1. defining facts -> canonical nodes; a name always beats someone else's alias ('Priya' the granddaughter
+        # is not 'Priya's house', even though the house lists 'priya' as an alias)
+        defining = [(scope, kind, json.loads(meta or "{}")) for scope, rows, *_ in files
+                    for fid, kind, text, observed, meta in rows if kind in kind_of]
+        for scope, kind, m in defining:
+            if (m.get("name") or m.get("title")) and norm(m.get("name") or m.get("title")) not in my_names:
+                alias_to.setdefault(norm(m.get("name") or m.get("title")), f"n:{norm(m.get('name') or m.get('title'))}")
+        for scope, kind, m in defining:
+            name = m.get("name") or m.get("title")
+            if not name or norm(name) in my_names:
+                continue
+            if True:
+                key = norm(name)
+                nid = alias_to[key]
+                n = nodes.setdefault(nid, {"id": nid, "label": str(name), "kind": kind_of[kind], "scope": scope,
+                                           "facts": []})
+                if scope == "household":
+                    n["scope"] = "household"
+                parts = [t for t in fold(str(name)) if len(t) > 2 and t not in STOP and t not in TITLES]
+                for a in (key, *(norm(x) for x in m.get("aliases") or []), *(parts if kind in ("person", "doctor") else [])):
+                    if a and a not in RELATION_WORDS:
+                        alias_to.setdefault(a, nid)
+                if kind == "place" and m.get("address"):
+                    addr_words |= set(fold(str(m["address"])))
+                if kind in ("person", "doctor") and m.get("relation") and m.get("by") in (None, user):
+                    rel_of.setdefault(nid, str(m["relation"]))
+        meds = [nid for nid, n in nodes.items() if n["kind"] == "medicine"]
+
+        def owner_of(names: set[str]) -> str | None:
+            for a in names:
+                if a in alias_to:
+                    return alias_to[a]
+            for a in names:  # "eurepa 650" vs "eurepa": a medicine name variant
+                for nid in meds:
+                    k = nid[2:]
+                    if a and (a.startswith(k + " ") or k.startswith(a + " ")):
+                        return nid
+            return None
+        # 2. map every entity to an owner node (or a kept extra node, or nothing)
+        edges, fact_nodes, live = [], {}, []
+        for scope, rows, ents, aliases, mentions, rels in files:
+            names_of = defaultdict(set)
+            for a, e in aliases:
+                names_of[e].add(a)
+            facts = {fid: (kind, text, observed, json.loads(meta or "{}")) for fid, kind, text, observed, meta in rows}
+            mentioned = defaultdict(set)
+            for e, f in mentions:
+                if f in facts:
+                    mentioned[e].add(f)
             node_of = {}
             for eid, name, typ in ents:
-                key = " ".join(fold(name)) or f"e{eid}"
-                nid = center if key in my_names else f"n:{key}"
+                key = norm(name)
+                nid = owner_of({key} | names_of[eid])
+                if nid is None and len(key) > 3 and key not in addr_words and key not in GRAPH_GENERIC \
+                        and len(mentioned[eid]) >= 2 and not set(key.split()) <= (addr_words | GRAPH_GENERIC):
+                    nid = f"n:{key}"
+                    k = {"medication": "medicine", "drug": "medicine", "location": "place"}.get(str(typ or ""), "thing")
+                    nodes.setdefault(nid, {"id": nid, "label": str(name), "kind": k, "scope": scope, "facts": []})
+                    alias_to.setdefault(key, nid)
+                    if k == "medicine":
+                        meds.append(nid)
                 node_of[eid] = nid
-                if nid not in nodes:
-                    nodes[nid] = {"id": nid, "label": name, "kind": typ or "", "scope": scope, "facts": []}
-                elif scope == "household":
-                    nodes[nid]["scope"] = "household"
-            facts = {fid: (kind, text, observed, json.loads(meta or "{}")) for fid, kind, text, observed, meta in rows}
-            for fid, (kind, text, observed, meta) in facts.items():
+            for fid, (kind, text, observed, m) in facts.items():
+                fid_s = f"{scope}:{fid}"
                 live.append((scope, fid, kind, text, observed))
-                fact_nodes[f"{scope}:{fid}"] = []
-            for eid, fid in mentions:
-                if fid in facts and eid in node_of:
-                    nid = node_of[eid]
-                    fid_s = f"{scope}:{fid}"
-                    if nid not in fact_nodes[fid_s]:
-                        fact_nodes[fid_s].append(nid)
-                    kind, text, _, meta = facts[fid]
-                    n = nodes[nid]
-                    if len(n["facts"]) < facts_per_node:
-                        n["facts"].append({"id": fid_s, "text": text, "kind": kind})
-                    k = {"medication": "medicine", "place": "place", "doctor": "doctor", "condition": "condition",
-                         "routine": "routine", "person": "person"}.get(kind)
-                    named = " ".join(fold(str(meta.get("name") or meta.get("title") or ""))) == nid[2:]
-                    if k and named:  # the fact that defines it ("Metformin 500 mg", "Dr. Sharma") says what it is
-                        n["kind"], n["_typed"] = k, True
-                    elif not n["kind"] and not n.get("_typed") and kind in ("medication", "dose_event", "place"):
-                        n["kind"] = "medicine" if kind != "place" else "place"
-                    if kind in ("person", "doctor") and meta.get("relation") and (meta.get("by") in (None, user)):
-                        rel_of.setdefault(nid, str(meta["relation"]))
+                fact_nodes[fid_s] = []
+            for e, f in mentions:
+                nid = node_of.get(e)
+                if f in facts and nid and nid not in fact_nodes[f"{scope}:{f}"]:
+                    fact_nodes[f"{scope}:{f}"].append(nid)
+            for fid, (kind, text, observed, m) in facts.items():  # the defining fact and dose events find their node
+                own = None
+                if kind in kind_of and (m.get("name") or m.get("title")):
+                    own = alias_to.get(norm(m.get("name") or m.get("title")))
+                elif kind == "dose_event" and m.get("medication"):
+                    own = owner_of({norm(m["medication"]), norm(fold(str(m["medication"]))[:1] and fold(str(m["medication"]))[0])})
+                fs = fact_nodes[f"{scope}:{fid}"]
+                if own and own not in fs:
+                    fs.insert(0, own)
             for a, rel, b in rels:
-                if a in node_of and b in node_of and node_of[a] != node_of[b]:
-                    edges.append({"src": node_of[a], "dst": node_of[b], "rel": str(rel or "related")})
+                na, nb = node_of.get(a), node_of.get(b)
+                if na and nb and na != nb:
+                    edges.append({"src": na, "dst": nb, "rel": str(rel or "related")})
+        # 3. facts on nodes (newest first, capped); a fact naming nothing sits on her node
+        text_of = {f"{sc}:{fid}": (kind, text) for sc, fid, kind, text, _ in live}
         for fid_s, nids in fact_nodes.items():
             if not nids:
-                fact_nodes[fid_s] = [center]  # a fact about her day with no named entity lights her node
-        for n in nodes.values():
-            n["kind"] = {"medication": "medicine", "drug": "medicine", "location": "place", "organization": "thing",
-                         "": "thing"}.get(n["kind"], n["kind"])
-            n.pop("_typed", None)
+                nids.append(center)
+            kind, text = text_of[fid_s]
+            for nid in nids:
+                n = nodes[nid]
+                if len(n["facts"]) < facts_per_node:
+                    n["facts"].append({"id": fid_s, "text": text, "kind": kind})
         keep = sorted((n for n in nodes.values() if n["id"] != center), key=lambda n: -len(n["facts"]))[:max_nodes - 1]
         kept = {center} | {n["id"] for n in keep}
         for n in keep:
-            if n["facts"]:
-                edges.append({"src": center, "dst": n["id"],
-                              "rel": rel_of.get(n["id"]) or {"medicine": "takes", "doctor": "sees", "place": "goes to",
-                                                             "condition": "has", "routine": "does"}.get(n["kind"], "knows")})
+            edges.append({"src": center, "dst": n["id"],
+                          "rel": rel_of.get(n["id"]) or {"medicine": "takes", "doctor": "sees", "place": "goes to",
+                                                         "condition": "has", "routine": "does"}.get(n["kind"], "knows")})
         seen = set()
         edges = [e for e in edges if e["src"] in kept and e["dst"] in kept
                  and (k := (e["src"], e["dst"], e["rel"])) not in seen and not seen.add(k)]
         fact_nodes = {f: [x for x in nids if x in kept] or [center] for f, nids in fact_nodes.items()}
         by_kind: dict[str, int] = defaultdict(int)
+        day0 = _local(time.time()).date()
         growth = {day0 - timedelta(days=i): 0 for i in range(6, -1, -1)}
         for scope, fid, kind, text, observed in live:
             by_kind[kind] += 1
@@ -1425,6 +1484,9 @@ REF_TYPES = {"youtube": _fset("video vidio youtube song gaana bhajan movie chali
              "link": _fset("link url website message लिंक"), "contact": _fset("call phone baat कॉल फ़ोन"),
              "maps": _fset("map maps place cab auto ride route rasta jagah जगह रास्ता कैब")}
 ACTION_LINE = re.compile(r"^Action: (.*?)( \(ok\))?(?: \| ref (\{.*\}))?\s*$", re.M)
+# words that are never a node on their own in the Memory graph (generic places/titles, alias fragments)
+GRAPH_GENERIC = _fset("""clinic hospital ghar home house ghr ghar temple mandir doctor dr daktar shop market park
+ road city bengaluru bangalore india घर डॉ डॉक्टर मंदिर अस्पताल क्लिनिक""")
 EMERGENCY_RE = re.compile(r"emergenc|faint|unconscious|collapse|chest pain|severity=critical|\bcritical\b|stroke|"
                           r"can't breathe|बेहोश|सीने में दर्द|गिर ग|साँस नहीं", re.I)
 EMERGENCY_KINDS = {"episode", "event", "action", "fact", "turn"}

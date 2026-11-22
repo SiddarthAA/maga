@@ -374,3 +374,24 @@ def test_memory_graph_for_the_sons_app(tmp_path):
     st = g["stats"]
     assert st["facts"] == len(live) and st["tokens"] > 0 and sum(st["by_kind"].values()) == st["facts"]
     assert st["household"] + st["personal"] == st["facts"] and len(st["growth"]) == 7 and st["growth"][-1]["n"] >= 4
+
+
+def test_memory_graph_folds_aliases_and_address_parts(tmp_path):
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    w = eng.write_sync
+    w("t", "amma", "", "place", {"id": "pl1", "name": "Priya's house", "address": "Koramangala 5th Block, Bengaluru",
+                                 "aliases": ["priya", "pinky", "घर"]})
+    w("t", "amma", "", "person", {"id": 1, "name": "Priya", "relation": "granddaughter"})
+    w("t", "amma", "", "medication", {"id": 2, "name": "EUREPA", "dose": "650 mg"})
+    for t_ in ("Amma took EUREPA 650 after lunch.", "EUREPA 650 is for fever."):
+        w("t", "amma", t_, "event", {"entities": ["EUREPA 650"]})
+    for t_ in ("Went to Koramangala market.", "Koramangala traffic was bad."):
+        w("t", "amma", t_, "event", {"entities": ["Koramangala", "घर"]})
+    w("t", "amma", "", "dose_event", {"medication": "EUREPA", "status": "taken"})
+    g = eng.graph("t", "amma")
+    labels = sorted(n["label"] for n in g["nodes"])
+    assert labels == ["EUREPA", "Priya", "Priya's house", "amma"], labels  # no 'EUREPA 650', 'घर', 'Koramangala'
+    eur = next(n for n in g["nodes"] if n["label"] == "EUREPA")
+    assert any(f["kind"] == "dose_event" for f in eur["facts"]) and len(eur["facts"]) >= 3
