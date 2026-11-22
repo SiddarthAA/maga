@@ -185,6 +185,9 @@ R_ROUTINE = _fset("routine schedule daily every usually habit roz rozana hamesha
 R_PLAY = _fset("play played playing video videos youtube song songs gaana bhajan bhajans music lagao chalao chala sunao वीडियो गाना भजन लगाओ चलाओ सुनाओ")
 R_TRAVEL = _fset("""go going goto uber ola cab taxi auto ride rapido directions route rasta map maps reach jana jaana chalna
  जाना रास्ता कैब ऑटो पहुँचना""")
+R_VEHICLE = _fset("""auto autos autorickshaw rickshaw cab cabs taxi uber ola rapido car gaadi gadi gaddi
+ ऑटो रिक्शा कैब टैक्सी गाड़ी गाडी कार""")
+R_GOING = _fset("jaana jana jaane chalo chalna pahunchao जाना जाने चलो चलना पहुँचाओ")  # "mandir jaana hai", "le chalo"
 R_AGAIN = _fset("again dobara dubara phirse wahi vahi same वही दोबारा दुबारा")
 R_THAT = _fset("vo voh wo woh that us उस वो वह")
 R_WALA = _fset("wala wali vala vali वाला वाली वाले")
@@ -220,6 +223,8 @@ def classify(toks: list[str], q: np.ndarray | None = None) -> str | None:
     if s & R_TOOK and not s - R_TOOK - R_TOOK_FILLER - STOP:  # "I already took it?", "ले ली"
         return "medicine"
     episodic = bool(s & (EPISODIC | T_JUST | T_YESTERDAY | T_TODAY | set(WEEKDAYS))) and not s & T_HABIT
+    if s & R_VEHICLE or (s & R_GOING and not s & R_MED):  # "call an auto", "गाड़ी बुला दो", "मंदिर जाना है, ऑटो बुला दो"
+        return "travel"  # a ride, even with 'call/bula': her places and recent rides, not a contact card
     if s & R_CALL and not episodic:
         return "call"
     if s & R_TRAVEL and not s & R_MED:  # "I want to go to Ramji City", "uber book karo": her saved places + past rides

@@ -395,3 +395,23 @@ def test_memory_graph_folds_aliases_and_address_parts(tmp_path):
     assert labels == ["EUREPA", "Priya", "Priya's house", "amma"], labels  # no 'EUREPA 650', 'घर', 'Koramangala'
     eur = next(n for n in g["nodes"] if n["label"] == "EUREPA")
     assert any(f["kind"] == "dose_event" for f in eur["facts"]) and len(eur["facts"]) >= 3
+
+
+def test_ride_requests_are_travel_not_call(tmp_path):
+    from context.engine import classify
+    for q in ("I have to go to the temple, call an auto.", "call an auto", "गाड़ी बुला दो", "मंदिर जाना है, ऑटो बुला दो",
+              "mujhe mandir le chalo", "book a cab to Priya's house"):
+        assert classify(fold(q)) == "travel", q
+    for q in ("call Ravi", "Siddarth ko phone lagao", "मेरे बेटे को फ़ोन लगाओ"):
+        assert classify(fold(q)) == "call", q
+    eng = Engine(tmp_path)
+    eng.extract = False
+    eng.log = False
+    eng.write_sync("t", "amma", "Amma's saved place: Temple, Sri Venkateswara Temple, Malleswaram (also called temple, "
+                   "mandir, मंदिर).", "place", {"id": "pl1", "name": "Temple", "aliases": ["mandir", "मंदिर"]})
+    eng.write_sync("t", "amma", "Amma's saved place: Home, 12 Lake View Road, Indiranagar (also called ghar, घर).",
+                   "place", {"id": "pl2", "name": "Home", "aliases": ["ghar", "घर"]})
+    eng.write_sync("t", "amma", "", "person", {"id": 1, "name": "Ravi", "relation": "son", "phone": "+91 90000 00001"})
+    p = eng.retrieve_sync("t", "amma", "मंदिर जाना है, ऑटो बुला दो", 800)
+    text = p.render()
+    assert p.trace["intent"] == "travel" and "Sri Venkateswara Temple" in text and "Lake View Road" in text
