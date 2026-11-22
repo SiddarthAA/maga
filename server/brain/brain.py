@@ -27,7 +27,9 @@ from core.latency import mark
 
 from . import llm, screen as scr
 
-BUDGET = 12  # steps per screen task
+BUDGET = 12  # steps per instruct guide
+AUTO_BUDGET = 22  # steps per auto task: the real Uber flow (Pixel round 3) needs ~15-20
+NEVER_TAP = re.compile(r"different city|search in a different city|change (the )?city|select city", re.I)  # ride apps
 
 log = logging.getLogger("brain")
 if not log.handlers:  # uvicorn doesn't configure the root logger, so give guide/auto step lines their own INFO handler
@@ -880,6 +882,31 @@ def screen_fare(text: str) -> str:
         return ""
     num = lambda x: str(round(float(x.replace(",", ""))))  # noqa: E731
     return f"₹{num(m.group(1))}" + (f"-{num(m.group(2))}" if m.group(2) else "")
+
+
+def _words_of(t: str) -> set:
+    return {w for w in re.findall(r"[a-z\u0900-\u097f]{3,}", (t or "").lower())} - {"the", "and", "road", "cross", "main", "near"}
+
+
+def best_suggestion(s: dict, chosen: dict, prefer: str) -> dict | None:
+    """When the model taps a search suggestion, the row that best matches her place ('Sri Venkateswara Temple, Malleswaram'
+    over '…Swamy Temple TTD, Vyalikaval'): word overlap with the saved name/address; only overrides a clearly worse pick."""
+    if not prefer:
+        return None
+    want = _words_of(prefer)
+    score = lambda n: len(want & _words_of(str(n.get("text") or n.get("desc") or ""))) / max(len(want), 1)  # noqa: E731
+    rows = [n for n in s.get("nodes", []) if n.get("clickable") and not n.get("editable") and "," in str(n.get("text") or "")]
+    if chosen not in rows or len(rows) < 2:
+        return None
+    best = max(rows, key=score)
+    return best if best is not chosen and score(best) >= score(chosen) + 0.25 else None
+
+
+def search_with_suggestions(s: dict) -> bool:
+    """A search box with her text in it and a list of suggestions below: pressing back would throw it away."""
+    typed = any(n.get("editable") and str(n.get("text") or "").strip() and not re.search(r"where to|search|कहाँ", str(n.get("text")), re.I)
+                for n in s.get("nodes", []))
+    return typed and sum(1 for n in s.get("nodes", []) if n.get("clickable") and "," in str(n.get("text") or "")) >= 2
 
 
 def plain_vehicle(vehicle: str, app: str) -> str:
@@ -1944,7 +1971,7 @@ class LLMBrain:
         async for x in self._auto(turn, goal, p, out, pkg, confirm_line={"fare": lines["ride_confirm"].replace("{vehicle}", vehicle),
                                                                          "nofare": lines["ride_confirm_nofare"].replace("{vehicle}", vehicle)},
                                   label=f"book {family_name(p, turn)}'s ride to {place}", fare=fare,
-                                  family_question=f"Book {vehicle} to {drop}{{fare}}?",
+                                  family_question=f"Book {vehicle} to {drop}{{fare}}?", prefer=f"{place_name} {drop}",
                                   approve=(lambda q, d: approve(q, {**d, "fare": d.get("fare") or fare, "vehicle": vehicle, "place": place}))
                                   if approve else None,
                                   on_step=on_step):
@@ -1972,19 +1999,29 @@ class LLMBrain:
         yield lines["ride_booked"]
 
     async def _auto(self, turn: Turn, goal: str, p: dict, out: dict, app: str | None = None, confirm_line: dict | None = None,
-                    approve=None, on_step=None, label: str | None = None, fare: str = "", family_question: str | None = None):
+                    approve=None, on_step=None, label: str | None = None, fare: str = "", family_question: str | None = None,
+                    prefer: str = ""):
         """Auto mode: read_screen, one act per step, the gate before every tap. Fills out = {ok, why, confirmed?, screen}.
         confirm_line = {'fare': ..., 'nofare': ...} replaces the gate's question at a Book/Choose step (rides: 'बुक कर दूँ? ₹80');
         family_question is the son's English approval question ({button} {name} {fare} filled in)."""
         self._last_out[turn.session] = out  # family tasks read the outcome (ok/confirmed/why) when the loop ends
         try:
-            async for x in self._auto_steps(turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question):
+            async for x in self._auto_steps(turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question, prefer):
                 yield x
         except BaseException:  # she spoke over it ('रुको'): the backend cancelled this turn mid-task
             self._interrupted[turn.session] = time.time()
             raise
 
-    async def _auto_steps(self, turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question):
+    async def _quiet(self, session: str, quiet: float = 0.3, cap: float = 1.5) -> None:
+        """Wait until the app's pushed screen frames stop (quiet for 0.3 s) or 1.5 s after our action."""
+        t_act = self._last_act.get(session, 0)
+        for _ in range(int(cap / 0.1)):
+            last = max(t_act, (self._pushed.get(session) or (0, None))[0])
+            if time.time() - last >= quiet or time.time() - t_act >= cap:
+                return
+            await asyncio.sleep(0.1)
+
+    async def _auto_steps(self, turn, goal, p, out, app, confirm_line, approve, on_step, label, fare, family_question, prefer=""):
         lines = lines_for(p, turn)
         system = AUTO_SYS.format(lang=p["lang"].get(lang_key(turn.lang), turn.lang), voice=voice_note(p, turn) + talking_to(p, turn))
         done, prev, same, steps = [], None, 0, {}
@@ -1995,8 +2032,10 @@ class LLMBrain:
         if steps.get("stop"):
             out["why"] = steps["stop"]
             return
-        for step in range(1, BUDGET + 1):
+        last_tap, pre_digest, retried, deferred, last_call = None, None, False, False, None
+        for step in range(1, AUTO_BUDGET + 1):
             if step > 1:  # after an action the next screen may still be loading
+                await self._quiet(turn.session)  # wait for Uber's sheet to stop animating (pushed frames), at most 1.5 s
                 async for x in self._screen(steps, settle=True, session=turn.session):
                     yield x
             s = out["screen"] = steps["screen"] = scr.flat(steps["screen"])
@@ -2046,6 +2085,26 @@ class LLMBrain:
             if s is None:
                 out["why"] = "could not read the screen"
                 break
+            if last_call is not None and scr.digest(s) == pre_digest and not retried:
+                retried = True  # the tap changed nothing: the same target once more (the app falls back to a gesture)
+                again = ToolCall(_id(), "ui_action", {**last_call.args, "retry": True})
+                self._last_act[turn.session] = time.time()
+                yield again
+                r_ = await self._wait(again)
+                self._trace(turn.session, {"step": step, "did": again.args, "result_ok": r_.ok, "result": r_.data, "retry": True})
+                done.append(f"tapped '{(last_call.args.get('target') or {}).get('label', '')[:30]}' again (the first tap did nothing)")
+                last_call = None
+                await self._quiet(turn.session)
+                async for x in self._screen(steps, settle=True, session=turn.session):
+                    yield x
+                s = out["screen"] = steps["screen"] = scr.flat(steps["screen"])
+                if s is None:
+                    out["why"] = "could not read the screen"
+                    break
+                prev = None
+            elif last_call is not None and scr.digest(s) != pre_digest:
+                retried = False  # the screen moved on: a later no-op tap may be retried again
+            last_call = None
             same = same + 1 if scr.digest(s) == prev and not failed_last else 0  # a failed tap is a retry, not a stall
             prev = scr.digest(s)
             if same >= 2:
@@ -2057,7 +2116,7 @@ class LLMBrain:
             wins = [(w.get("type"), w.get("title"), w.get("app"), bool(w.get("pip"))) for w in s.get("windows") or []]
             log.info("auto step=%d windows=%s", step, [f"{t}:{ti}" for t, ti, _, _ in wins] or [s.get("app")])
             try:
-                act = await self._ask(turn.session, system, f"GOAL: {goal}\nStep {step}/{BUDGET}. Recent actions: "
+                act = await self._ask(turn.session, system, f"GOAL: {goal}\nStep {step}/{AUTO_BUDGET}. Recent actions: "
                                   f"{'; '.join(done[-3:]) or 'none'}"
                                   f"{' (the screen did NOT change: if a sheet, popup or dialog is in the way, dismiss it first with close, skip, not now or back)' if same else ''}\n"
                                       f"Screen:\n{scr.render(s)}", ACT, "auto_step", model=self.strong if same else self.fast)
@@ -2075,6 +2134,24 @@ class LLMBrain:
                     prev = None
                     continue
                 act["node_id"] = n["id"]
+                lab_ = str(n.get("text") or n.get("desc") or "")
+                if a == "tap" and str(s.get("app")) in scr.RIDE_PKGS and NEVER_TAP.search(lab_):
+                    done.append(f"don't tap '{lab_[:40]}' (wrong city): pick the matching suggestion or retype the place")
+                    prev = None  # nothing was done: not a stall
+                    continue
+                if a == "tap" and (better := best_suggestion(s, n, prefer)):  # Uber's list: the row that matches her place
+                    act["node_id"], n, lab_ = better["id"], better, str(better.get("text") or better.get("desc") or "")
+                if a == "tap" and last_tap and last_tap == lab_ and scr.digest(s) != pre_digest and not deferred:
+                    deferred = True  # the same label again while the sheet moved: let it settle and look again first
+                    done.append(f"waited for the screen to settle before tapping '{lab_[:30]}' again")
+                    await asyncio.sleep(1.0)
+                    prev = None
+                    continue
+                deferred = False
+            if a in ("back", "home") and search_with_suggestions(s):  # never back out of a typed search with its list showing
+                done.append("don't press back now: the search has text and suggestions; tap the matching suggestion")
+                prev = None
+                continue
             if a in ("done", "ask_user") or not a:
                 if say:
                     yield say
@@ -2155,6 +2232,9 @@ class LLMBrain:
             n = scr.node(s, act.get("node_id")) or {}
             failed_last = not r.ok
             fails = fails + 1 if failed_last else 0
+            if call.name == "ui_action" and call.args.get("action") == "tap":
+                last_tap, pre_digest = (str((call.args.get("target") or {}).get("label") or "")), scr.digest(s)
+            last_call = call if (r.ok and call.name == "ui_action" and call.args.get("action") == "tap") else None
             done.append(f"{a} {scr.label(n)[:40] or act.get('package', '')} -> "
                         + ("ok" if r.ok else f"failed ({str(r.data.get('error', ''))[:40]}), try again or another way"))
             what_ = (f"'{call.args.get('text')}'" if a == "type" and call.args.get("text") else

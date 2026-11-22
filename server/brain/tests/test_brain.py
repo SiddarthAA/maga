@@ -1677,3 +1677,45 @@ def test_stop_mid_way(monkeypatch):
     asyncio.run(ride_then_cut())
     out = _go(b, "Stop", "रुको", "auto", RIDE_ON, lambda c: ToolResult(c.id, True))
     assert out == ["ठीक है माँ, रोक दिया। कुछ बुक नहीं हुआ।"], out
+
+
+SUGGEST = {"app": "com.ubercab", "nodes": [
+    {"id": 48, "text": "Sri Venkateswara Temple, Malleswaram", "editable": True, "clickable": True},
+    {"id": 51, "text": "Sri Venkateswara Swamy Temple TTD, 16th Cross Road, Vyalikaval", "clickable": True},
+    {"id": 52, "text": "Sri Venkateswara Temple, 8th Cross, Malleswaram, Bengaluru", "clickable": True},
+    {"id": 16, "text": "Search in a different city", "clickable": True}]}
+
+
+def test_uber_search_screen_rules(monkeypatch):
+    picks = iter([{"action": "tap", "node_id": "16", "risk": "none", "say": ""},   # 'Search in a different city': refused
+                  {"action": "back", "risk": "none", "say": ""},                   # back with text + suggestions: refused
+                  {"action": "tap", "node_id": "51", "risk": "none", "say": ""},   # the wrong temple: overridden to 52
+                  {"action": "done", "risk": "none", "say": "हो गया।"}])
+
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            yield ToolCall("a", "act", next(picks))
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide({**TEMPLE, "drop": "Sri Venkateswara Temple, Malleswaram"}, spoken=""))
+    scripted(monkeypatch, fn)
+    screens = iter([SUGGEST, SUGGEST, SUGGEST, CLEAR, CLEAR])
+    out = _go(brain(), "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
+              lambda c: ToolResult(c.id, True, next(screens) if c.name == "read_screen" else {}))
+    taps = [x.args for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    assert taps == [{"action": "tap", "node_id": 52, "target": {"label": "Sri Venkateswara Temple, 8th Cross, Malleswaram, Bengaluru"}}], taps
+    assert B.AUTO_BUDGET >= 22
+
+
+def test_a_tap_that_did_nothing_is_retried_once(monkeypatch):
+    acts = iter([{"action": "tap", "node_id": "1", "risk": "none", "say": ""}, {"action": "done", "risk": "none", "say": "हो गया।"}])
+
+    def fn(model, tools, force, msgs):
+        if force == "act":
+            yield ToolCall("a", "act", next(acts))
+        elif "ui_task" in tools and len(msgs) == 1:
+            yield ToolCall("u", "ui_task", {"goal": "open ride"})
+    scripted(monkeypatch, fn)
+    screens = iter([CLEAR, CLEAR, CHOOSE])  # same screen after the tap -> retried with retry:true, then it moves
+    out = _go(brain(), "Open ride", "राइड खोलो", "auto", ContextPack(), lambda c: ToolResult(c.id, True, next(screens) if c.name == "read_screen" else {}))
+    taps = [x.args for x in out if isinstance(x, ToolCall) and x.name == "ui_action"]
+    assert len(taps) == 2 and taps[1].get("retry") is True and taps[1]["node_id"] == taps[0]["node_id"], taps
