@@ -38,4 +38,18 @@ class FiltersTest {
         listOf("अभी नहीं", "नही", "बाद में", "no", "not now", "Later please").forEach { assertTrue(it, NEGATIVE.containsMatchIn(it)) }
         listOf("हाँ, ले ली", "ले लिया", "yes I took it", "हाँ").forEach { assertFalse(it, NEGATIVE.containsMatchIn(it)) }
     }
+
+    @Test fun geocoderMatches() {
+        assertFalse(goodMatch("Phoenix Mall", "Meenakshi Sky Lounge, PHOENIX Tower, Bengaluru"))
+        assertTrue(goodMatch("Phoenix Mall", "Phoenix Marketcity Mall, Whitefield Main Road, Bengaluru"))
+        assertTrue(goodMatch("Sri Venkateswara Temple, Malleswaram, Bengaluru", "Sri Venkateswara Swamy Temple, 4th Cross, Malleswaram, Bengaluru"))
+        assertFalse(goodMatch("Apollo Hospital", "Apollo Pharmacy, Jayanagar, Bengaluru"))
+    }
+
+    @Test fun uberProductList() {
+        assertTrue(UBER_PRODUCTS.containsMatchIn("Choose a ride"))
+        assertTrue(UBER_PRODUCTS.containsMatchIn("Uber Auto ₹142.50 4 min away"))
+        assertFalse(UBER_PRODUCTS.containsMatchIn("Where to?"))
+        assertFalse(UBER_PRODUCTS.containsMatchIn("Services Activity Account"))
+    }
 }

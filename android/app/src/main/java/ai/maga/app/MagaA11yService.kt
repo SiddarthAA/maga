@@ -238,11 +238,45 @@ class MagaA11yService : AccessibilityService() {
     // ---- ui_action -------------------------------------------------------------------------
 
     /** Returns null on success, else why it failed. */
+    /** Is Uber showing its product list (the drop was applied)? 'Choose a ride', or a ₹ fare next to a ride name. */
+    fun uberProducts(): Boolean {
+        val root = windows.mapNotNull { it.root }.firstOrNull { it.packageName == "com.ubercab" } ?: return false
+        var found = false
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (found || depth > 40 || !n.isVisibleToUser) return
+            val t = "${n.text ?: ""} ${n.contentDescription ?: ""}"
+            if (UBER_PRODUCTS.containsMatchIn(t)) { found = true; return }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+        return found
+    }
+
+    /**
+     * After media close: get any picture-in-picture window off Maga's home. The dismiss action first; if it's still
+     * there, fling it onto the bottom dismiss target; then its own close control. Never 'home' (that would hide Maga).
+     */
+    fun dismissPip() {
+        fun pip() = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isInPictureInPictureMode }
+        pointer.postDelayed({
+            val w = pip() ?: return@postDelayed
+            w.root?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS.id)
+            pointer.postDelayed({
+                val still = pip() ?: return@postDelayed
+                val r = Rect().also { still.getBoundsInScreen(it) }
+                val h = resources.displayMetrics.heightPixels.toFloat(); val wd = resources.displayMetrics.widthPixels.toFloat()
+                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(
+                    Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()); lineTo(wd / 2, h - 40f) }, 0, 350)).build(), null, null)
+                pointer.postDelayed({ if (pip() != null) closePip(allowHome = false) }, 900)
+            }, 500)
+        }, 600)
+    }
+
     /**
      * Close a picture-in-picture window (Maps' minimap after navigation, a video): its own close control, else the
      * dismiss action, else fling it onto the bottom dismiss target, else send it home.
      */
-    private fun closePip(): String? {
+    private fun closePip(allowHome: Boolean = true): String? {
         val w = windows.firstOrNull { it.isInPictureInPictureMode } ?: return "no picture-in-picture window"
         val root = w.root
         val r = Rect().also { w.getBoundsInScreen(it) }
@@ -258,7 +292,7 @@ class MagaA11yService : AccessibilityService() {
         val h = resources.displayMetrics.heightPixels.toFloat(); val wd = resources.displayMetrics.widthPixels.toFloat()
         val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()); lineTo(wd / 2, h - 40f) }
         if (dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 350)).build(), null, null)) return null
-        return if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "could not close picture-in-picture"
+        return if (allowHome && performGlobalAction(GLOBAL_ACTION_HOME)) null else "could not close picture-in-picture"
     }
 
     /** What a node is called, the same way read_screen labelled it. */
@@ -747,6 +781,25 @@ fun sameLabel(a: String, b: String): Boolean {
     val x = norm(a); val y = norm(b)
     if (x.isEmpty() || y.isEmpty()) return x == y
     return x == y || (x.length >= 12 && y.startsWith(x)) || (y.length >= 12 && x.startsWith(y))
+}
+
+/** Uber's product list: the drop is set and rides are offered. */
+val UBER_PRODUCTS = Regex("choose a ride|(₹\\s?\\d).*(auto|go|moto|premier|xl|sedan|bike|cab|uberx|intercity)|(auto|go|moto|premier|xl|sedan|bike|cab|uberx|intercity).*₹\\s?\\d", RegexOption.IGNORE_CASE)
+
+/**
+ * Is a Geocoder result the place she asked for? It must contain most of the name's words (the part before the first
+ * comma), and the place word (mall, temple, hospital…) whenever the name has one: 'Phoenix Mall' is not 'Meenakshi
+ * Sky Lounge, Phoenix…'.
+ */
+fun goodMatch(query: String, address: String): Boolean {
+    val kinds = setOf("mall", "temple", "mandir", "hospital", "station", "airport", "market", "park", "school", "college",
+        "church", "mosque", "masjid", "gurudwara", "bank", "clinic", "hotel", "university", "stadium", "museum", "lake")
+    val stop = setOf("the", "of", "and", "near", "sri", "shri", "new", "old", "road", "rd")
+    val words = query.substringBefore(',').lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 && it !in stop }
+    if (words.isEmpty()) return true
+    val a = address.lowercase()
+    if (words.any { it in kinds && it !in a }) return false
+    return words.count { it in a } >= maxOf(1, Math.ceil(words.size * 0.6).toInt())
 }
 
 /** YouTube's skip-ad button, in English or Hindi (not "Skip intro" or a video title that starts with Skip). */

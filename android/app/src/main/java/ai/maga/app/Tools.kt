@@ -82,13 +82,26 @@ object Tools {
                 Thread {
                     val found = runCatching { geocode(query) }.onFailure { Log.w("Maga", "geocode failed", it) }.getOrNull()
                     Handler(Looper.getMainLooper()).post {
-                        val (a, used) = found ?: return@post fail("no match")
+                        val (a, used) = found ?: return@post Maga.toolResult(id, false, JSONObject()
+                            .put("error", if (candidate != null) "no good match" else "no match").apply { candidate?.let { put("candidate", it) } })
                         val line = a.getAddressLine(0) ?: name
                         val uri = "uber://?action=setPickup&pickup=my_location&dropoff[latitude]=${a.latitude}&dropoff[longitude]=${a.longitude}" +
                             "&dropoff[nickname]=${Uri.encode(name)}&dropoff[formatted_address]=${Uri.encode(line)}"
                         val i = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage("com.ubercab").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                        if (Maga.launch(i)) ok(JSONObject().put("lat", a.latitude).put("lng", a.longitude).put("address", line).put("query", used).put("via", "geocoder"))
-                        else fail("uber not installed")
+                        if (!Maga.launch(i)) return@post fail("uber not installed")
+                        val res = JSONObject().put("lat", a.latitude).put("lng", a.longitude).put("address", line).put("query", used).put("via", "geocoder")
+                        val svc = MagaA11yService.instance ?: return@post ok(res.put("products", JSONObject.NULL))   // can't look: say so
+                        // ok only when Uber really applied the drop and shows rides to choose from (watch up to 6 s)
+                        val h = Handler(Looper.getMainLooper()); val until = System.currentTimeMillis() + 6000
+                        h.post(object : Runnable {
+                            override fun run() {
+                                when {
+                                    svc.uberProducts() -> ok(res.put("products", true))
+                                    System.currentTimeMillis() > until -> Maga.toolResult(id, false, res.put("error", "uber did not apply the drop").put("products", false))
+                                    else -> h.postDelayed(this, 400)
+                                }
+                            }
+                        })
                     }
                 }.start()
             }
@@ -137,6 +150,7 @@ object Tools {
                     }
                     Maga.screen.value = Screen.Home
                     Maga.bringToFront()
+                    a11y?.dismissPip()   // a YouTube ad/player PiP must not stay over Maga's home
                     return ok(JSONObject().put("closed", true))
                 }
                 val c = MediaWatch.top()
@@ -221,7 +235,11 @@ object Tools {
      * the query near her (±0.5°); for a bare name with no comma, "<query>, <her locality>" and "<query>, <her state>"
      * from reverse-geocoding where she is; then the query anywhere. Returns the address and the query that matched.
      */
+    /** The first address Geocoder offered, even if it didn't match well (sent back as `candidate`). */
+    @Volatile private var candidate: String? = null
+
     private fun geocode(q: String): Pair<android.location.Address, String>? {
+        candidate = null
         val deadline = System.currentTimeMillis() + 5000
         fun left() = (deadline - System.currentTimeMillis()).coerceAtLeast(0)
         val g = android.location.Geocoder(Maga.app, java.util.Locale("en", "IN"))
@@ -240,7 +258,10 @@ object Tools {
         fun byName(query: String, box: DoubleArray?): android.location.Address? = runCatching {
             if (Build.VERSION.SDK_INT >= 33) await(left()) { l -> if (box != null) g.getFromLocationName(query, 5, box[0], box[1], box[2], box[3], l) else g.getFromLocationName(query, 5, l) }
             else if (box != null) g.getFromLocationName(query, 5, box[0], box[1], box[2], box[3]) else g.getFromLocationName(query, 5)
-        }.getOrNull()?.firstOrNull()
+        }.getOrNull()?.let { list ->
+            if (candidate == null) candidate = list.firstOrNull()?.getAddressLine(0)
+            list.firstOrNull { goodMatch(q, it.featureName.orEmpty() + " " + (0..it.maxAddressLineIndex).joinToString(" ") { i -> it.getAddressLine(i) }) }
+        }
         @Suppress("DEPRECATION")
         fun reverse(lat: Double, lng: Double): android.location.Address? = runCatching {
             if (Build.VERSION.SDK_INT >= 33) await(minOf(left(), 1500)) { l -> g.getFromLocation(lat, lng, 1, l) } else g.getFromLocation(lat, lng, 1)
