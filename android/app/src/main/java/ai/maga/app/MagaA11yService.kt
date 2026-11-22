@@ -589,8 +589,8 @@ class MagaA11yService : AccessibilityService() {
         val size = (dm.density * 112).toInt()
         val lp = LP(size, size, LP.TYPE_ACCESSIBILITY_OVERLAY, LP.FLAG_NOT_FOCUSABLE or LP.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt("orb_x", dm.widthPixels - size)
-            y = prefs.getInt("orb_y", (dm.heightPixels * 0.62f).toInt())
+            x = prefs.getInt("orb_x", dm.widthPixels - size).coerceIn(0, dm.widthPixels - size)   // a landscape snap (YouTube fullscreen) must not park it off-screen
+            y = prefs.getInt("orb_y", (dm.heightPixels * 0.62f).toInt()).coerceIn(0, dm.heightPixels - size)
         }
         orbLp = lp
         orb = OrbView(this).also { v ->
@@ -607,7 +607,6 @@ class MagaA11yService : AccessibilityService() {
                 when (e.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> {
                         downX = e.rawX; downY = e.rawY; sx = lp.x; sy = lp.y; dragging = false; longFired = false
-                        v.postDelayed(longPress, 700)
                     }
                     android.view.MotionEvent.ACTION_MOVE -> {
                         val dx = e.rawX - downX; val dy = e.rawY - downY
@@ -631,6 +630,13 @@ class MagaA11yService : AccessibilityService() {
     }
 
     /** On release the orb glides to the nearest side edge and stays inside the screen; the spot is remembered. */
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {   // rotation: keep the orb on screen
+        super.onConfigurationChanged(c)
+        val v = orb ?: return; val lp = orbLp ?: return; val dm = resources.displayMetrics
+        lp.x = lp.x.coerceIn(0, dm.widthPixels - lp.width); lp.y = lp.y.coerceIn(0, dm.heightPixels - lp.height)
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
+
     private fun snapOrb(v: View, lp: LP) {
         val dm = resources.displayMetrics
         val toX = if (lp.x + lp.width / 2 < dm.widthPixels / 2) 0 else dm.widthPixels - lp.width
