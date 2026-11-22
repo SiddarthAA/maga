@@ -88,7 +88,7 @@ export function DemoFlow() {
         <Step n={4} title="Live on her phone" cue="Judges say these to her phone.">
           <div className="w-full space-y-2.5">
             <Cue app="YouTube" hi="भजन लगा दो" en="put on a bhajan" then={<>then <Hi>बंद करो</Hi> <En>close it</En></>} />
-            <Cue app="WhatsApp" hi="हरि बेटा को व्हाट्सऐप पर मैसेज भेजो कि मैं शाम को आऊँगी" en="WhatsApp Hari beta that I'll come in the evening"
+            <Cue app="WhatsApp" hi="हरि को व्हाट्सऐप पर मैसेज भेजो कि मैं शाम को आऊँगी" en="WhatsApp Hari that I'll come in the evening"
               then={<>Maga drives WhatsApp and waits for her <Hi>हाँ</Hi> <En>yes</En></>} />
             <div className="rounded-xl bg-card p-2.5">
               <p className="text-[12px] font-medium uppercase tracking-wide text-muted-foreground">Uber, from here</p>
