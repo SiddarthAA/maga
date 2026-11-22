@@ -276,6 +276,8 @@ SON_WORDS = re.compile(r"^(my )?(son|beta|boy)$|^(बेटे|बेटा|ब�
 def call_target(turn: Turn, context: ContextPack | None, p: dict) -> dict | None:
     """{name, number?} when her words are an explicit 'call X' (English or Hindi), resolved against her people notes."""
     cand = None
+    if RIDE_WORDS.search(turn.native or "") and RIDE_CALL.search(turn.native or ""):
+        return None  # the home button 'गाड़ी बुला दो' (pivot 'Call the car') is a ride
     if m := CALL_EN.search(turn.text or ""):
         cand = m.group(1)
     elif m := CALL_HI.search(f"{turn.native}\n{turn.text}"):
@@ -682,8 +684,9 @@ def ref_video(context: ContextPack | None, log: list) -> dict | None:
 
 
 GROCERY_EXPERTS = {"groceries", "grocery", "quickcommerce", "quick-commerce", "quick_commerce"}
-RIDE_WORDS = re.compile(r"ऑटो|\bauto\b|कैब|\bcab\b|\btaxi\b|टैक्सी|गाड़ी|गाडी|\bgaadi\b|\buber\b|उबर|\bola\b|ओला|rapido|रैपिडो|"
-                        r"\bride\b|बुला दो|बुलाओ|बुला दीजिए|\bbula do\b", re.I)
+RIDE_WORDS = re.compile(r"ऑटो|\bauto\b|कैब|\bcabs?\b|\btaxi\b|टैक्सी|गाड़ी|गाडी|\bgaa?di\b|\bcars?\b|\bvehicle\b|rickshaw|रिक्शा|"
+                        r"\buber\b|उबर|\bola\b|ओला|rapido|रैपिडो|\bride\b|बुला दो|बुलाओ|बुला दीजिए|\bbula do\b", re.I)
+RIDE_CALL = re.compile(r"बुला|\bbula|\bbook\b|बुक", re.I)  # 'गाड़ी बुला दो' / 'cab bulao' / 'book a cab': a ride, never a phone call
 RIDE_GO = re.compile(r"जाना है|जाना हैं|चलना है|पहुँचा दो|\b(jana|chalna) hai\b|\btake me (home|to)\b|घर वापस|\bgo (back )?home\b", re.I)
 PLATE = re.compile(r"\b[A-Z]{2}\s?\d{1,2}\s?[A-Z]{0,3}\s?\d{3,4}\b")
 

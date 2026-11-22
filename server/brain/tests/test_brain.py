@@ -1909,3 +1909,23 @@ def test_ride_never_asks_free_questions_and_reads_the_place_back(monkeypatch):
     # ok with a resolved address: the Book question names the place so she can catch a wrong one
     book = [x.args["question"] for x in out if isinstance(x, ToolCall) and x.name == "confirm"][-1]
     assert book == "माँ, Phoenix Marketcity, Mahadevapura के लिए उबर ऑटो लगभग ₹95, बुक कर दूँ?", book
+
+
+def test_home_buttons(monkeypatch):
+    """The three home buttons send fixed texts; 'गाड़ी बुला दो' (pivot 'Call the car') is a ride, never call_contact 'Car'."""
+    p = B.persona("maga")
+    people = ContextPack([ContextItem("Siddarth is her son, phone +91 99999 00001, aliases सिद्धार्थ", "person", "p1", 1.0)])
+    t = lambda text, native: Turn("maga", "amma", "s", text, "hi-IN", 0, native)
+    assert B.call_target(t("Call the car", "गाड़ी बुला दो"), people, p) is None
+    assert B.call_target(t("Call the car", ""), people, p) is None  # 'car' is a ride word now
+    assert B.call_target(t("Call the cab", "cab bulao"), people, p) is None
+    assert B.call_target(t("Call Siddarth", "सिद्धार्थ को फ़ोन लगाओ"), people, p)["name"] == "Siddarth"
+    assert B.call_target(t("Play a bhajan", "भजन लगा दो"), people, p) is None
+    # the ride route with no place asks where, and listens for the answer
+    where = FakeRide({**TEMPLE, "drop": None, "place": None, "steps": ["ask her where"]}, risk="caution", spoken="माँ, कहाँ जाना है?")
+    b = brain()
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", where)
+    scripted(monkeypatch, lambda *a: iter(()))
+    out = _go(b, "Call the car", "गाड़ी बुला दो", "auto", RIDE_ON, lambda c: ToolResult(c.id, True))
+    assert out == ["माँ, कहाँ जाना है?"] and "call_contact" not in names(out) and b.expects_reply("s1"), out
