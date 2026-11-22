@@ -429,3 +429,20 @@ def test_fix_her_voice():
     assert f("डॉक्टर कहते हैं कि आराम करें।", "माँ", True, others) == "डॉक्टर कहते हैं कि आराम करें।"  # no आप: untouched
     addr, female, oth = runtime.her_voice("maga", "amma", True)
     assert addr == "माँ" and female and "अम्मा" in oth
+
+
+def test_ride_uber_deeplink(monkeypatch):
+    from experts import actions
+    rows = [{"name": "Temple", "address": "Sri Venkateswara Temple, Malleswaram", "aliases": ["मंदिर", "temple"],
+             "lat": 13.0, "lng": 77.57},
+            {"name": "Priya's house", "address": "Koramangala 5th Block", "aliases": ["priya", "प्रिया"], "lat": None, "lng": None}]
+
+    async def meta(tenant, user, kind):
+        return rows
+    monkeypatch.setattr(actions, "profile_meta", meta)
+    ride = runtime.load_card("ride")
+    p = asyncio.run(actions.ride(ride, "मंदिर के लिए ऑटो बुला दो", tenant="e2e", user="amma", hour=10))["plan"]
+    assert p["deeplink"] == ("uber://?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=13.0&dropoff%5Blongitude%5D=77.57"
+                             "&dropoff%5Bnickname%5D=Temple&dropoff%5Bformatted_address%5D=Sri+Venkateswara+Temple%2C+Malleswaram")
+    assert "deeplink" not in asyncio.run(actions.ride(ride, "प्रिया के घर जाना है", tenant="e2e", user="amma", hour=10))["plan"]
+    assert "deeplink" not in asyncio.run(actions.ride(ride, "Phoenix Mall jaana hai", tenant="e2e", user="amma", hour=10))["plan"]

@@ -334,6 +334,15 @@ def _km(a: dict, b: dict) -> float | None:
     return b.get("km_from_home")
 
 
+def uber_deeplink(place: dict) -> str:
+    """contracts 'Phone polish': Uber with pickup = her location and the saved place as the drop (needs lat/lng)."""
+    from urllib.parse import urlencode
+    return "uber://?" + urlencode([("action", "setPickup"), ("pickup", "my_location"),
+                                    ("dropoff[latitude]", place["lat"]), ("dropoff[longitude]", place["lng"]),
+                                    ("dropoff[nickname]", place["name"]),
+                                    ("dropoff[formatted_address]", place.get("address") or place["name"])])
+
+
 def _for(origin: str, request: str, lang) -> tuple[bool, bool]:
     """(her line in Hindi?, requester's line in Hindi?). From the son's dashboard (origin family) he reads plain
     English and her line defaults to Hindi; from her voice both follow her language."""
@@ -457,6 +466,8 @@ async def ride(card: dict, request: str, tenant=None, user=None, lang=None, hour
                                          "match the app. I'm sending the trip to Siddarth.", speaker))
     if fare is None:  # F13: no key at all, so nothing reads 'लगभग  लगेंगे'
         plan.pop("est_fare", None)
+    if app == "uber" and place.get("lat") is not None and place.get("lng") is not None:
+        plan["deeplink"] = uber_deeplink(place)  # open_app(uri=...) opens Uber with the drop filled in
     return out(her, son, "caution" if night or over else "safe", plan)
 
 
