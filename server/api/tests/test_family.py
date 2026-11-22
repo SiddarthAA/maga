@@ -91,3 +91,14 @@ def test_brief_days_are_human():
     old = (now - dt.timedelta(days=3)).replace(hour=8, minute=0).timestamp()
     assert family.when(yday) == "yesterday at 11:40 AM"
     assert family.when(old) == f"on {(now - dt.timedelta(days=3)).strftime('%A')} at 8:00 AM"
+
+
+def test_brief_gives_one_dose_line_per_medicine_and_slot(client):
+    """A test reminder left 'took Metformin at 11:03 AM and again late at 11:30 AM' (looked like a double dose)."""
+    now = time.time()
+    store.insert("doses", tenant="maga", user="amma", medication="Metformin", status="taken", slot="night", ts=now - 1800)
+    store.insert("doses", tenant="maga", user="amma", medication="Metformin", status="taken", slot="night", ts=now, late=1)
+    store.insert("doses", tenant="maga", user="amma", medication="Amlodipine", status="taken", slot="morning", ts=now - 900)
+    doses = family.facts(client.app.state.v, "maga", "amma", family.midnight())["doses"]
+    assert len(doses) == 2 and sum(d.startswith("Metformin (night)") for d in doses) == 1
+    assert [d for d in doses if d.startswith("Metformin")][0].startswith("Metformin (night): taken late ")

@@ -114,6 +114,10 @@ def _version(tenant: str, user: str) -> tuple:
 def facts(v, tenant: str, user: str, since: float) -> dict:
     doses = store.rows("select medication, status, slot, ts, late from doses where tenant=? and user=? and ts>=? and superseded=0 "
                        "order by ts", tenant, user, since)
+    latest: dict[tuple[str, str], dict] = {}  # one line per medicine per slot: its latest status (never two 'took' lines)
+    for d in doses:
+        latest[(d["medication"], d["slot"])] = d
+    doses = sorted(latest.values(), key=lambda d: d["ts"])
     alerts = store.rows("select severity, text, ts from alerts where tenant=? and user=? and ts>=? and severity!='info' order by ts",
                         tenant, user, since)
     tasks = store.rows("select request, state, result, created from tasks where tenant=? and user=? and created>=? order by created",
