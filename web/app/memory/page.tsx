@@ -214,7 +214,7 @@ export default function MemoryPage() {
             </div>
           )}
           {g && (
-            <ul className="pointer-events-none absolute bottom-4 right-4 hidden flex-wrap justify-end gap-x-3 gap-y-1 text-[12px] text-muted-foreground sm:flex">
+            <ul className="pointer-events-none absolute right-4 top-4 hidden max-w-[260px] flex-wrap justify-end gap-x-3 gap-y-1 text-[12px] text-muted-foreground sm:flex">
               {Object.entries(KINDS).filter(([k]) => g.nodes.some((n) => kindOf(n.kind) === k)).map(([k, [label, c]]) => (
                 <li key={k} className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: c }} />{label}</li>
               ))}
