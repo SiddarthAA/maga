@@ -661,6 +661,21 @@ def cancel_fee(s: dict) -> str:
     return ""
 
 
+def task_result(o: dict | None) -> dict:
+    """The auto loop's outcome as a task result (contracts 'Ride lifecycle'): booked (+trip) | done | cancelled | declined | failed."""
+    if o is None:
+        return {"ok": False, "state": "failed", "reason": "Maga didn't get to the end of it."}
+    why, trip = str(o.get("why", "")), o.get("trip")
+    return ({"ok": True, "state": "booked", "reason": f"Booked {trip['vehicle']} to {trip['place']}"
+             + (f", car {trip['plate']}" if trip.get("plate") else "") + (f", OTP {trip['otp']}" if trip.get("otp") else "")
+             + ".", "trip": trip} if trip and o.get("confirmed") else
+            {"ok": True, "state": "done", "reason": "Done."} if o.get("confirmed") or o.get("ok") else
+            {"ok": False, "state": "cancelled", "reason": "Stopped, as you asked."} if "cancel" in why else
+            {"ok": False, "state": "declined", "reason": "You said no, so nothing was booked."} if "family said no" in why else
+            {"ok": False, "state": "declined", "reason": "She said no, so nothing was booked."} if "she said no" in why else
+            {"ok": False, "state": "failed", "reason": f"Maga stopped: {plain_why(why)}. Nothing was booked or paid."})
+
+
 def trip_otp(labels: str) -> str:
     """Uber's trip PIN/OTP (the one she tells the driver): the 4 digits after 'PIN'/'OTP', even split across nodes."""
     for m in re.finditer(r"\b(otp|pin|start code)\b|ओटीपी|पिन", labels, re.I):
@@ -1150,7 +1165,11 @@ class LLMBrain:
         self._preapproved: dict[str, float] = {}
         self._dev_names: dict[str, str] = {}  # medicine names learned from the experts' transliterator
         self._ctx: dict[str, ContextPack] = {}
-        self._trips: dict[tuple, dict] = {}  # (tenant, user) -> her last booked ride {vehicle, place, plate, otp, app, ts}  # her last context per session (saved places' Hindi names for rides/tasks)
+        self._trips: dict[tuple, dict] = {}
+        # backend sets this to show her voice rides on the dashboard like family tasks (contracts 'Ride lifecycle'):
+        # {"start": async (turn, task) -> on_step | None (fills task['id']), "end": async (turn, task) -> None (task['result'] set)}
+        self.task_hooks: dict | None = None
+        self._voice_task: dict[str, tuple] = {}  # session -> (task, on_step) of her current voice ride  # (tenant, user) -> her last booked ride {vehicle, place, plate, otp, app, ts}  # her last context per session (saved places' Hindi names for rides/tasks)
         self._learning = False
         self.actions: dict[tuple, list] = defaultdict(list)  # (tenant, user) -> [(ToolCall, result data)]: survives a reconnect
         self._pending_actions: dict[str, tuple] = {}
@@ -1307,15 +1326,7 @@ class LLMBrain:
                 x = prev = _spaced(prev, x)  # backend joins say chunks as-is
             yield x
         if (o := self._last_out.get(t.session)) is not None and not task.get("_set"):  # the auto loop decided it
-            why = str(o.get("why", ""))
-            trip = o.get("trip")
-            task["result"] = ({"ok": True, "state": "booked", "reason": f"Booked {trip['vehicle']} to {trip['place']}"
-                               + (f", car {trip['plate']}" if trip.get("plate") else "") + (f", OTP {trip['otp']}" if trip.get("otp") else "")
-                               + ".", "trip": trip} if trip and o.get("confirmed") else
-                              {"ok": True, "state": "done", "reason": "Done."} if o.get("confirmed") or o.get("ok") else
-                              {"ok": False, "state": "cancelled", "reason": "Stopped, as you asked."} if "cancel" in why else
-                              {"ok": False, "state": "declined", "reason": "You said no, so nothing was booked."} if "family said no" in why else
-                              {"ok": False, "state": "failed", "reason": f"Maga stopped: {plain_why(why)}. Nothing was booked or paid."})
+            task["result"] = task_result(o)
         if self._cancelled(turn.session):
             self._cancel.discard(turn.session)
             self._cancel.discard(self._task_of.get(turn.session))
@@ -1323,6 +1334,42 @@ class LLMBrain:
         self._task_of.pop(turn.session, None)
         task.pop("_set", None)
         await _call(on_step, task["result"]["reason"] if not task["result"]["ok"] else "Done")
+
+    async def _voice_ride(self, turn: Turn, r: dict, p: dict, lines: dict, **kw):
+        """Her voice ride as a task row (backend's task_hooks), so the son's dashboard shows it live like his own requests:
+        steps through on_step, the end state (booked + trip / declined / failed / cancelled) through end(). A later turn
+        ('ऑटो नहीं, कैब', 'कितना लगेगा?' -> हाँ) continues the same task. Without hooks it's just the ride."""
+        hooks = self.task_hooks or {}
+        if not hooks.get("start") or not (r.get("plan") or {}).get("drop"):  # 'कहाँ जाना है?' isn't a ride yet
+            async for x in self._ride(turn, r, p, lines, **kw):
+                yield x
+            return
+        vt = self._voice_task.get(turn.session)
+        if vt and kw.get("reopen") is False:
+            task, on_step = vt
+        else:
+            task = {"expert": "ride", "request": turn.native or turn.text, "asker": turn.user, "origin": "her"}
+            try:
+                on_step = await hooks["start"](turn, task)
+            except Exception as e:
+                log.warning("task_hooks.start failed: %r", e)
+                on_step = None
+            self._voice_task[turn.session] = (task, on_step)
+        self._last_out.pop(turn.session, None)
+        task.pop("result", None)
+        try:
+            async for x in self._ride(turn, r, p, lines, on_step=on_step, **kw):
+                yield x
+        except BaseException:  # she spoke over it ('रुको'): the row still ends, without blocking the cancel
+            task["result"] = {"ok": False, "state": "cancelled", "reason": "Stopped: she spoke over it. Nothing was booked."}
+            if hooks.get("end"):
+                asyncio.ensure_future(_call(hooks["end"], turn, task))
+            raise
+        task["result"] = task_result(self._last_out.get(turn.session))
+        try:
+            await _call(hooks.get("end"), turn, task)
+        except Exception as e:
+            log.warning("task_hooks.end failed: %r", e)
 
     async def _cancel_ride(self, turn: Turn, p: dict, lines: dict, out: dict, by_son=None, on_step=None, trip: dict | None = None):
         """Cancel her booked ride on Uber: Cancel ride -> reason (first, or Other) -> Confirm. The asker's yes is already in
@@ -1720,7 +1767,7 @@ class LLMBrain:
                 r1 = {**r0, "spoken": "", "plan": {**plan0, "vehicle": veh, "vehicle_label": label_, "est_fare": ""}}
                 yield (line := lines["ride_switch"].format(vehicle=label_))
                 said += line
-                async for x in self._ride(turn, r1, p, lines, intro=False, reopen=False):
+                async for x in self._voice_ride(turn, r1, p, lines, intro=False, reopen=False):
                     said += x if isinstance(x, str) else ""
                     yield x
                 did.append("ride")
@@ -1739,7 +1786,7 @@ class LLMBrain:
                 yield q
                 if (a := await self._wait(q)).ok and a.data.get("confirmed"):
                     self._preapproved[turn.session] = time.time()  # she just said yes to this fare: don't ask again at Book
-                    async for x in self._ride(turn, {**ride_["r"], "spoken": ""}, p, lines, intro=False, reopen=False):
+                    async for x in self._voice_ride(turn, {**ride_["r"], "spoken": ""}, p, lines, intro=False, reopen=False):
                         said += x if isinstance(x, str) else ""
                         yield x
                 else:
@@ -1833,7 +1880,7 @@ class LLMBrain:
                     emergency = strong = True
                     msgs[-1] = {"role": "user", "content": [{"text": self._user_text(turn, context, verdict, p)}]}
                 elif r:
-                    async for x in self._ride(turn, r, p, lines):
+                    async for x in self._voice_ride(turn, r, p, lines):
                         said += x if isinstance(x, str) else ""
                         yield x
                     did.append("ride")

@@ -2113,3 +2113,29 @@ def test_cancel_a_booked_ride(monkeypatch):
         return got
     asyncio.run(go2())
     assert asked == ["Uber charges ₹25 to cancel Amma's ride. Cancel anyway?"] and task["result"]["state"] == "booked", (asked, task)
+
+
+def test_voice_ride_is_a_task(monkeypatch):
+    """Her voice ride shows on the son's dashboard like his own requests: backend's task_hooks get the row, steps, end state."""
+    import sys
+    monkeypatch.setitem(sys.modules, "experts", FakeRide(TEMPLE, spoken=""))
+    _ride_model = lambda model, tools, force, msgs: iter([ToolCall("a", "act", {"action": "tap", "node_id": "2", "risk": "booking", "say": ""}
+                                                         if "Book Uber Auto" in msgs[-1]["content"][0]["text"] else
+                                                         {"action": "done", "risk": "none", "say": ""})])
+    scripted(monkeypatch, _ride_model)
+    b, started, steps, ended = brain(), [], [], []
+
+    async def start(turn, task):
+        task["id"] = "t-voice"
+        started.append(dict(task))
+        return steps.append
+
+    async def end(turn, task):
+        ended.append(task)
+    b.task_hooks = {"start": start, "end": end}
+    seen = iter([CHOOSE] + [TRIP] * 6)
+    out = _go(b, "Call an auto to the temple", "मंदिर के लिए ऑटो बुला दो", "auto", RIDE_ON,
+              lambda c: ToolResult(c.id, True, next(seen) if c.name == "read_screen" else {"confirmed": True} if c.name == "confirm" else {}))
+    assert started == [{"expert": "ride", "request": "मंदिर के लिए ऑटो बुला दो", "asker": "amma", "origin": "her", "id": "t-voice"}]
+    assert any(st.startswith("Booked") and "OTP 4271" in st for st in steps), steps
+    assert ended and ended[0]["result"]["state"] == "booked" and ended[0]["result"]["trip"]["otp"] == "4271", ended
