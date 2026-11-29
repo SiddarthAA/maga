@@ -13,6 +13,7 @@ services:
     env_file: [{ path: .env, required: false }]   # keys; none at all = mock mode
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:-127.0.0.1:8700}
+      TZ: ${TZ:-Asia/Kolkata}   # medicine times are local: set this to the parent's time zone
     # Published on every interface so the phone can reach ws://<host>:8700/v1/session.
     # The API has no login: use "127.0.0.1:8700:8700" if no phone needs it.
     ports: ["8700:8700"]
@@ -26,6 +27,7 @@ services:
     environment:   # no .env here: the web app needs no keys
       MAGA_BACKEND: http://backend:8700
       MAGA_WEB_OPEN: "1"
+      TZ: ${TZ:-Asia/Kolkata}
     ports: ["127.0.0.1:3100:3100"]   # no login: this machine only
     depends_on:
       backend: { condition: service_healthy }
