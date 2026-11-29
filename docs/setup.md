@@ -36,6 +36,8 @@ To talk to Maga as Amma without a phone, use the terminal client ([section 6](#6
 
 Every variable is listed and commented in [`.env.example`](../.env.example). We ship no keys; bring your own. After editing `.env`, restart the backend (`docker compose restart`, or restart `uvicorn`).
 
+To check your keys before starting anything, run `tools/check-keys` from the repo root. It tests the OpenAI, Sarvam and ElevenLabs keys and every gpt model `.env` names, shows the ElevenLabs characters left, and never prints a key.
+
 | # | Put in `.env` | Get it from | Unlocks | Required? |
 |---|---|---|---|---|
 | 1 | `OPENAI_API_KEY=sk-...` | https://platform.openai.com/api-keys (a project key with a small usage limit is plenty for a review) | The real brain. Fast model `gpt-5.4-mini` (`LLM_FAST_MODEL`) and strong model `gpt-5.5` (`LLM_STRONG_MODEL`), used for replies, tool choice, the guard's LLM check, memory fact extraction, the experts (`ask`, `draft`, build eval), Hindi to English translation, the family's daily brief and chat answers. If your account lacks these models, set any chat model with tool calling in `.env` (e.g. `gpt-4.1-mini` / `gpt-4.1`). | **Yes** for real answers. Without it everything runs in mock mode. |
