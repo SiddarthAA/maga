@@ -1,0 +1,10 @@
+# The backend image builds from the repo root (it reads bench/experts/ at runtime). Send only what it needs.
+# The web image builds from web/ and uses web/.dockerignore instead.
+*
+!server/
+!bench/experts/
+server/.venv/
+server/data/
+**/__pycache__/
+**/.pytest_cache/
+**/tests/

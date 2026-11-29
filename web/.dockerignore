@@ -1,0 +1,10 @@
+node_modules
+.next
+.env*
+.web.*
+.web-build.log
+run
+tsconfig.tsbuildinfo
+next-env.d.ts
+Dockerfile
+.dockerignore

@@ -1,0 +1,46 @@
+# Keyless: the backend tests run on stubs (no API keys, no paid calls).
+name: ci
+
+on:
+  push: { branches: [main] }
+  pull_request: { branches: [main] }
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: server } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0   # setup-uv publishes no major tag
+        with: { python-version: "3.12" }
+      # The context tests load the 118 MB multilingual-e5 ONNX model from Hugging Face into server/data/hf.
+      - uses: actions/cache@v6
+        with:
+          path: server/data/hf
+          key: hf-${{ hashFiles('server/context/embed.py') }}
+      - run: uv sync --frozen
+      - run: uvx ruff@0.17.6 check .   # pinned: a new ruff release can add rules to the selected sets
+      - run: uv run pytest -q api brain experts core context
+
+  web:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: web/package.json }
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      # RouteContext / LayoutProps come from Next's generated route types, which a fresh checkout lacks.
+      - run: bunx next typegen && bunx tsc --noEmit
+      - run: bun run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose build

@@ -1,0 +1,35 @@
+# Maga in two containers: the backend (FastAPI) and Maga for Family (the son's web app).
+#   cp .env.example .env    # optional: no .env (or empty keys) runs in mock mode
+#   docker compose up -d --build
+# Web app: http://127.0.0.1:3100   Backend: http://<this machine>:8700/healthz
+# To pair a phone on the same Wi-Fi, set PUBLIC_HOST=<this machine's LAN IP>:8700 (in .env or the shell);
+# the Setup page's QR code carries it.
+
+name: maga
+
+services:
+  backend:
+    build: { context: ., dockerfile: server/Dockerfile }   # repo root: it also needs bench/experts/
+    env_file: [{ path: .env, required: false }]   # keys; none at all = mock mode
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-127.0.0.1:8700}
+    # Published on every interface so the phone can reach ws://<host>:8700/v1/session.
+    # The API has no login: use "127.0.0.1:8700:8700" if no phone needs it.
+    ports: ["8700:8700"]
+    # SQLite, the context engine and the 118 MB embedding model (downloaded once on first start).
+    volumes: ["maga-data:/app/server/data"]
+    restart: unless-stopped
+    # The image's HEALTHCHECK polls /healthz; the first start can take a minute or two (model download).
+
+  web:
+    build: ./web
+    environment:   # no .env here: the web app needs no keys
+      MAGA_BACKEND: http://backend:8700
+      MAGA_WEB_OPEN: "1"
+    ports: ["127.0.0.1:3100:3100"]   # no login: this machine only
+    depends_on:
+      backend: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  maga-data:
