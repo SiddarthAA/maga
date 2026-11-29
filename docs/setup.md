@@ -43,7 +43,7 @@ Every variable is listed and commented in [`.env.example`](../.env.example). We 
 | 3 | `ELEVENLABS_API_KEY=...` (or a comma list `ELEVENLABS_API_KEYS=k1,k2` for failover) plus `TTS_PROVIDER=elevenlabs` | https://elevenlabs.io/app/settings/api-keys | Our demo voices: the premade voices **George** (son) and **Alice** (daughter) on `eleven_v3`, with situational tone (calm in an emergency, gentle for reminders, cheerful for rides). Falls back to `eleven_flash_v2_5`, then Sarvam. `eleven_v3` needs a plan that includes it. | Optional (Sarvam works instead). |
 | 4 | `TELEGRAM_BOT_TOKEN=...`, `TELEGRAM_CHAT_ID=...` | Telegram @BotFather → `/newbot`; message your bot, then read `chat.id` from `https://api.telegram.org/bot<token>/getUpdates` | Pushes the family's alerts (missed dose, scam, emergency) and the 8 PM daily summary to a phone | Optional. Alerts are always stored and shown in the web app. |
 | 5 | AWS credentials in `~/.aws` (`default` profile), `AWS_REGION=us-west-2` | AWS IAM | `LLM_PROVIDER=bedrock` (Claude on Amazon Bedrock as the brain) or `TTS_PROVIDER=aws` (Polly), and Polly as a voice fallback | Optional. Not used by default. |
-| 6 | `AGENTEYE_URL`, `AGENTEYE_KEY` | an AgentEye stack (failproof_ai observability) | Traces of every turn, model call, tool, guard verdict, memory read and expert | Optional. A no-op when unset. |
+| 6 | `AGENTEYE_URL`, `AGENTEYE_KEY` | an AgentEye stack ([Failproof AI](https://befailproof.ai) observability) | Traces of every turn, model call, tool, guard verdict, memory read and expert | Optional. A no-op when unset. |
 
 **Minimum sets:**
 

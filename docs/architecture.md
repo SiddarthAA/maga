@@ -102,7 +102,7 @@ A scam gets a spoken warning to her and a critical alert to the family. An emerg
 
 - **Latency log:** every stage calls `mark()` / `timed()` (`server/core/latency.py`), one JSON line per stage: STT, endpoint, guard, context, first token, first audio, `ttfa`, every tool.
 - **Context X-ray:** the engine records each read (intent, items, why each was picked, tokens, milliseconds), shown in the web app.
-- **AgentEye** (failproof_ai): every turn, family task, model call (with tokens), device tool, guard verdict, memory read, expert and screen-agent run is traced (`server/core/agenteye.py`, a no-op unless `AGENTEYE_URL` and `AGENTEYE_KEY` are set). Details: [research/agenteye.md](research/agenteye.md).
+- **AgentEye** ([Failproof AI](https://befailproof.ai)): every turn, family task, model call (with tokens), device tool, guard verdict, memory read, expert and screen-agent run is traced (`server/core/agenteye.py`, a no-op unless `AGENTEYE_URL` and `AGENTEYE_KEY` are set). Details: [research/agenteye.md](research/agenteye.md).
 
 ## Providers and fallbacks
 
