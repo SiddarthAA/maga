@@ -1,0 +1,63 @@
+{
+ "positive_global_styles": [
+  "cinematic",
+  "emotional",
+  "warm piano and soft strings",
+  "tender",
+  "hopeful",
+  "polished production"
+ ],
+ "negative_global_styles": [
+  "vocals",
+  "drums",
+  "EDM",
+  "comedic",
+  "sad"
+ ],
+ "sections": [
+  {
+   "section_name": "nightfall",
+   "duration_ms": 6000,
+   "lines": [],
+   "positive_local_styles": [
+    "soft warm piano",
+    "gentle",
+    "intimate",
+    "starts immediately"
+   ],
+   "negative_local_styles": [
+    "drums",
+    "loud"
+   ]
+  },
+  {
+   "section_name": "the call",
+   "duration_ms": 8500,
+   "lines": [],
+   "positive_local_styles": [
+    "strings join the piano",
+    "warm",
+    "emotional",
+    "hopeful swell",
+    "smiling"
+   ],
+   "negative_local_styles": [
+    "drums",
+    "dark"
+   ]
+  },
+  {
+   "section_name": "resolve",
+   "duration_ms": 4500,
+   "lines": [],
+   "positive_local_styles": [
+    "final warm major chord",
+    "ringing out to silence"
+   ],
+   "negative_local_styles": [
+    "drums",
+    "new melody"
+   ]
+  }
+ ]
+}

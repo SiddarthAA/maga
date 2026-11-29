@@ -1,0 +1,61 @@
+{
+ "positive_global_styles": [
+  "modern tech launch film",
+  "pulsing electronic cinematic",
+  "precise",
+  "confident",
+  "clean synth arpeggios",
+  "polished production",
+  "120 bpm"
+ ],
+ "negative_global_styles": [
+  "vocals",
+  "dubstep",
+  "heavy metal",
+  "comedic",
+  "lo-fi"
+ ],
+ "sections": [
+  {
+   "section_name": "boot",
+   "duration_ms": 3500,
+   "lines": [],
+   "positive_local_styles": [
+    "pulsing synth bass starts immediately",
+    "ticking hi-hats",
+    "building"
+   ],
+   "negative_local_styles": [
+    "silence",
+    "slow intro"
+   ]
+  },
+  {
+   "section_name": "run",
+   "duration_ms": 9000,
+   "lines": [],
+   "positive_local_styles": [
+    "driving electronic cinematic groove",
+    "arpeggios",
+    "confident",
+    "constant energy"
+   ],
+   "negative_local_styles": [
+    "breakdown",
+    "quiet"
+   ]
+  },
+  {
+   "section_name": "halt",
+   "duration_ms": 3000,
+   "lines": [],
+   "positive_local_styles": [
+    "one final hit on beat one",
+    "then a clean short tail to silence"
+   ],
+   "negative_local_styles": [
+    "drums after the hit"
+   ]
+  }
+ ]
+}

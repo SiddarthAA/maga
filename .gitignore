@@ -1,11 +1,41 @@
+# secrets and local config
 .env
 .env.*
+!.env.example
+*.keystore
+*.jks
+
+# dependencies and builds
 node_modules/
 .venv/
 __pycache__/
-.DS_Store
+*.pyc
+.next/
 cdk.out/
-.board/
-!.env.example
+.DS_Store
+
+# runtime data (SQLite, the context engine's files, logs)
 server/data/
 bench/logs/
+
+# video renders, caches and footage (sources stay; outputs go to GitHub Releases)
+media/**/out/
+media/**/old/
+media/**/cache/
+media/**/frames/
+media/**/samples*/
+media/**/send*/
+media/story/voice/
+media/story/vox/*.wav
+media/story/sfx/
+media/**/*.wav
+media/**/*.mp3
+media/**/*.mp4
+media/**/*.gif
+media/**/cover.png
+media/**/render.log
+media/story/samples*.json
+media/story/web.png
+media/story/lines.json
+# a commercial brand font, not used by any stage (do not redistribute)
+media/**/architype*

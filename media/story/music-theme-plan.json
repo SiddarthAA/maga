@@ -1,0 +1,94 @@
+{
+ "positive_global_styles": [
+  "cinematic trailer score",
+  "Indian percussion, dhol and taiko",
+  "punchy and modern",
+  "polished production",
+  "supportive underscore that leaves room for dialogue",
+  "120 bpm"
+ ],
+ "negative_global_styles": [
+  "vocals",
+  "lyrics",
+  "choir",
+  "EDM",
+  "dubstep",
+  "heavy metal",
+  "comedic",
+  "lo-fi",
+  "intro",
+  "fade in"
+ ],
+ "sections": [
+  {
+   "section_name": "main theme",
+   "duration_ms": 24300,
+   "lines": [],
+   "positive_local_styles": [
+    "starts at full energy on the very first beat",
+    "huge impact on beat one",
+    "driving cinematic groove",
+    "dhol and taiko",
+    "strings ostinato",
+    "bansuri melody",
+    "bright and confident",
+    "constant energy throughout"
+   ],
+   "negative_local_styles": [
+    "intro",
+    "build-up",
+    "breakdown",
+    "quiet start",
+    "fade in",
+    "dark"
+   ]
+  },
+  {
+   "section_name": "lift",
+   "duration_ms": 8800,
+   "lines": [],
+   "positive_local_styles": [
+    "same groove, even bigger",
+    "fuller drums",
+    "pulsing bass",
+    "soaring strings",
+    "constant high energy"
+   ],
+   "negative_local_styles": [
+    "breakdown",
+    "quiet",
+    "sad"
+   ]
+  },
+  {
+   "section_name": "breakdown",
+   "duration_ms": 5600,
+   "lines": [],
+   "positive_local_styles": [
+    "drums stop instantly on beat one",
+    "warm solo piano",
+    "soft strings",
+    "tender",
+    "quiet"
+   ],
+   "negative_local_styles": [
+    "drums",
+    "percussion"
+   ]
+  },
+  {
+   "section_name": "finale",
+   "duration_ms": 4900,
+   "lines": [],
+   "positive_local_styles": [
+    "one final huge cinematic impact on beat one",
+    "warm major chord",
+    "bansuri echo",
+    "ringing out to silence"
+   ],
+   "negative_local_styles": [
+    "drums after the impact"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,20 @@
+{
+  "positive_global_styles": ["cinematic trailer score", "Indian percussion, dhol and taiko", "punchy and modern", "polished production", "supportive underscore that leaves room for dialogue", "120 bpm"],
+  "negative_global_styles": ["vocals", "lyrics", "choir", "EDM", "dubstep", "heavy metal", "comedic", "lo-fi"],
+  "sections": [
+    {"section_name": "cold open", "duration_ms": 3300, "lines": [],
+     "positive_local_styles": ["near silence", "low tense drone", "soft ticking clock pulse", "suspense"], "negative_local_styles": ["drums", "melody"]},
+    {"section_name": "the save", "duration_ms": 6700, "lines": [],
+     "positive_local_styles": ["massive cinematic hit on the first beat", "dark sustained low strings after the hit", "uneasy", "sparse", "sad cello"], "negative_local_styles": ["groove", "happy"]},
+    {"section_name": "the problem", "duration_ms": 8900, "lines": [],
+     "positive_local_styles": ["building tension", "taiko pulse getting faster", "string ostinato", "rising riser into a drop", "glitchy texture"], "negative_local_styles": ["happy", "full drum kit"]},
+    {"section_name": "the drop and her day", "duration_ms": 24300, "lines": [],
+     "positive_local_styles": ["huge drop on the first beat", "driving uplifting cinematic groove", "dhol and taiko", "strings ostinato", "bansuri hook melody", "bright and confident", "120 bpm"], "negative_local_styles": ["dark", "sparse"]},
+    {"section_name": "the depth", "duration_ms": 8800, "lines": [],
+     "positive_local_styles": ["bigger energy", "fuller drums", "pulsing bass", "rising strings", "building intensity", "120 bpm"], "negative_local_styles": ["sad", "sparse"]},
+    {"section_name": "resolve", "duration_ms": 5600, "lines": [],
+     "positive_local_styles": ["sudden breakdown", "warm solo piano", "soft strings", "tender", "emotional"], "negative_local_styles": ["drums"]},
+    {"section_name": "end card", "duration_ms": 4900, "lines": [],
+     "positive_local_styles": ["final cinematic impact on the first beat", "dhol hit", "warm major chord", "bansuri echo", "ringing out to silence"], "negative_local_styles": ["drums after the impact"]}
+  ]
+}

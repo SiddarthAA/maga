@@ -1,0 +1,18 @@
+{
+  "positive_global_styles": ["cinematic trailer score", "Indian percussion, dhol and taiko", "punchy and modern", "polished production", "supportive underscore that leaves room for dialogue", "120 bpm", "each section starts exactly at its boundary"],
+  "negative_global_styles": ["vocals", "lyrics", "choir", "EDM", "dubstep", "heavy metal", "comedic", "lo-fi"],
+  "sections": [
+    {"section_name": "tension", "duration_ms": 10000, "lines": [],
+     "positive_local_styles": ["dark suspense underscore", "low drone", "slow ticking pulse", "sparse", "quiet", "steady, no build-up"], "negative_local_styles": ["drums", "melody", "loud", "silence"]},
+    {"section_name": "build", "duration_ms": 8900, "lines": [],
+     "positive_local_styles": ["steady build-up", "taiko pulse that speeds up", "rising string ostinato", "riser", "ends with a sharp cutoff"], "negative_local_styles": ["happy", "full drum kit", "melody"]},
+    {"section_name": "main theme", "duration_ms": 24300, "lines": [],
+     "positive_local_styles": ["full energy from the very first beat", "huge impact on beat one", "no intro, no build-up", "driving cinematic groove", "dhol and taiko", "strings ostinato", "bansuri melody", "bright and confident", "constant energy throughout"], "negative_local_styles": ["build-up", "breakdown", "quiet intro", "dark"]},
+    {"section_name": "lift", "duration_ms": 8800, "lines": [],
+     "positive_local_styles": ["same groove, even bigger", "fuller drums", "pulsing bass", "soaring strings", "constant high energy"], "negative_local_styles": ["breakdown", "quiet", "sad"]},
+    {"section_name": "breakdown", "duration_ms": 5600, "lines": [],
+     "positive_local_styles": ["drums stop instantly on beat one", "warm solo piano", "soft strings", "tender", "quiet"], "negative_local_styles": ["drums", "percussion"]},
+    {"section_name": "finale", "duration_ms": 4900, "lines": [],
+     "positive_local_styles": ["one final huge cinematic impact on beat one", "warm major chord", "bansuri echo", "ringing out to silence"], "negative_local_styles": ["drums after the impact"]}
+  ]
+}

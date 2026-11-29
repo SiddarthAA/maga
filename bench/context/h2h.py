@@ -555,7 +555,7 @@ def write_md(res):
                  f"{HS['mem0@10']['accuracy']:.0%} and vector {HS['vector@10']['accuracy']:.0%}, so Mem0 still leads by "
                  "about 10 points on LoCoMo; we keep the household lead (92%, 0 leaks), 12 ms local reads, and the same "
                  "write-time call budget.")
-    cp = HERE.parents[1] / "context/research/context.md"
+    cp = HERE.parents[1] / "docs/research/context.md"
     txt = cp.read_text()
     start, end = "<!-- h2h -->", "<!-- /h2h -->"
     block = f"{start}\n{para}\n{end}"

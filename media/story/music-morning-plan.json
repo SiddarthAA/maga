@@ -1,0 +1,50 @@
+{
+ "positive_global_styles": [
+  "cinematic",
+  "emotional",
+  "solo piano",
+  "polished production",
+  "intimate"
+ ],
+ "negative_global_styles": [
+  "vocals",
+  "drums",
+  "EDM",
+  "comedic"
+ ],
+ "sections": [
+  {
+   "section_name": "lonely",
+   "duration_ms": 4000,
+   "lines": [],
+   "positive_local_styles": [
+    "lonely solo piano",
+    "sparse",
+    "melancholic",
+    "slow",
+    "quiet",
+    "starts immediately"
+   ],
+   "negative_local_styles": [
+    "drums",
+    "strings"
+   ]
+  },
+  {
+   "section_name": "swell",
+   "duration_ms": 6500,
+   "lines": [],
+   "positive_local_styles": [
+    "warm strings swell in under the piano",
+    "rising",
+    "cinematic",
+    "growing bigger and brighter",
+    "anticipation"
+   ],
+   "negative_local_styles": [
+    "drums",
+    "resolution"
+   ]
+  }
+ ]
+}

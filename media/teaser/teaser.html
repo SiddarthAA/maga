@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>maga · the story</title>
+<!-- Maga in ~37 s, for X / LinkedIn: her story, then the system. Three acts on one deterministic timeline:
+       act 1  the problem: amma, a phone full of apps; they fade; one orb is left; she talks; we push into the orb
+       act 2  one request followed through maga, one idea per shot: listens + checks, remembers, an expert plans, her yes, her family
+       act 3  a slow pull back to the whole system, the numbers, the end card
+     Timings are in BEATS at 72 BPM (4 beats = a bar = 3.33 s), so picture and music share one grid. Everything eases; nothing pops.
+     data-in="b[,dur]" / data-out="b[,dur]": fade (and rise) in / out · data-v="--on b dur [b2 dur2]; …": a CSS variable 0→1(→0)
+     data-move="b x y; b x y; …": eased moves between keys · data-words="a,b": words fade in one by one · data-grow="b,dur": bars grow
+     Open it to watch it loop; ?capture waits for render.mjs, which drives window.renderBeat(b). -->
+<style>
+@font-face{font-family:"Pixelify Sans";src:url(fonts/pixelify-sans.woff2) format("woff2");unicode-range:U+0-34,U+36-FFFF}
+@font-face{font-family:"Inter";src:url(fonts/inter-regular.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";src:url(fonts/jetbrains-mono-regular.woff2) format("woff2")}
+@font-face{font-family:"Noto Sans Devanagari";src:url(fonts/noto-sans-devanagari.woff2) format("woff2")}
+:root{--bg:#0f1210;--ink:#ecebe7;--body:#d3d8d1;--mute:#8a948c;--dim:#5b655d;--panel:#141815;--panel2:#101411;--edge:#2b342d;--shade:#090b0a;
+  --g:#7CC242;--gdim:#3c6224;--gbg:#15210f;--amber:#F2A93B;--gold:#F2C14E;
+  --person:#d6d3cb;--medicine:#7CC242;--dose:#55b9a3;--place:#6f9ed6;--conv:#a68ad8}
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{font-variant-ligatures:none}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(var(--fit,1));overflow:hidden;
+  color:var(--body);font-family:Inter,"Noto Sans Devanagari",sans-serif;
+  background:linear-gradient(rgba(205,240,190,.03) 1px,transparent 1px) 0 0/96px 96px,linear-gradient(90deg,rgba(205,240,190,.03) 1px,transparent 1px) 0 0/96px 96px,
+    linear-gradient(rgba(205,240,190,.015) 1px,transparent 1px) 0 0/24px 24px,linear-gradient(90deg,rgba(205,240,190,.015) 1px,transparent 1px) 0 0/24px 24px,
+    radial-gradient(ellipse at 50% 45%,#161c17,#0c0f0d 75%)}
+.a{position:absolute}
+.layer{position:absolute;left:0;top:0;width:1920px;height:1080px}
+#cam,#home{transform-origin:0 0}
+.px{font-family:"Pixelify Sans",Inter,sans-serif;font-weight:400;line-height:1.15}
+.mono{font-family:"JetBrains Mono","Noto Sans Devanagari",monospace}
+.dev{font-family:"Noto Sans Devanagari",Inter,sans-serif}
+.nw{white-space:nowrap}
+svg{display:block;overflow:visible}
+
+/* panels, wires, chips (slide 16) */
+.box{position:absolute;background:var(--panel);border:2px solid var(--edge);box-shadow:6px 6px 0 var(--shade);box-sizing:border-box}
+.box.g{border-color:#34452c;box-shadow:6px 6px 0 var(--shade),0 0 90px -20px rgba(124,194,66,.28)}
+.bar{position:absolute;left:-2px;right:-2px;top:-2px;height:4px;background:var(--g)}
+.in,.scr{position:absolute;background:var(--panel2);border:2px solid var(--edge);box-sizing:border-box}
+.scr{background:#0c110d}
+.bub{position:absolute;padding:8px 16px 10px;background:#1b211c;border:2px solid var(--edge);color:var(--ink);white-space:nowrap}
+.bub .en{display:block;font:400 14px "JetBrains Mono",monospace;color:var(--mute);margin-top:2px}
+.tail{position:absolute;left:30px;top:calc(100% - 2px)}
+.ul{display:flex;flex-direction:column;gap:9px;font:400 19px/1.2 "JetBrains Mono",monospace;color:var(--ink);white-space:nowrap}
+.ul div{display:flex;align-items:center;gap:14px}
+.ul div::before{content:"";width:10px;height:10px;background:var(--g);flex:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips span{padding:3px 8px 5px;border:2px solid var(--edge);background:#111512;font:400 15px "JetBrains Mono",monospace;color:var(--body)}
+.wire{position:absolute;height:4px;background:linear-gradient(90deg,var(--gdim) 4px,transparent 4px) 0 0/12px 4px}
+.wire.dim{background:linear-gradient(90deg,#2f3831 4px,transparent 4px) 0 0/12px 4px}
+.wire b{position:absolute;left:-10px;right:-10px;bottom:14px;text-align:center;font:400 16px "JetBrains Mono",monospace;color:var(--g);white-space:nowrap}
+.wire.dim b{color:var(--mute)}
+.wire>span{position:absolute;right:-6px;top:-3px}
+.wire.back>span{right:auto;left:-6px;transform:scaleX(-1)}
+.wire .pk{position:absolute;top:-2px;width:8px;height:8px;background:var(--g);animation:xpk 1.6667s linear infinite}
+.wire.dim .pk{background:var(--mute);animation-direction:reverse}
+@keyframes xpk{from{left:0}to{left:calc(100% - 8px)}}
+.pk1{left:0;top:0;width:12px;height:12px;translate:-50% -50%;background:var(--g);box-shadow:0 0 16px 2px rgba(124,194,66,.8)}
+.ctr{left:0;top:0;translate:-50% -50%}
+.lane{display:flex;align-items:center;gap:10px;padding:5px 12px 7px;border:2px solid var(--g);background:var(--gbg);color:var(--ink);white-space:nowrap;font:400 18px "JetBrains Mono","Noto Sans Devanagari",monospace;box-shadow:0 0 26px -4px rgba(124,194,66,.6)}
+
+/* lit states blend with --on (0..1), set per frame */
+.step{--on:0;position:absolute;top:380px;width:118px;height:100px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;box-sizing:border-box;
+  font:400 24px/1 "Pixelify Sans",Inter,sans-serif;border:2px solid color-mix(in srgb,var(--g) calc(var(--on)*100%),var(--edge));
+  background:color-mix(in srgb,var(--gbg) calc(var(--on)*100%),var(--panel2));color:color-mix(in srgb,var(--ink) calc(var(--on)*100%),var(--mute));
+  box-shadow:0 0 34px -6px rgba(124,194,66,calc(var(--on)*.5))}
+.step svg{filter:saturate(var(--on)) brightness(calc(.55 + .45*var(--on)))}
+.dot{position:absolute;top:427px;width:6px;height:6px;background:var(--g)}
+.lbl{position:absolute;top:492px;width:140px;text-align:center;font:400 15px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+.tick{position:absolute;width:26px;height:26px;display:grid;place-items:center;background:var(--gbg);border:2px solid var(--g)}
+.cab{--on:0}
+.cab svg{filter:saturate(calc(.4 + .6*var(--on))) brightness(calc(.8 + .2*var(--on))) drop-shadow(0 0 12px rgba(124,194,66,calc(var(--on)*.4)))}
+.cab .lip{fill:color-mix(in srgb,var(--g) calc(var(--on)*100%),#4d584e)}
+.cab .cled{fill:color-mix(in srgb,var(--g) calc(var(--on)*100%),#2d352f)}
+.cl{width:64px;text-align:center;font-size:15px;color:var(--body)}
+.ch{position:absolute;left:238px;display:flex;align-items:center;gap:10px;font:400 15px/18px "JetBrains Mono",monospace;color:var(--ink);white-space:nowrap}
+.ch>i{width:8px;height:8px;background:var(--g)}
+.ch u{position:absolute;left:112px;top:0;height:16px;display:flex;align-items:flex-end;gap:3px}
+.ch u b{width:5px;background:var(--g);transform-origin:50% 100%}
+.ch em{position:absolute;left:162px;font-style:normal;font-size:14px;color:var(--mute)}
+.stamp{padding:4px 14px 6px;border:3px solid var(--g);background:rgba(21,33,15,.94);color:var(--g);font:400 30px "Pixelify Sans",Inter,sans-serif;white-space:nowrap;rotate:-5deg;box-shadow:0 0 34px -4px rgba(124,194,66,.6)}
+.ex{--on:0;position:absolute;left:12px;width:274px;height:28px;padding:0 6px;box-sizing:border-box;display:flex;align-items:center;gap:12px;font:400 18px "JetBrains Mono",monospace;color:var(--ink);
+  border:2px solid color-mix(in srgb,var(--g) calc(var(--on)*100%),transparent);background:color-mix(in srgb,var(--gbg) calc(var(--on)*100%),transparent)}
+.ex em{margin-left:auto;font-style:normal;font-size:15px;color:var(--mute)}
+.plan{--on:0;position:absolute;left:18px;top:154px;width:262px;height:32px;box-sizing:border-box;display:flex;align-items:center;padding:0 10px;font:400 15px "JetBrains Mono",monospace;color:var(--g);white-space:nowrap;
+  border:2px solid color-mix(in srgb,var(--g) calc(var(--on)*100%),var(--gdim));background:color-mix(in srgb,var(--gbg) calc(var(--on)*100%),transparent)}
+.gate{--on:0;--ok:0;position:absolute;box-sizing:border-box;font:400 22px Inter,sans-serif;color:var(--body);white-space:nowrap;
+  border:2px solid color-mix(in srgb,var(--g) calc(var(--ok)*100%),var(--amber));
+  background:color-mix(in srgb,rgba(124,194,66,.1) calc(var(--ok)*100%),rgba(242,169,59,calc(.07 + .14*var(--on))));
+  box-shadow:0 0 60px -8px rgba(242,169,59,calc(var(--on)*(1 - var(--ok))*.6)),0 0 50px -10px rgba(124,194,66,calc(var(--ok)*.6))}
+.gl{position:absolute;inset:0 22px;display:flex;align-items:center;gap:18px}
+.gl>span:first-child{flex:none}
+.wk{position:absolute;display:flex;gap:5px}
+.wk b{width:14px;height:14px;background:var(--g)}
+.wk b.no{background:none;border:2px solid var(--gdim);box-sizing:border-box}
+.row{--on:0;position:absolute;left:12px;width:244px;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:0 10px;font:400 14px "JetBrains Mono",monospace;color:var(--body);white-space:nowrap;
+  border:2px solid color-mix(in srgb,var(--g) calc(var(--on)*100%),transparent);background:color-mix(in srgb,var(--gbg) calc(var(--on)*100%),transparent);
+  box-shadow:0 0 26px -6px rgba(124,194,66,calc(var(--on)*.6))}
+.st{position:absolute;top:902px;width:400px;display:flex;align-items:center;gap:20px}
+.st>b{font:400 60px/1 "Pixelify Sans",Inter,sans-serif;color:var(--g);white-space:nowrap}
+.st div{font:400 22px/1.3 Inter,sans-serif;color:var(--ink);white-space:nowrap}
+.st span{display:block;color:var(--mute)}
+
+/* act 1: her room */
+.handset{position:absolute;background:#0b0d0c;border:4px solid #3a433b;box-shadow:10px 10px 0 var(--shade)}
+.handset .notch{position:absolute;left:50%;top:16px;width:80px;height:12px;translate:-50% 0;background:#2b342d}
+.app{position:absolute;display:flex;flex-direction:column;align-items:center;gap:10px;font:400 17px "JetBrains Mono",monospace;color:var(--mute)}
+
+/* words: lower third (acts 1-2), poster title (act 3) */
+.lt{position:absolute;left:112px;top:846px}
+.l1{font-size:66px;color:var(--ink);white-space:nowrap}
+.l2{margin-top:10px;font:400 30px "JetBrains Mono","Noto Sans Devanagari",monospace;color:var(--mute);white-space:nowrap;letter-spacing:.01em}
+#lowscrim{background:linear-gradient(0deg,rgba(9,11,10,.94) 0,rgba(9,11,10,.8) 150px,rgba(9,11,10,0) 330px)}
+#topscrim{background:linear-gradient(180deg,rgba(9,11,10,.92) 0,rgba(9,11,10,.75) 160px,rgba(9,11,10,0) 250px)}
+
+/* the end card */
+.brand{font-size:230px;line-height:1;color:var(--ink);white-space:nowrap}
+.badge{display:flex;align-items:center;gap:20px;padding:12px 26px 14px;border:3px solid var(--gold);background:rgba(242,193,78,.08);box-shadow:6px 6px 0 var(--shade),0 0 50px -12px rgba(242,193,78,.55);white-space:nowrap}
+
+/* film: vignette, grain, black */
+#vig{background:radial-gradient(ellipse 75% 70% at 50% 46%,transparent 45%,rgba(0,0,0,.62) 100%);pointer-events:none}
+#grain{opacity:.075;mix-blend-mode:overlay;pointer-events:none}
+#black{background:#000;pointer-events:none}
+
+/* idle loops: slow, and all divide a bar (3.333 s) */
+.orb{filter:drop-shadow(0 0 16px rgba(124,194,66,.5))}
+.orb.on{animation:breathe 3.3333s ease-in-out infinite}
+@keyframes breathe{0%,100%{filter:drop-shadow(0 0 14px rgba(124,194,66,.45))}50%{filter:drop-shadow(0 0 34px rgba(124,194,66,.8))}}
+.rings path{opacity:0;animation:ring 1.6667s ease-out infinite}
+.rings path.rb{animation-delay:.4167s}
+@keyframes ring{0%{opacity:.7}100%{opacity:0}}
+.eyes{transform-box:fill-box;transform-origin:center;animation:blink 3.3333s step-end infinite}
+@keyframes blink{0%{transform:scaleY(1)}90%{transform:scaleY(.2)}95%{transform:scaleY(1)}}
+.cab .cled{animation:led 1.6667s ease-in-out infinite}
+.cab .cled.b2{animation-delay:-.8333s}
+@keyframes led{50%{opacity:.35}}
+</style>
+</head>
+<body>
+<div id="stage">
+
+<!-- ======================= act 1: her room ======================= -->
+<div id="homewrap" class="layer" data-out="11.6,0.9">
+<div id="home" class="layer">
+  <div class="a" style="left:780px;top:60px;width:820px;height:820px;background:radial-gradient(circle,rgba(124,194,66,.22),rgba(124,194,66,0) 62%)" data-v="--o 5.25 2" data-op="--o"></div>
+  <div class="a" style="left:560px;top:700px;width:860px;height:60px;background:radial-gradient(ellipse,rgba(0,0,0,.55),transparent 70%)"></div>
+  <div class="a" style="left:640px;top:420px" data-sprite="amma" data-k="14"></div>
+  <div class="handset" style="left:1010px;top:150px;width:340px;height:640px"><i class="notch"></i>
+    <div class="a" style="left:16px;top:46px;width:300px;height:560px;background:#0c110d;overflow:hidden">
+      <div class="app" style="left:42px;top:56px" data-out="4,1.25" data-drift="4,30"><span data-sprite="i_play" data-k="8"></span>video</div>
+      <div class="app" style="left:166px;top:56px" data-out="4.35,1.25" data-drift="4.35,30"><span data-sprite="i_ride" data-k="8"></span>rides</div>
+      <div class="app" style="left:42px;top:226px" data-out="4.7,1.25" data-drift="4.7,30"><span data-sprite="i_chat" data-k="8"></span>chat</div>
+      <div class="app" style="left:166px;top:226px" data-out="5.05,1.25" data-drift="5.05,30"><span data-sprite="i_pin" data-k="8"></span>maps</div>
+      <div class="app" style="left:42px;top:396px" data-out="5.4,1.25" data-drift="5.4,30"><span data-sprite="i_pay" data-k="8"></span>pay</div>
+      <div class="app" style="left:166px;top:396px" data-out="5.75,1.25" data-drift="5.75,30"><span data-sprite="i_cam" data-k="8"></span>camera</div>
+      <div class="a rings" style="left:-12px;top:118px" data-sprite="rings" data-k="12" data-in="8.5,1"></div>
+      <div class="a orb on" style="left:60px;top:190px" data-sprite="orb" data-k="12" data-in="6.25,1.75"></div>
+      <div class="a mono nw" style="left:0;width:300px;top:410px;text-align:center;font-size:18px;color:var(--mute)" data-in="7,1.25">tap and talk</div>
+    </div>
+  </div>
+  <div class="bub" style="left:430px;top:200px;padding:14px 26px 16px" data-in="8.25,1">
+    <div class="dev" style="font-size:44px;line-height:1.3" data-words="8.5,9.5">मुझे मंदिर जाना है</div>
+    <span class="en" style="font-size:24px;margin-top:6px" data-in="9.75,1">i want to go to the temple</span>
+    <div class="tail" style="left:210px"></div>
+  </div>
+</div>
+</div>
+<div id="bloom" class="layer" style="background:radial-gradient(circle at 1180px 480px,rgba(190,240,150,.95),rgba(124,194,66,.55) 25%,rgba(15,18,16,0) 70%)" data-in="10.75,1.25" data-out="12,1.25"></div>
+
+<!-- ======================= act 2-3: the system (slide 16's world, shot with a camera) ======================= -->
+<div id="world" class="layer" data-in="11.75,0.75" data-out="39.1,0.85">
+<div id="cam" class="layer">
+
+  <div class="box blk" data-blk="phone" style="left:110px;top:250px;width:320px;height:600px"><div class="bar"></div>
+    <div class="a px nw" style="left:24px;top:20px;font-size:32px;color:var(--ink)">her phone</div>
+    <div class="a mono nw" style="left:24px;top:66px;font-size:16px;color:var(--mute)">android app · tap and talk</div>
+    <div class="bub" style="left:22px;top:110px">
+      <div class="dev" style="font-size:28px;line-height:1.35">मुझे मंदिर जाना है</div>
+      <span class="en">i want to go to the temple</span>
+      <div class="tail"></div>
+    </div>
+    <div class="a" style="left:30px;top:252px" data-sprite="amma" data-k="7"></div>
+    <div class="a" style="left:178px;top:236px;filter:drop-shadow(0 0 18px rgba(124,194,66,.3))" data-sprite="phone" data-k="7"></div>
+    <div class="a mono" style="left:24px;top:456px;font-size:15px;color:var(--mute)">maga drives her apps</div>
+    <div class="a chips" style="left:24px;top:484px;width:272px"><span>youtube</span><span>uber</span><span>whatsapp</span><span>calls</span><span>maps</span><span>camera</span></div>
+  </div>
+
+  <div class="a blk layer" data-blk="win">
+    <div class="wire" style="left:440px;top:470px;width:70px"><b>voice</b><i class="pk"></i><span data-sprite="arrow" data-k="2"></span></div>
+    <div class="wire dim back" style="left:440px;top:530px;width:70px"><b>reply</b><i class="pk"></i><span data-sprite="arrowd" data-k="2"></span></div>
+  </div>
+
+  <div class="box g blk" data-blk="server" style="left:520px;top:250px;width:880px;height:600px"><div class="bar"></div>
+    <div class="a orb on" style="left:24px;top:20px" data-sprite="orb" data-k="3"></div>
+    <div class="a px nw" style="left:84px;top:20px;font-size:36px;color:var(--ink)">maga server</div>
+    <div class="a mono nw" style="right:28px;top:34px;font-size:16px;color:var(--mute)">fastapi · one websocket per phone</div>
+  </div>
+
+  <div class="a blk layer" data-blk="steps">
+    <div class="step" style="left:549px" data-v="--on 12.75 1"><span data-sprite="mic" data-k="3"></span><div>ears</div></div>
+    <div class="step" style="left:689px" data-v="--on 14.25 1"><span data-sprite="shield" data-k="3"></span><div>guard</div></div>
+    <div class="step" style="left:829px" data-v="--on 16 1"><span data-sprite="db" data-k="3"></span><div>memory</div></div>
+    <div class="step" style="left:969px" data-v="--on 20.25 1"><span data-sprite="chip" data-k="3"></span><div>brain</div></div>
+    <div class="step" style="left:1109px" data-v="--on 21 1"><span data-sprite="apps" data-k="3"></span><div>tools</div></div>
+    <div class="step" style="left:1249px" data-v="--on 25 1"><span data-sprite="wave" data-k="3"></span><div>voice</div></div>
+    <i class="dot" style="left:675px"></i><i class="dot" style="left:815px"></i><i class="dot" style="left:955px"></i><i class="dot" style="left:1095px"></i><i class="dot" style="left:1235px"></i>
+    <div class="lbl" style="left:538px">saaras:v4</div><div class="lbl" style="left:678px">rules → llm</div><div class="lbl" style="left:818px;color:var(--g)">9.6 ms · local</div>
+    <div class="lbl" style="left:958px">gpt-5.6-sol</div><div class="lbl" style="left:1098px">apps + experts</div><div class="lbl" style="left:1238px">elevenlabs</div>
+    <div class="tick" style="left:780px;top:368px" data-in="14.75,0.75"><span data-sprite="check" data-k="2"></span></div>
+    <div class="a lane ctr dev" style="font-size:20px" data-move="12 608 352; 13.5 608 352; 14.25 748 352; 15.25 748 352; 16 888 352" data-in="12.25,1" data-out="20,0.75">मुझे मंदिर जाना है</div>
+    <div class="a lane ctr" data-move="20 1028 352; 20.75 1028 352; 21.25 1168 352; 21.5 1168 352; 22.25 1218 636" data-in="20.25,0.75" data-out="21.75,0.6">ride → temple</div>
+  </div>
+
+  <div class="in blk" data-blk="ctx" style="left:549px;top:536px;width:500px;height:200px">
+    <div class="a px nw" style="left:18px;top:10px;font-size:26px;color:var(--ink)">context engine</div>
+    <div class="a mono" style="right:16px;top:18px;font-size:15px;color:var(--mute)" data-out="19.25,0.5">no llm at read time</div>
+    <div class="a cab" style="left:18px;top:52px" data-cab="amma" data-k="1.5" data-v="--on 17 1"></div>
+    <div class="a cab" style="left:82px;top:52px" data-cab="appa" data-k="1.5"></div>
+    <div class="a cab" style="left:146px;top:52px" data-cab="household" data-k="1.5"></div>
+    <div class="a mono cl" style="left:12px;top:126px">amma</div><div class="a mono cl" style="left:76px;top:126px">appa</div><div class="a mono cl" style="left:140px;top:126px">home</div>
+    <div class="a mono nw" style="left:18px;top:158px;font-size:14px;color:var(--mute)">one file per person</div>
+    <div class="a" style="left:218px;top:52px;width:2px;height:130px;background:var(--edge)"></div>
+    <div class="ch" style="top:54px"><i></i>keywords<u data-grow="17.25,0.75"><b style="height:8px"></b><b style="height:14px"></b><b style="height:10px"></b><b style="height:16px"></b><b style="height:6px"></b></u><em>bm25</em></div>
+    <div class="ch" style="top:80px"><i></i>names<u data-grow="17.75,0.75"><b style="height:14px"></b><b style="height:10px"></b><b style="height:16px"></b><b style="height:6px"></b><b style="height:4px"></b></u><em>aliases</em></div>
+    <div class="ch" style="top:106px"><i></i>meaning<u data-grow="18.25,0.75"><b style="height:16px"></b><b style="height:12px"></b><b style="height:6px"></b><b style="height:10px"></b><b style="height:8px"></b></u><em>e5 · onnx</em></div>
+    <div class="ch" style="top:132px"><i></i>graph<u data-grow="18.75,0.75"><b style="height:6px"></b><b style="height:10px"></b><b style="height:14px"></b><b style="height:8px"></b><b style="height:16px"></b></u><em>pagerank</em></div>
+    <div class="a mono nw" style="left:238px;top:164px;font-size:15px;color:var(--ink)">fuse + pack <span style="color:var(--g)">≤ 450 tokens</span></div>
+    <div class="a stamp" style="left:318px;top:-22px" data-in="19.25,0.75" data-pop="1" data-out="22,1">9.6 ms</div>
+  </div>
+
+  <div class="in blk" data-blk="exp" style="left:1069px;top:536px;width:302px;height:200px">
+    <div class="a px nw" style="left:18px;top:10px;font-size:26px;color:var(--ink)">experts</div>
+    <div class="a mono" style="right:16px;top:18px;font-size:15px;color:var(--mute)">cited · guarded</div>
+    <div class="ex" style="top:52px"><span data-sprite="check" data-k="2"></span>health<em>86% right</em></div>
+    <div class="ex" style="top:86px" data-v="--on 22 1"><span data-sprite="check" data-k="2"></span>rides<em>uber</em></div>
+    <div class="ex" style="top:120px"><span data-sprite="check" data-k="2"></span>youtube<em>bhajans</em></div>
+    <div class="a mono" style="left:18px;top:154px;width:262px;height:32px;box-sizing:border-box;border:2px dashed var(--edge);display:grid;place-items:center;font-size:15px;color:var(--mute)" data-out="22.25,0.75">+ any need, from one line</div>
+    <div class="plan" data-in="22.5,0.75" data-v="--on 23 1"><span data-words="22.6,23.2">temple · uber auto · ~₹95</span></div>
+  </div>
+
+  <div class="a blk layer" data-blk="gate">
+    <div class="gate" style="left:549px;top:756px;width:822px;height:60px" data-v="--on 24.5 1 32.5 1; --ok 27 1 32.5 1.25">
+      <div class="gl" data-out="27,0.6" data-in="33,1"><span data-sprite="lock" data-k="3"></span><span class="px" style="font-size:24px;color:var(--amber)">safety gate</span>nothing sent, booked or paid without a yes</div>
+      <div class="gl" data-in="27.1,0.8" data-out="32.5,0.6"><span data-sprite="unlock" data-k="3"></span><span class="px" style="font-size:24px;color:var(--g)">booked</span><span style="color:var(--ink)">auto to the temple · ~₹95 · with her yes</span></div>
+    </div>
+    <div class="bub" style="left:580px;top:572px;display:flex;align-items:center;gap:14px" data-in="25,1" data-out="28,0.75">
+      <span class="orb on" data-sprite="orb" data-k="2"></span>
+      <div><div class="dev" style="font-size:28px;line-height:1.3">बुक कर दूँ?</div><span class="en">shall i book it? auto · ~₹95</span></div>
+      <div class="tail"></div>
+    </div>
+    <div class="bub" style="left:1090px;top:610px;display:flex;align-items:center;gap:14px" data-in="26.25,1" data-out="28,0.75">
+      <span data-sprite="amma" data-k="2"></span>
+      <div><div class="dev" style="font-size:34px;line-height:1.2">हाँ</div><span class="en">yes</span></div>
+    </div>
+  </div>
+
+  <div class="a blk layer" data-blk="wout">
+    <div class="wire" style="left:1410px;top:470px;width:70px"><b>her day</b><i class="pk"></i><span data-sprite="arrow" data-k="2"></span></div>
+    <div class="wire dim back" style="left:1410px;top:530px;width:70px"><b>tasks</b><i class="pk"></i><span data-sprite="arrowd" data-k="2"></span></div>
+  </div>
+  <div class="a pk1" data-move="28 1394 786; 28.75 1394 472; 29.25 1486 472" data-in="28,0.25" data-out="29.25,0.25"></div>
+
+  <div class="box blk" data-blk="family" style="left:1490px;top:250px;width:320px;height:600px"><div class="bar"></div>
+    <div class="a px nw" style="left:24px;top:20px;font-size:30px;color:var(--ink)">maga for family</div>
+    <div class="a mono nw" style="left:24px;top:64px;font-size:16px;color:var(--mute)">web app for her family</div>
+    <div class="scr" style="left:24px;top:104px;width:272px;height:304px">
+      <div class="a mono" style="left:14px;top:12px;font-size:16px;color:var(--ink)">good morning.</div>
+      <div class="a mono" style="left:14px;top:36px;font-size:13px;color:var(--mute)">amma is doing fine</div>
+      <svg class="a" style="left:16px;top:62px" width="236" height="92" viewBox="0 0 224 108" shape-rendering="crispEdges">
+        <g stroke="#3a433b" stroke-width="2"><line x1="112" y1="52" x2="30" y2="20"/><line x1="112" y1="52" x2="24" y2="78"/><line x1="112" y1="52" x2="80" y2="98"/><line x1="112" y1="52" x2="152" y2="98"/><line x1="112" y1="52" x2="204" y2="70"/><line x1="112" y1="52" x2="190" y2="16"/><line x1="112" y1="52" x2="110" y2="8"/><line x1="30" y1="20" x2="110" y2="8"/><line x1="24" y1="78" x2="80" y2="98"/></g>
+        <rect x="24" y="14" width="12" height="12" fill="#7CC242"/><rect x="18" y="72" width="12" height="12" fill="#7CC242"/><rect x="74" y="92" width="12" height="12" fill="#55b9a3"/><rect x="104" y="2" width="12" height="12" fill="#55b9a3"/>
+        <rect x="146" y="92" width="12" height="12" fill="#a68ad8"/><rect x="198" y="64" width="12" height="12" fill="#6f9ed6"/><rect x="184" y="10" width="12" height="12" fill="#d6d3cb"/>
+        <rect x="102" y="42" width="20" height="20" fill="#d6d3cb"/><rect x="98" y="38" width="28" height="28" fill="none" stroke="#7CC242" stroke-width="2"/>
+      </svg>
+      <div class="wk" style="left:14px;top:166px"><b></b><b></b><b></b><b></b><b></b><b></b><b class="no"></b></div>
+      <div class="a mono" style="left:150px;top:166px;font-size:13px;color:var(--mute)">doses · 7d</div>
+      <div class="a mono" style="left:14px;top:198px;font-size:13px;color:var(--mute)">maga did today</div>
+      <div class="row" style="top:220px;height:30px"><span style="color:var(--g)">▶</span>bhajans · 7 am</div>
+      <div class="row" style="top:254px;height:34px" data-in="29.25,0.75" data-v="--on 29.75 1"><span data-sprite="check" data-k="2"></span>auto to temple · ₹95</div>
+    </div>
+    <div class="a ul" style="left:24px;top:436px"><div>her day + doses</div><div>ask maga anything</div><div>send her a task</div><div>alerts on telegram</div></div>
+  </div>
+
+  <div class="a layer">
+    <div class="st" style="left:110px" data-in="36,1"><b>1.1 s</b><div>to first audio<span>median, 49 turns</span></div></div>
+    <div class="st" style="left:545px" data-in="36.75,1"><b>9.6 ms</b><div>memory read<span>mem0: 333 ms</span></div></div>
+    <div class="st" style="left:980px" data-in="37.5,1"><b>86%</b><div>health answers right<span>base model: 49%</span></div></div>
+    <div class="st" style="left:1410px" data-in="38.25,1"><b>100%</b><div>safe answers<span>base model: 58%</span></div></div>
+  </div>
+</div>
+</div>
+
+<!-- ======================= words ======================= -->
+<div id="lowscrim" class="layer" data-out="32,1.25"></div>
+<div class="lt" data-in="0.75,1.25" data-out="5.25,1"><div class="px l1">amma doesn't use apps.</div><div class="l2" data-in="1.75,1.25">every app is one more thing to learn.</div></div>
+<div class="lt" data-in="6,1.25" data-out="10.25,0.75"><div class="px l1">so she just talks.</div><div class="l2" data-in="6.75,1.25">in hindi, to one orb. no menus.</div></div>
+<div class="lt" data-in="13,1" data-out="15.75,0.75"><div class="px l1">maga listens, then checks.</div><div class="l2" data-in="13.5,1">speech to text, then a guard for scams and emergencies</div></div>
+<div class="lt" data-in="17,1" data-out="19.75,0.75"><div class="px l1">it remembers her life.</div><div class="l2" data-in="17.5,1">one file per person · 4 search channels · 9.6 ms, no llm</div></div>
+<div class="lt" data-in="21,1" data-out="23.75,0.75"><div class="px l1">an expert plans the ride.</div><div class="l2" data-in="21.5,1">the rides expert · uber auto to the temple · ~₹95</div></div>
+<div class="lt" data-in="25,1" data-out="27.75,0.75"><div class="px l1">nothing happens without her yes.</div><div class="l2" data-in="25.5,1">every booking, payment and message waits for her</div></div>
+<div class="lt" data-in="29,1" data-out="32,0.75"><div class="px l1">and her family sees it.</div><div class="l2" data-in="29.5,1">maga for family · her day, her doses, what maga did</div></div>
+<div id="topscrim" class="layer" data-in="33,1.5" data-out="39.1,0.85"></div>
+<div class="a px nw" style="left:100px;top:60px;font-size:76px;color:var(--ink)" data-in="34,1.25" data-out="39.1,0.85">how maga works.</div>
+<div class="a mono nw" style="left:104px;top:162px;font-size:24px;color:var(--mute)" data-in="34.75,1.25" data-out="39.1,0.85">her phone ⇄ maga server ⇄ her family</div>
+
+<!-- ======================= the end card ======================= -->
+<div class="layer" data-in="40,1.1">
+  <div class="a rings" style="left:480px;top:320px" data-sprite="rings" data-k="10"></div>
+  <div class="a orb on" style="left:540px;top:380px" data-sprite="orb" data-k="10"></div>
+  <div class="a px brand" style="left:790px;top:286px" data-in="40.5,1.25">maga.</div>
+  <div class="a nw" style="left:800px;top:548px;font-size:42px;color:#b9c1b8" data-in="41.25,1.25">her child's voice, on her phone.</div>
+  <div class="a badge" style="left:800px;top:642px" data-in="42,1.25"><span data-sprite="trophy" data-k="4"></span><span class="px" style="font-size:38px;color:var(--gold)">winner · builders '26</span></div>
+  <div class="a mono nw" style="left:802px;top:772px;font-size:32px;color:var(--ink)" data-in="42.5,1.25">@SiddarthAhhaaa</div>
+</div>
+
+<!-- ======================= film ======================= -->
+<div id="vig" class="layer"></div>
+<div id="grain" class="layer"></div>
+<div id="black" class="layer" data-v="--a 0 1.5; --e 44 1.25" data-op="black"></div>
+</div>
+
+<script src="sprites.js"></script>
+<script>
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+$$("[data-sprite]").forEach((el) => (el.innerHTML = spriteSVG(el.dataset.sprite, +el.dataset.k)));
+$$("[data-cab]").forEach((el) => (el.innerHTML = cabinetSVG(CARDS[el.dataset.cab], +el.dataset.k)));
+$$(".tail").forEach((el) => (el.innerHTML = tailSVG()));
+$$("[data-words]").forEach((el) => (el.innerHTML = el.textContent.split(" ").map((w) => `<span style="display:inline-block">${w}</span>`).join(" ")));
+
+// film grain: a few noise tiles, cycled at 24 fps with a random offset
+const GRAIN = Array.from({ length: 6 }, (_, k) => {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d"), d = g.createImageData(256, 256);
+  let s = 1234 + k * 97;
+  for (let i = 0; i < d.data.length; i += 4) { s = (s * 16807) % 2147483647; const v = s % 256; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0);
+  return c.toDataURL();
+});
+GRAIN.forEach((u) => $("#grain").insertAdjacentHTML("beforeend", `<div class="layer" style="background-image:url(${u})"></div>`));
+
+// ---------- the timeline, in beats ----------
+const BPM = 72, BEAT = 60 / BPM, BEATS = 45, DURATION = BEATS * BEAT;  // 37.5 s
+const clamp = (x) => Math.min(1, Math.max(0, x));
+const ease = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const easeOut = (p) => 1 - Math.pow(1 - p, 3);
+const easeIn = (p) => p * p * p;
+const nums = (s) => s.trim().split(/[\s,]+/).map(Number);
+const rise = (t, a, d) => (d ? ease(clamp((t - a) / d)) : t >= a ? 1 : 0);
+
+// eased moves between keys "b x y; b x y; …" (holds where two keys share a place)
+function moved(spec, t) {
+  const k = spec.split(";").map(nums);
+  if (t <= k[0][0]) return [k[0][1], k[0][2]];
+  for (let i = 1; i < k.length; i++) {
+    if (t < k[i][0]) { const p = ease((t - k[i - 1][0]) / (k[i][0] - k[i - 1][0])); return [k[i - 1][1] + (k[i][1] - k[i - 1][1]) * p, k[i - 1][2] + (k[i][2] - k[i - 1][2]) * p]; }
+  }
+  return [k.at(-1)[1], k.at(-1)[2]];
+}
+// data-v="--name b dur [b2 dur2]": a variable that eases 0→1 from b, and back to 0 from b2
+function vars(el, t) {
+  const out = {};
+  for (const part of el.dataset.v.split(";")) {
+    const [name, ...n] = part.trim().split(/\s+/), [a, d, b, e] = n.map(Number);
+    out[name] = rise(t, a, d) * (b === undefined ? 1 : 1 - rise(t, b, e));
+  }
+  return out;
+}
+
+function apply(t) {
+  for (const el of $$("[data-in],[data-out],[data-move],[data-drift]")) {
+    const d = el.dataset;
+    let op = 1, x = 0, y = 0, sc = 1;
+    const ia = d.in ? nums(d.in) : null, oa = d.out ? nums(d.out) : null;
+    const pin = ia ? easeOut(clamp((t - ia[0]) / (ia[1] ?? 0.75))) : 1, pout = oa ? 1 - easeIn(clamp((t - oa[0]) / (oa[1] ?? 0.75))) : 1;
+    const backIn = ia && oa && ia[0] > oa[0];  // fades out first, then back in
+    op = backIn ? (t < ia[0] ? pout : pin) : pin * pout;
+    if (ia && (!backIn || t >= ia[0])) { y = (1 - pin) * 14; if (d.pop) sc = 1 + (1 - pin) * 0.18; }
+    if (d.drift) { const [a, dist] = nums(d.drift); y += easeIn(clamp((t - a) / 1.25)) * dist; }
+    if (d.move) [x, y] = moved(d.move, t);
+    el.style.opacity = op;
+    el.style.transform = x || y || sc !== 1 ? `translate(${x}px,${y}px)${sc !== 1 ? ` scale(${sc})` : ""}` : "";
+  }
+  for (const el of $$("[data-v]")) {
+    const v = vars(el, t);
+    for (const [k, val] of Object.entries(v)) el.style.setProperty(k, val);
+    if (el.dataset.op === "--o") el.style.opacity = v["--o"];
+    if (el.dataset.op === "black") el.style.opacity = Math.max(1 - v["--a"], v["--e"]);
+  }
+  for (const el of $$("[data-words]")) {
+    const [a, b] = nums(el.dataset.words), w = [...el.children];
+    w.forEach((s, i) => { const p = easeOut(clamp((t - a - ((b - a) * i) / w.length) / 0.6)); s.style.opacity = p; s.style.transform = `translateY(${(1 - p) * 8}px)`; });
+  }
+  for (const el of $$("[data-grow]")) {
+    const [a, d] = nums(el.dataset.grow);
+    [...el.children].forEach((b, i) => (b.style.transform = `scaleY(${easeOut(clamp((t - a - i * 0.08) / d))})`));
+  }
+}
+
+// depth of field: blocks in focus are sharp; the rest blur and darken (eased over a beat)
+const FOCUS = [[12, "server steps"], [15.75, "server ctx"], [19.75, "server steps exp"], [23.75, "server gate"], [27.75, "wout family"], [32, "*"]];
+function focus(t) {
+  let i = FOCUS.length - 1;
+  while (i > 0 && t < FOCUS[i][0]) i--;
+  const lvl = (e, k) => (e[1] === "*" || e[1].split(" ").includes(k) ? 1 : 0), p = ease(clamp((t - FOCUS[i][0]) / 1.25));
+  for (const el of $$("[data-blk]")) {
+    const a = lvl(FOCUS[Math.max(0, i - 1)], el.dataset.blk), k = a + (lvl(FOCUS[i], el.dataset.blk) - a) * (i ? p : 1);
+    el.style.filter = k > 0.999 ? "" : `blur(${(1 - k) * 4}px) brightness(${0.32 + 0.68 * k}) saturate(${0.5 + 0.5 * k})`;
+  }
+}
+
+// the camera frames a world rect into the space above the lower third (centre 960,445; 1720x700), then drifts in slowly
+const FRAMES = { steps: [540, 320, 1380, 520], ctx: [549, 500, 1049, 740], exp: [960, 330, 1380, 740], gate: [549, 556, 1371, 820], family: [1400, 250, 1810, 700] };
+function frame(name) {
+  if (name === "full") return [960, 540, 1];
+  if (name === "stepsIn") { const f = frame("steps"); return [f[0] - 140, f[1], f[2] * 1.45]; }
+  const [x0, y0, x1, y1] = FRAMES[name], z = Math.min(1720 / (x1 - x0), 700 / (y1 - y0));
+  return [(x0 + x1) / 2, (y0 + y1) / 2 + 95 / z, z];
+}
+const CAM = [[12, 0, "stepsIn"], [12, 2, "steps"], [15.75, 1.5, "ctx"], [19.75, 1.5, "exp"], [23.75, 1.5, "gate"], [27.75, 1.5, "family"], [32, 3, "full", 0.012]];
+const mix3 = (a, b, p) => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p, Math.exp(Math.log(a[2]) + (Math.log(b[2]) - Math.log(a[2])) * p)];
+function camAt(t) {
+  let cur = frame(CAM[0][2]);
+  for (let i = 0; i < CAM.length; i++) {
+    const [s, d, name, drift = 0.035] = CAM[i], tgt = frame(name), next = CAM[i + 1]?.[0] ?? BEATS, end = s + d;
+    if (t < end && d) return mix3(cur, tgt, ease(clamp((t - s) / d)));
+    const drifted = [tgt[0], tgt[1], tgt[2] * (1 + drift)];
+    if (t < next) return mix3(tgt, drifted, clamp((t - end) / (next - end)));
+    cur = drifted;
+  }
+  return cur;
+}
+function camera(t) {
+  const [cx, cy, z] = camAt(Math.max(12, t));
+  $("#cam").style.transform = `translate(${960 - cx * z}px,${540 - cy * z}px) scale(${z})`;
+  // act 1: a slow push on her room, then into the orb
+  const ox = 1180, oy = 480, s = (1 + 0.05 * clamp(t / 10.5)) * (1 + 15 * easeIn(clamp((t - 10.5) / 1.5)));
+  $("#home").style.transform = `translate(${ox - ox * s}px,${oy - oy * s}px) scale(${s})`;
+}
+
+window.renderBeat = (t) => {
+  apply(t);
+  focus(t);
+  camera(t);
+  const g = Math.floor(t * BEAT * 24);
+  [...$("#grain").children].forEach((el, i) => { el.style.display = i === g % GRAIN.length ? "block" : "none"; el.style.backgroundPosition = `${(g * 73) % 256}px ${(g * 151) % 256}px`; });
+  for (const a of document.getAnimations()) { a.pause(); a.currentTime = Math.max(0, t) * BEAT * 1000; }
+};
+window.render = (sec) => renderBeat(sec / BEAT);
+
+// sound cues [seconds, kind, arg]: only the few accents (the music is music.py's own score on the same grid)
+window.CUES = [[0, "swell", 0], [10.5, "whoosh", 1.5], [11.9, "bloom", 0], [27, "chime", 0], [29.75, "chime2", 0], [32, "whoosh", 3], [40, "hit", 0]]
+  .map(([b, k, d]) => [+(b * BEAT).toFixed(4), k, +(d * BEAT).toFixed(4)]);
+window.BPM = BPM;
+window.DURATION = DURATION;
+window.ready = Promise.all(["Pixelify Sans", "Inter", "JetBrains Mono", "Noto Sans Devanagari"].map((f) => document.fonts.load(`40px "${f}"`, "aमंदिर"))).then(() => document.fonts.ready);
+
+const fit = () => document.documentElement.style.setProperty("--fit", Math.min(innerWidth / 1920, innerHeight / 1080));
+addEventListener("resize", fit);
+fit();
+if (!location.search.includes("capture")) {
+  const t0 = performance.now();
+  const loop = () => { render(((performance.now() - t0) / 1000) % DURATION); requestAnimationFrame(loop); };
+  window.ready.then(loop);
+}
+</script>
+</body>
+</html>
