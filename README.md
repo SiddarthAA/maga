@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/SiddarthAA/maga/releases/download/v1.0/maga-story.mp4"><img src="docs/assets/maga-banner.png" alt="maga: listens. remembers. protects. A voice on your parent's phone, in Hindi, Kannada and English." width="100%"></a>
+  <a href="https://github.com/SiddarthAA/maga/releases/download/v1.0/maga-story.mp4"><img src="docs/assets/maga-banner.png" alt="maga: listens. remembers. protects. Any language, and it drives the phone for your parents." width="100%"></a>
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
 > *"Son, I can't work this phone."*<br>
 > If your parents live in India and you don't, you've heard this on a call.
 
-**Maga** is a voice that lives on an elderly parent's Android phone. She just talks to it, in Hindi, Kannada or English. It answers in a warm voice as her son or daughter (and always says it is Maga), remembers her medicines and her people, plays her bhajans, keeps scam texts away, and quietly tells the family when something is wrong. *Maga* means "son" in Kannada.
+**Maga** is a voice that lives on an elderly parent's Android phone. She just talks to it, in whatever language she speaks, and Maga drives the phone for her: if it can be done on a screen, Maga can do it. It answers in a warm voice as her son or daughter (and always says it is Maga), remembers her medicines and her people, keeps scam texts away, and quietly tells the family when something is wrong. *Maga* means "son" in Kannada.
 
 The family gets **Maga for Family**, a web app that shows her day.
 
@@ -47,10 +47,10 @@ The family gets **Maga for Family**, a web app that shows her day.
 <tr valign="top">
 <td>
 
-- **Talks** in Hindi, Kannada or English, in her language
+- **Talks** in whatever language she speaks (built and tested in Hindi, Kannada and English)
 - **Remembers** her medicines, people and routines
 - **Reminds** her at dose time; asks again, then tells the family
-- **Does things:** bhajans on YouTube, calls to family, Uber with the place set, and it never books without her yes
+- **Drives the phone:** anything she could do on the screen, she can now just ask for: bhajans on YouTube, a call to family, an Uber with the place set. It never books without her yes
 - **Protects:** catches scam texts (fake KYC, OTP requests) before she shares a code
 - **Health:** plain answers with sources; never says skip or double a dose; red flags raise an alert
 
