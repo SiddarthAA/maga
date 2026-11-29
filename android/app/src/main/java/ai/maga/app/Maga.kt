@@ -156,7 +156,7 @@ object Maga {
     fun thinkingLine() = statusLabel("thinking", lang.value.startsWith("en"))
 
     /**
-     * A home-button tap ('भजन लगा दो', 'गाड़ी बुला दो', 'सिद्धार्थ को फ़ोन लगाओ'): sent as her turn, exactly as if she had
+     * A home-button tap ('भजन लगा दो', 'गाड़ी बुला दो', 'रवि को फ़ोन लगाओ'): sent as her turn, exactly as if she had
      * said it ({type:'text', text}). The answer comes back like any spoken turn; a question back opens a mic window.
      */
     fun sendText(text: String) {
@@ -176,7 +176,7 @@ object Maga {
     val taskBanner = MutableStateFlow<String?>(null)
     @Volatile var taskId: String? = null      // the running family task; only then are screenshots sent to the son
     private val doneIds = LinkedHashSet<String>()   // confirm ids already answered
-    /** The family member Maga talks about: (name, Hindi name), e.g. ("Siddarth", "सिद्धार्थ"); null until known. */
+    /** The family member Maga talks about: (name, Hindi name), e.g. ("Ravi", "रवि"); null until known. */
     val guardian = MutableStateFlow<Pair<String, String>?>(null)
     val screen = MutableStateFlow<Screen>(Screen.Home)
     val alerts = MutableStateFlow<List<JSONObject>>(emptyList())
@@ -417,7 +417,7 @@ object Maga {
     }
 
     /**
-     * {type:'task', title, state}: 'सिद्धार्थ की ओर से: मंदिर की गाड़ी' while it runs, 'सिद्धार्थ से पूछ रहा हूँ…' while
+     * {type:'task', title, state}: 'रवि की ओर से: मंदिर की गाड़ी' while it runs, 'रवि से पूछ रहा हूँ…' while
      * it waits for his OK; gone a few seconds after it ends.
      */
     private fun onTask(o: JSONObject) {

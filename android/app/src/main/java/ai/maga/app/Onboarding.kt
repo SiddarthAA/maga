@@ -92,9 +92,9 @@ fun PairScreen() {
 
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("नमस्ते!", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Indigo)
-        Text("सिद्धार्थ ने आपके लिए मगा भेजा है।", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Indigo, lineHeight = 40.sp)
+        Text("आपके परिवार ने आपके लिए मगा भेजा है।", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Indigo, lineHeight = 40.sp)
         Text("उनके फ़ोन पर जो QR है, उसके सामने यह फ़ोन रखिए।", fontSize = 24.sp, color = Indigo, lineHeight = 32.sp)
-        Text("Hold this phone up to the QR code on Siddarth's screen.", fontSize = 20.sp, color = MutedInk)
+        Text("Hold this phone up to the QR code on your family's screen.", fontSize = 20.sp, color = MutedInk)
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(28.dp)).background(Indigo).border(4.dp, Marigold, RoundedCornerShape(28.dp)),
             contentAlignment = Alignment.Center) {
             if (busy) Text("जुड़ रहा है…", color = Paper, fontSize = 30.sp)

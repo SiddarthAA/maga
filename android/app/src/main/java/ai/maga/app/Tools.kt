@@ -189,6 +189,8 @@ object Tools {
         }
     }
 
+    // CALL_PHONE may be denied: runCatching catches the SecurityException and falls back to the dialer.
+    @android.annotation.SuppressLint("MissingPermission")
     private fun call(number: String, ok: (JSONObject) -> Unit, fail: (String) -> Unit) = runCatching {
         Maga.app.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null),
             Bundle().apply { putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, true) })
@@ -244,7 +246,7 @@ object Tools {
         fun left() = (deadline - System.currentTimeMillis()).coerceAtLeast(0)
         val g = android.location.Geocoder(Maga.app, java.util.Locale("en", "IN"))
         fun await(timeoutMs: Long, start: (android.location.Geocoder.GeocodeListener) -> Unit): List<android.location.Address>? {
-            if (timeoutMs <= 0) return null
+            if (timeoutMs <= 0 || Build.VERSION.SDK_INT < 33) return null
             val latch = java.util.concurrent.CountDownLatch(1)
             var res: List<android.location.Address>? = null
             start(object : android.location.Geocoder.GeocodeListener {

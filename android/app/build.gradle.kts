@@ -12,8 +12,25 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1"
+        versionName = "1.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // Pixel + emulator; sherpa-onnx ships 4 ABIs
+    }
+    // Release signing: the key lives outside the repo. Set MAGA_KEYSTORE (path to the .jks), MAGA_KEYSTORE_PASSWORD and
+    // optionally MAGA_KEY_ALIAS / MAGA_KEY_PASSWORD, then `./gradlew assembleRelease`. Without them a release build is unsigned.
+    val keystore = System.getenv("MAGA_KEYSTORE")
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("MAGA_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("MAGA_KEY_ALIAS") ?: "maga"
+            keyPassword = System.getenv("MAGA_KEY_PASSWORD") ?: System.getenv("MAGA_KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
+        }
     }
     buildFeatures { compose = true }
     androidResources { noCompress += "onnx" }
