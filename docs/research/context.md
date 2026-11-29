@@ -13,7 +13,7 @@
   - `fact_fts`: FTS5 BM25 that tokenizes Devanagari/Kannada correctly.
   - `entity`, `alias` (names, nicknames, other scripts, phone `tel:`, and per-speaker relation words such as `amma|husband`), `mention` (entity↔fact), `edge` (entity↔entity).
 - **Facts are added, never overwritten.** An edit supersedes the old row (valid_to is set and it scores ×0.3). A delete hides it (superseded_by=0) but keeps it for audit.
-- **One node per person.** The same phone, or the same name without a conflicting phone, is one entity (Siddarth = Sid = सिद्धार्थ). A same-named person with a different phone is someone else.
+- **One node per person.** The same phone, or the same name without a conflicting phone, is one entity (Ravi = रवि = ರವಿ). A same-named person with a different phone is someone else.
 - **In RAM per hot namespace (LRU of 50):** the fact matrix (n × 384 float32), the alias dict, a sparse entity-fact graph, and the kind/time arrays. A cold open costs ~5-12 ms. A hot user costs tens of KB plus 1.5 KB per memory.
 
 ## Write path
@@ -22,7 +22,7 @@
 2. **Background (one gpt-5.4-mini call, ~1.5-4 s, off the response path):**
    - multi-script keywords and aliases (Devanagari / Hinglish / Kannada);
    - for free text: atomic dated facts, relations, supersessions;
-   - **events**: 'मैंने दवाई ले ली' becomes a dose_event for the medicine due nearest that time; 'Siddarth ka phone aaya tha' becomes a call event linked to Siddarth.
+   - **events**: 'मैंने दवाई ले ली' becomes a dose_event for the medicine due nearest that time; 'Ravi ka phone aaya tha' becomes a call event linked to Ravi.
 3. **Actions** keep their exact `ref` (video id/url/title/channel, link url + sender, contact id, place). Three or more repeats become a **learned preference** with a confidence and a part of the day.
 
 ## Read path (per turn, no LLM, no network)
@@ -46,7 +46,7 @@
 | "call my wife" (who is that, for whom?) | per-speaker relation aliases + one node per person + a contact card | 12/12 right first, both write orders |
 | "what did we do this morning", "kal subah wala bhajan" | time windows + recent conversations | episodic recall 1.00 vs 0.85 (vector) |
 | "how much Metformin now?" after a dose change | supersession; the newest wins, the old one is marked | adversarial 'updated facts' 4/4 |
-| "वो वाला वीडियो", "do that again", "the link Siddarth sent" | actions with refs + a reference intent | adversarial 'past references' 8/8 |
+| "वो वाला वीडियो", "do that again", "the link Ravi sent" | actions with refs + a reference intent | adversarial 'past references' 8/8 |
 | tokens | intent-specific caps + adaptive cut | household packs 188 tokens (unrouted 255); Maga 432 vs 2,850 full context |
 | privacy between people | separate files, member files only when named | 0 leaks: household set, 1,000 households, 2 tenants |
 
@@ -60,7 +60,7 @@
 |---|---|
 | Maga-CM recall at the 800-token budget (51 code-mixed questions) | **0.99** with 432 tokens (vector top-5 0.70, keyword top-5 0.83, full context 1.00 with 2,850 tokens) |
 | Episodic ('what did we do this morning', 'kal subah wala bhajan') | recall **1.00** (vector top-5 0.85) |
-| Household (Amma, Appa, Siddarth): routed recall / tokens / leaks / intent accuracy | **1.00** / 188 / **0** / 96% |
+| Household (Amma, Appa, Ravi): routed recall / tokens / leaks / intent accuracy | **1.00** / 188 / **0** / 96% |
 | 'call my wife / husband / son' from each elder (en, hi, Hinglish) | **100%** right first, phrased for the asker |
 | Adversarial (look-alike names, code-mix, changed facts, past references) | **100%** right first (23 questions) |
 | LoCoMo-10 (1,536 questions, raw turns) | recall 0.635 at budget 800 vs vector k=10 0.578 |
@@ -139,9 +139,9 @@ Maga-CM has 75 memories and 51 scored questions plus 4 acknowledgements, in Engl
 ## Round 4: household, structured profile, intent routing, events (DECISIONS 36-37)
 
 - **Household:** `set_household(tenant, household, members, share_personal=True)` (persisted to `<tenant>/households.json`). People, relations and doctors go to the shared `<tenant>/household-<id>.db`; medicines, doses, routines and episodes go to each person's own file. `retrieve(tenant, user)` reads her file and the family file. It reads another member's file only when the question names them ("when does Appa take Atorvastatin?") and never for a call.
-- **One node per person:** writes merge on the same phone, or on the same name when the phones don't conflict. A same-named person with a different phone stays separate (two Ravis → 2 entities; Siddarth/Sid/सिद्धार्थ → 1). Relation words are stored per speaker in the family file (`amma|husband` → Appa, `appa|wife` → Amma). `married-to` is a symmetric spouse link. The answer to a call starts with a contact card phrased for the asker: "Amma is your wife. Phone: …".
+- **One node per person:** writes merge on the same phone, or on the same name when the phones don't conflict. A same-named person with a different phone stays separate (the son is 1 entity across both parents' entries and his aliases; two different people with the same name stay 2). Relation words are stored per speaker in the family file (`amma|husband` → Appa, `appa|wife` → Amma). `married-to` is a symmetric spouse link. The answer to a call starts with a contact card phrased for the asker: "Amma is your wife. Phone: …".
 - **Intent routing (no LLM):** keyword rules first, then the nearest prototype by the query embedding. Each intent has its own token cap and a boost for the kinds it cares about (call 250, medicine 450, health 550, routine 400, conversational 650). The medicine intent adds today's status per medicine ("Metformin 500 mg - taken at 09:05 PM" / "not taken yet (due 21:00)"). How-to questions get an empty pack.
-- **Events:** the background extraction call also returns events. "मैंने दवाई ले ली" becomes a `dose_event` for the medicine due nearest that time, and "Siddarth ka phone aaya tha" becomes an event linked to Siddarth (live: 2.8 s / 1.4 s).
+- **Events:** the background extraction call also returns events. "मैंने दवाई ले ली" becomes a `dose_event` for the medicine due nearest that time, and "Ravi ka phone aaya tha" becomes an event linked to Ravi (live: 2.8 s / 1.4 s).
 - **Numbers** (`bench/context/results/RESULTS.md`, household section):
   - Routed recall 1.000 at ~190 tokens, against 0.962 at 255 tokens unrouted.
   - 0 leaks between Amma's and Appa's personal facts.

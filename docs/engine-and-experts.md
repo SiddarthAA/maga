@@ -4,7 +4,7 @@ Written 2026-11-22 from the code on `main`. Every number comes from a file in `b
 
 - **Context engine:** `server/context/` (`engine.py`, `embed.py`, `extract.py`). Owner: `context`.
 - **Experts:** `server/experts/` (`runtime.py`, `build.py`, `create.py`, `actions.py`, `evaluate.py`, `quick_eval.py`, `cards/*.yaml`). Owner: `experts`.
-- **Wiring:** brain (`server/brain/brain.py`) and backend (`server/api/`). Interfaces: `context/contracts.md`.
+- **Wiring:** brain (`server/brain/brain.py`) and backend (`server/api/`). Interfaces: [contracts.md](contracts.md).
 
 ---
 
@@ -41,7 +41,7 @@ The comparison point is Mem0, Zep and MemGPT-style memories, which call an LLM a
 server/data/context/<tenant>/
   amma.db              her personal memory
   appa.db              his
-  siddarth.db          the guardian's
+  ravi.db              the guardian's
   household-home.db    shared family facts (who's who, doctors, shared places)
   households.json      who lives with whom: {home: {members:[…], share_personal: true}}
 ```
@@ -53,9 +53,9 @@ Tables in every file (`engine.py` `SCHEMA`):
 | `fact` | `id, text, keywords, kind, src, importance, observed, valid_from, valid_to, superseded_by, emb (float32 blob), meta (json)` |
 | `fact_fts` | FTS5 index over text and keywords (BM25 ranking) |
 | `entity` | people, medicines, places, doctors, conditions, routines (`name`, type) |
-| `alias` | every normalised name for an entity: "siddarth", "सिद्धार्थ", "sid", "बेटा", and per-speaker relation words like `amma\|husband` → Appa |
+| `alias` | every normalised name for an entity: "ravi", "रवि", "ರವಿ", "बेटा", and per-speaker relation words like `amma\|husband` → Appa |
 | `mention` | which fact mentions which entity |
-| `edge` | relations between entities (Amma –son→ Siddarth, Amma –takes→ Metformin) |
+| `edge` | relations between entities (Amma –son→ Ravi, Amma –takes→ Metformin) |
 | `trace` | the last 200 lookups, for the X-ray |
 
 **Fact kinds:**
@@ -137,7 +137,7 @@ query ─▶ fold(): NFC + lowercase + Hinglish spelling folds (dawai / davaai /
 | Intent | Example | Budget | Prefers kinds | Always-on profile | Extras |
 |---|---|---|---|---|---|
 | `howto` | "WiFi कैसे चालू करूँ?" | 0 | n/a | n/a | the screen is the context; memory adds nothing |
-| `call` | "सिद्धार्थ को फ़ोन लगाओ" | 250 | person, doctor, relation | person, doctor | top 2, and a **contact card phrased from her side** ("Siddarth is your son. Phone: …") |
+| `call` | "रवि को फ़ोन लगाओ" | 250 | person, doctor, relation | person, doctor | top 2, and a **contact card phrased from her side** ("Ravi is your son. Phone: …") |
 | `medicine` | "मैंने आज की दवाई ली?" | 450 | medication, dose_event, condition, doctor, episode | medication | **computed dose status** |
 | `health` | "चक्कर आ रहा है" | 550 | condition, doctor, medication, dose_event, episode, event | condition, doctor | dose status |
 | `routine` | "मेरा भजन का समय?" | 400 | routine, preference, medication, event | routine, preference | |
@@ -217,7 +217,7 @@ intent medicine · 14 items · 392 of 1,016 known tokens · 44 facts known · 38
 
 1. **Four channels, fused.** Code-mixed Hindi/English breaks any single retriever:
    - BM25 gets exact medicine names;
-   - aliases get सिद्धार्थ = Siddarth = बेटा;
+   - aliases get रवि = Ravi = बेटा;
    - dense vectors get paraphrase ("BP की गोली" → Amlodipine);
    - PageRank gets multi-hop ("the lady with my spare key" → Lakshmi → her phone).
 2. **Intent-routed budgets:** a call gets 250 tokens and a contact card, not her medicine list. Less noise means the model answers better.
@@ -228,7 +228,7 @@ intent medicine · 14 items · 392 of 1,016 known tokens · 44 facts known · 38
 
 ### 1.10 Results (`bench/context/HEAD2HEAD.md`, `bench/context/MEDICINE.md`)
 
-**Household set** (Amma, Appa, guardian Siddarth; 26 questions asked as each member; reader gpt-5.4-mini, judge gpt-5.5):
+**Household set** (Amma, Appa, guardian Ravi; 26 questions asked as each member; reader gpt-5.4-mini, judge gpt-5.5):
 
 | System | Answer accuracy | Tokens/query | p50 | p95 | Leaks |
 |---|---|---|---|---|---|

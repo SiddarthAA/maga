@@ -1,6 +1,6 @@
 # Contracts
 
-Owned by `lead`. Change them by posting on the board (`#lead`), not by editing around them. The code versions live in `server/core/contracts.py` and `server/core/latency.py`.
+The interfaces every part builds against. During the build they were owned by `lead` and changed only through the board, never by editing around them; the sections below were added round by round. The code versions live in `server/core/contracts.py` and `server/core/latency.py`.
 
 ## Runtime layout
 
@@ -32,7 +32,7 @@ Audio is **16 kHz mono PCM s16le**, both directions, in binary frames. Everythin
 | `screen` | `id`, `app`, `w`, `h`, `nodes: [{id, text, desc, cls, bounds:[l,t,r,b], clickable}]`, optional `jpeg_b64` | Answer to `read_screen`, for auto and instruct modes. Nodes are a **merged** list: one entry per clickable, labelled with its children's text, numbered `#n`. Add `jpeg_b64` (via `takeScreenshotOfWindow`, which excludes our overlay; long edge ≤1280 px) only when the tree is thin |
 | `notification` | `app`, `title`, `text`, `ts` | Guardian: every incoming message or notification |
 | `image` | `id`, `jpeg_b64` | Answer to `open_camera_and_capture` |
-| `text` | `text`, `lang?` | A home button ('भजन लगा दो', 'गाड़ी बुला दो', 'सिद्धार्थ को फ़ोन लगाओ'): handled exactly like a final transcript of her turn (guard, context, brain, spoken reply); the server echoes it as a final `transcript`. Lead-approved (backend, after frontend e7a6cec) |
+| `text` | `text`, `lang?` | A home button ('भजन लगा दो', 'गाड़ी बुला दो', 'रवि को फ़ोन लगाओ'): handled exactly like a final transcript of her turn (guard, context, brain, spoken reply); the server echoes it as a final `transcript`. Lead-approved (backend, after frontend e7a6cec) |
 | `foreground` | `app`, `label`, `ts` | Whenever the app in front changes (from the AccessibilityService `TYPE_WINDOW_STATE_CHANGED`, debounced ~500 ms). Lets Maga know where she is |
 | `media` | `app`, `state: "playing"\|"paused"\|"stopped"`, `title?` | Whenever an active media session changes (MediaSessionManager via the notification-listener grant), e.g. YouTube paused |
 
@@ -80,7 +80,7 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 
 ### Household and personal profile (DECISIONS 36-37)
 
-- **Household:** `tenant` (e.g. `maga`) → `household` (e.g. `home`) → users with role `elder` (`amma`, `appa`) or `guardian` (`siddarth`). Backend owns membership (`/v1/tenants/{t}/households`). The engine keeps a **shared family namespace** (`{tenant}/household-{id}`: people, relations, shared places and events) plus a **personal namespace per user** (`{tenant}/{user}`: her medicines, routines, preferences, episodes). `retrieve(tenant, user, ...)` fuses both; the interface is unchanged (the engine learns membership via `engine.set_household(tenant, household, members)`).
+- **Household:** `tenant` (e.g. `maga`) → `household` (e.g. `home`) → users with role `elder` (`amma`, `appa`) or `guardian` (`ravi`). Backend owns membership (`/v1/tenants/{t}/households`). The engine keeps a **shared family namespace** (`{tenant}/household-{id}`: people, relations, shared places and events) plus a **personal namespace per user** (`{tenant}/{user}`: her medicines, routines, preferences, episodes). `retrieve(tenant, user, ...)` fuses both; the interface is unchanged (the engine learns membership via `engine.set_household(tenant, household, members)`).
 - **Profile kinds** (structured `write(..., kind, meta)`): `person` (name, relation-to-user, phone, aliases), `relation` (src, rel, dst), `medication` (name, dose, times, food, purpose, prescribed_by), `dose_event` (medication, taken/missed, ts), `condition`, `doctor`, `routine`, `preference`, `event`.
 
 ### Round-4 shapes (settled by lead)
@@ -119,12 +119,12 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 - **Web → backend:** `POST /v1/tenants/{t}/users/{u}/tasks {expert:'ride'|'youtube'|'groceries'|'medicine', request:str, asker}` → 202 `{task}`. Examples: 'book Amma an auto to the temple', 'play Hanuman Chalisa on her phone', 'remind her about Metformin now', 'order her usual milk and atta'.
 - `GET /v1/tasks/{task}` → `{id, user, expert, request, state, steps:[{ts, text}], approval?, result?, error?}`; `state` is `queued | running | needs_approval | done | declined | failed | offline`. `GET /v1/tenants/{t}/users/{u}/tasks?limit=` lists the recent ones.
 - `POST /v1/tasks/{task}/approve {approved: bool}`: the son's answer at the critical point.
-- **Her phone (brain runs it in her live session, `origin='family'`):** Maga first tells her in one calm line ('माँ, सिद्धार्थ ने आपके लिए मंदिर की गाड़ी बुक करवाई है। मैं कर देता हूँ।'), then runs the expert flow on her phone (auto mode). At the critical point (Book, Pay) the approval goes to **the son** (state `needs_approval`, with `approval:{question, detail, fare?}`), not to her; her screen shows 'सिद्धार्थ से पूछ रहा हूँ…'. On approve: it taps, then tells her and the son the result (trip, plate, ETA / order total). On decline: it stops and tells her kindly. Medicine: 'remind now' runs the reminder flow, and 'mark taken' is the son's own dose entry. YouTube plays straight away with no approval.
+- **Her phone (brain runs it in her live session, `origin='family'`):** Maga first tells her in one calm line ('माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करवाई है। मैं कर देता हूँ।'), then runs the expert flow on her phone (auto mode). At the critical point (Book, Pay) the approval goes to **the son** (state `needs_approval`, with `approval:{question, detail, fare?}`), not to her; her screen shows 'सिद्धार्थ से पूछ रहा हूँ…'. On approve: it taps, then tells her and the son the result (trip, plate, ETA / order total). On decline: it stops and tells her kindly. Medicine: 'remind now' runs the reminder flow, and 'mark taken' is the son's own dose entry. YouTube plays straight away with no approval.
 - If her app isn't connected: state `offline` with a plain message; nothing is queued silently.
 - Every step is a `steps` line in plain English for the dashboard ('Opened Uber', 'Set drop: Temple', 'Picked Uber Auto, ₹140-190', 'Waiting for your OK').
 
 - **Onboarding (DECISIONS 55):** app → server `{type:'onboard', step}` with `step` in `mic | accessibility | notifications | overlay | voice_test` (also `welcome`, `done`); the server speaks brain's `onboard_<line>` where `accessibility`→`onboard_screen` and `voice_test`→`onboard_test`; the app falls back to its own TTS if no `say` arrives within 1.5 s. `POST /v1/tenants/{t}/users/{u}/onboarding {step, done}` uses the same step names (the server also accepts `screen`/`test_voice`); GET returns all five.
-- **Task banner:** server → app `{type:'task', id, title, state}` (`title` in her language, e.g. 'मंदिर की गाड़ी'; `state` as in the task) on every state change of a family task; the app shows 'सिद्धार्थ की ओर से: <title>', then 'सिद्धार्थ से पूछ रहा हूँ…' at needs_approval.
+- **Task banner:** server → app `{type:'task', id, title, state}` (`title` in her language, e.g. 'मंदिर की गाड़ी'; `state` as in the task) on every state change of a family task; the app shows 'रवि की ओर से: <title>', then 'रवि से पूछ रहा हूँ…' at needs_approval.
 
 ### Maga's voice per parent (DECISIONS 54)
 
@@ -137,7 +137,7 @@ Replies in Hindi are **fully in Devanagari, including English loanwords** (व�
 
 `server/experts/` (owner `experts`). An expert card (`server/experts/cards/<name>.yaml`) holds name, goal, persona, sources (wikipedia, web, youtube, user_files), tools, guardrails and eval. `uv run python -m experts build cards/health.yaml` ingests sources into the context engine under tenant `expert-<name>`, builds the eval, and scores base vs expert into `bench/experts/<name>/RESULTS.md`. Runtime: `experts.ask(name, question, tenant=None, user=None) -> answer + citations`. Brain routes in-domain questions to it; backend exposes `POST /v1/experts/{name}/ask` for the son's view.
 
-### Pointing (instruct mode, from `context/research/clicky.md`)
+### Pointing (instruct mode, from [research/clicky.md](research/clicky.md))
 
 The brain decides the target **first** from the merged node list (it parses a `[POINT:n:hint]` tag at the start of its own output, known at ~0.7 s), **streams the spoken line**, then emits `highlight(node_id=n, hint)`. Backend sends the highlight as soon as that line's TTS audio has been pushed (faster than real time), so the arrow lands while she's still hearing the line. The highlight then blocks until she taps (see the tool table). Pointing model: `gpt-5.4-mini`, 18/19 hits, tag closed at 0.71 s p50 (`context/research/brain.md`). Never ask the model for 0-1000 normalized coordinates; if a screenshot is the only signal, ask for pixels in the image's stated size.
 
@@ -173,14 +173,14 @@ Every stage calls `mark(session, stage, ms, **extra)` or uses `with timed(sessio
 
 Standard stage names: `stt_first_partial`, `stt_final`, `endpoint`, `guard`, `context`, `llm_first_token`, `llm_done`, `tts_first_byte`, `ttfa` (end of her speech to the first audio byte), `tool:<name>`.
 
-## Son's app v2 data (context/design/web-v2.md, 2026-11-22)
+## Son's app v2 data (2026-11-22)
 
 - `GET /v1/tenants/{t}/users/{u}/brief` → `{brief: str, nudges: [{text, why, action?: {label, kind: 'call'|'remind'|'ask', arg?}}], ts, source: 'llm'|'rules'}`. `brief` is 1-2 plain English sentences about her day so far, written by brain.llm (the summary model) ONLY from today's doses, alerts, episodes and tasks; `nudges` (0-2) come from the last 7 days, each with `why` = the evidence ('asked what Metformin is for on 21 and 22 Nov'). Cached per user for 5 min and dropped when a dose, alert, episode or task lands; on an LLM error or >6 s, a rules sentence ('Took 2 of 3 medicines; 1 scam stopped.'); nudges are always rules over the rows (a7c124d), never the LLM. Never invents: if the logs are empty, `brief` = 'A quiet day so far.'
 - `POST /v1/translate {texts: [str], to: 'en'}` → `{texts: [str]}` in the same order. Hindi/Hinglish → plain English (brain.llm, fast model), cached in sqlite by sha1(text); text with no Devanagari comes back unchanged. Up to 40 texts per call.
 
 - **Turn-scoped listen (c310754, lead-approved):** the app may send `listen:{id}` with each listen; the server echoes `listen` on that listen's `listening` and `idle`. The app ignores an `idle` whose `listen` isn't its current one, so a late idle from an earlier turn never closes a newer mic. A listen with no words always ends with `idle` (12 s, or 4 s after end_of_speech with no transcript).
 
-## Son's app v3 data (context/design/web-v3.md, 2026-11-22)
+## Son's app v3 data (2026-11-22)
 
 - `GET /v1/tenants/{t}/users/{u}/memory/graph` → `{nodes:[{id, label, kind, scope:'personal'|'household', facts:[{id, text, kind}]}], edges:[{src, dst, rel}], center: <node id of her>, stats:{facts, tokens, by_kind:{kind:n}, household, personal, growth:[{day:'YYYY-MM-DD', n}]}, fact_nodes:{<fact id>: [node ids]}}`. Nodes are the engine's entities (people, medicines, places, doctors, conditions, routines) plus her; `fact_nodes` maps every live fact id (the same ids as `/memory` and trace `items[].id`, e.g. `personal:12`, `household:18`) to the nodes it mentions, so the web lights up a trace's picked facts. Engine side: `engine.graph(tenant, user)` (context); HTTP: backend.
 - `POST /v1/tenants/{t}/users/{u}/ask {question, asker}` → `{answer, trace_id, sources:[fact ids]}`. The son asks about his parent; brain.llm answers in English from `engine.retrieve(..., trace=True)` + today's doses/alerts/tasks, never inventing; `trace_id` is the context-trace id for 'What Maga looked at'.

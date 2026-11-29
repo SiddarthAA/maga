@@ -1,6 +1,6 @@
 # Phone agents and the action layer: research for Maga
 
-Researched 2026-11-21. Every claim links to a primary source. **Measured** means we ran it ourselves from this laptop (scripts in the scratchpad, numbers below). Everything else comes from a source, and some of it is marked *unverified*.
+Researched 2026-11-21. Every claim links to a primary source. **Measured** means we ran it ourselves from this laptop (scripts in `bench/phone/`, numbers below). Everything else comes from a source, and some of it is marked *unverified*.
 
 ## TL;DR: what to build
 
@@ -471,4 +471,4 @@ fun Context.callNow(n: String) = getSystemService(TelecomManager::class.java)
 
 - **Script:** `step_latency.py` (runnable self-check: it asserts that the model taps). Run with `uv run --no-project --with boto3 python step_latency.py`. Variants: `critical_check.py` (pay and book flagging) and `img_latency.py` (+ screenshot).
 - **Setup:** Bedrock `us-west-2`, Converse API, from the dev laptop, 2026-11-21, n=5 per model (n=3 per screen for flagging).
-- **Copies:** the scripts are in `/tmp/claude-1000/-home-sidd-Desktop-sidd-builders-26-sidd/3b73443e-f081-487e-a14e-4c9f69a72943/scratchpad/`. That folder is temporary, so `bench` should copy them into `bench/` if these numbers go on a slide.
+- **Copies:** the scripts are in `bench/phone/`.

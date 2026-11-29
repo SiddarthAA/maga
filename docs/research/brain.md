@@ -129,7 +129,7 @@ Notifications unchanged: benign FPR 0.0% (187), scam-only precision 0.99 / recal
 
 ## Reply quality pass (2026-11-22 02:20, DECISIONS 55)
 
-Same context pack (son Siddarth in Seattle, Metformin at 9 PM not taken yet, Hanuman Chalisa played at 7:05 AM), gpt-5.4-mini, Hindi.
+Same context pack (the son in Seattle, Metformin at 9 PM not taken yet, Hanuman Chalisa played at 7:05 AM), gpt-5.4-mini, Hindi.
 
 | She said | Before | After |
 |---|---|---|

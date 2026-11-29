@@ -179,5 +179,5 @@ Two bugs from round 3:
   | uncached | **879-1,227 ms**, median ~1.0 s |
   | cached | **0.2-1.2 ms** |
 
-  WAVs are in the scratchpad (`v3-tones/`).
+  The WAVs were kept in a temporary folder (`v3-tones/`) and are not in the repo.
 - Offline test: `test_v3_tone` covers the classifier (one Hindi and one English line per tone), the tag prefix and its carry-over, no `speed` on v3, the v3 → flash fallback on an error and on a slow first byte (not cached), and cache separation by tone.
