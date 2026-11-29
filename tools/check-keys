@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Check that the keys in .env still work: OpenAI (and its configured models), Sarvam, ElevenLabs.
+
+Never prints a key. Usage: tools/check-keys [path/to/.env]
+Costs nothing except one Sarvam translation of "hi" (a couple of characters).
+"""
+import json
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+env_file = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / ".env")
+if not env_file.exists():
+    sys.exit(f"no {env_file}: run `cp .env.example .env` and fill in the keys (docs/setup.md, section 2)")
+env = {}
+for line in env_file.read_text().splitlines():
+    k, sep, v = line.partition("=")
+    if sep and not k.lstrip().startswith("#"):
+        env[k.strip()] = v.strip().strip("'\"")
+
+
+def call(url, headers, body=None):
+    req = urllib.request.Request(url, headers=headers, data=json.dumps(body).encode() if body else None)
+    if body:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+    except OSError as e:
+        return 0, {"error": str(e)}
+
+
+ok = True
+
+
+def report(name, good, detail):
+    global ok
+    ok &= good
+    print(f"{'ok  ' if good else 'FAIL'} {name:<11} {detail}")
+
+
+if key := env.get("OPENAI_API_KEY"):
+    auth = {"Authorization": f"Bearer {key}"}
+    code, _ = call("https://api.openai.com/v1/models", auth)
+    report("openai", code == 200, f"HTTP {code}")
+    for var, model in env.items():  # every gpt model .env names (unset ones use the code defaults)
+        if var.endswith("_MODEL") and model.startswith("gpt"):
+            code, _ = call(f"https://api.openai.com/v1/models/{model}", auth)
+            report("", code == 200, f"{var}={model}: {'available' if code == 200 else f'HTTP {code}'}")
+else:
+    report("openai", False, "OPENAI_API_KEY is empty (mock brain)")
+
+if key := env.get("SARVAM_API_KEY"):
+    code, _ = call(
+        "https://api.sarvam.ai/translate",
+        {"api-subscription-key": key},
+        {"input": "hi", "source_language_code": "en-IN", "target_language_code": "hi-IN"},
+    )
+    report("sarvam", code == 200, f"HTTP {code}")
+else:
+    report("sarvam", False, "SARVAM_API_KEY is empty (mock speech-to-text)")
+
+keys = [k for k in env.get("ELEVENLABS_API_KEYS", "").split(",") if k.strip()] or [env.get("ELEVENLABS_API_KEY", "")]
+for i, key in enumerate(k.strip() for k in keys if k.strip()):
+    code, sub = call("https://api.elevenlabs.io/v1/user/subscription", {"xi-api-key": key})
+    if code == 200:
+        left = sub.get("character_limit", 0) - sub.get("character_count", 0)
+        report("elevenlabs", left > 0, f"key {i + 1}: {left:,} characters left this month ({sub.get('tier', '?')})")
+    else:  # restricted keys may not read the subscription; fall back to a plain auth check
+        code, _ = call("https://api.elevenlabs.io/v1/models", {"xi-api-key": key})
+        report("elevenlabs", code == 200, f"key {i + 1}: HTTP {code}")
+if not any(k.strip() for k in keys):
+    tts = env.get("TTS_PROVIDER", "sarvam")
+    report("elevenlabs", tts != "elevenlabs", f"no key (TTS_PROVIDER={tts})")
+
+print("all good" if ok else "fix the FAIL lines in .env, then run this again")
+sys.exit(0 if ok else 1)

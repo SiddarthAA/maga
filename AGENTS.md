@@ -15,7 +15,7 @@ A guide for contributors and coding agents. What Maga is: [README.md](README.md)
 | `web/` | Maga for Family, the family's web app | Next.js 16, bun |
 | `android/` | The elder's phone app | Kotlin, Jetpack Compose |
 | `bench/` | Benchmarks, evals and their results | |
-| `tools/` | `talk.py` (be Amma in a terminal), `backend` (run it in the background), `setup-android` | |
+| `tools/` | `talk.py` (be Amma in a terminal), `backend` (run it in the background), `check-keys` (are the keys in .env still good?), `setup-android` | |
 | `media/` | Sources of the videos (renders live in the GitHub release) | HTML, Node, ffmpeg |
 | `docs/` | Setup, architecture, benchmarks, contracts, the decision log, research | |
 
@@ -32,6 +32,25 @@ cd server && uv sync && uv run uvicorn api.app:app --host 127.0.0.1 --port 8700 
 cd web && bun install && bun run build && MAGA_WEB_OPEN=1 bun run start -H 127.0.0.1 -p 3100
 cd server && uv run python ../tools/talk.py # talk as Amma
 ```
+
+## Pick it back up
+
+Coming back after a break? Four steps:
+
+1. **Check the keys:** `tools/check-keys`. It tests every key in `.env` and every gpt model `.env` names, and shows how many ElevenLabs characters are left. It never prints a key. A `FAIL` line means: get a new key, replace that line in `.env`, and run it again.
+2. **Start it:** `docker compose up --build`, or `tools/backend` and `web/run` to serve the web app on the tailnet.
+3. **Confirm:** `curl localhost:8700/healthz`. Under `"real"`, each provider shows `true` when it uses its key and `false` when it falls back to a stub.
+4. **Talk to it:** `cd server && uv run python ../tools/talk.py`.
+
+`.env` is the only env file. The backend and Docker Compose read it; the web app takes its few settings from the shell. These three keys make Maga real; everything else in `.env.example` is optional:
+
+| Key | Powers | Without it | Get one |
+|---|---|---|---|
+| `OPENAI_API_KEY` | The brain, the guard, memory extraction, the experts, translation, the family chat | A mock brain that says "namaste amma" | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| `SARVAM_API_KEY` | Speech-to-text, and the voice when `TTS_PROVIDER=sarvam` | Mock speech-to-text | [dashboard.sarvam.ai](https://dashboard.sarvam.ai) |
+| `ELEVENLABS_API_KEY` | The voice when `TTS_PROVIDER=elevenlabs`. A failed line, for example when the monthly quota runs out, is spoken by Sarvam instead | The Sarvam voice | [elevenlabs.io/app/settings/api-keys](https://elevenlabs.io/app/settings/api-keys) |
+
+If a model in `.env` (`LLM_FAST_MODEL`, `LLM_STRONG_MODEL`, ...) shows as unavailable, delete that line and the code default is used (gpt-5.4-mini fast, gpt-5.5 strong).
 
 ## Test and lint
 
