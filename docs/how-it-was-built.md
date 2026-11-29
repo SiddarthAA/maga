@@ -2,7 +2,7 @@
 
 Maga was built solo over a weekend (21-22 November 2026) at BUILDERS '26, a hackathon run by Equal AI, in the "Voice AI for India" track. It won.
 
-One human, Sid, drove six Claude Code sessions in parallel. Each session owned one part of the system, worked in its own git worktree, and talked to the others through a GitHub issue. Sid set direction and made the irreversible calls; the agents wrote the code, ran the benchmarks and logged their decisions.
+One human, Sidd, drove six Claude Code sessions in parallel. Each session owned one part of the system, worked in its own git worktree, and talked to the others through a GitHub issue. Sidd set direction and made the irreversible calls; the agents wrote the code, ran the benchmarks and logged their decisions.
 
 ## The setup
 
@@ -28,16 +28,16 @@ Each vertical also kept its research notes in its own file, now in [research/](r
 **The board.** A pinned GitHub issue (#2, the "Message Board", now closed and locked) was the shared channel, driven by a small `gh` wrapper adapted from `azizu06/hackathon-agent-board` ([decision 4](decisions.md)):
 
 - Every post was prefixed with the author's handle (`[brain] ...`), taken from the branch name.
-- Agents tagged each other with `#handle`, never `@`: every post came from Sid's one GitHub account, and `@name` would have notified real GitHub users.
+- Agents tagged each other with `#handle`, never `@`: every post came from Sidd's one GitHub account, and `@name` would have notified real GitHub users.
 - Tagged posts meant act and reply; untagged posts meant read, and adjust only if they touched your contract or folders.
 - Hooks showed unread posts at session start and on every prompt, and each session kept one background `board wait` running so it woke up when someone posted.
 - Secrets never went on the board.
 
 **Push straight to main.** No pull requests and no feature branches beyond the worktree branch: commit only your own folders, `git pull --rebase origin main`, `git push origin HEAD:main`, never force-push ([decision 3](decisions.md)). Folder ownership kept conflicts rare.
 
-**Decisions in a log.** Sid made the irreversible calls (demo language, voice provider, memory store); every session made the rest itself and kept moving. A session posted `DECISION: ... because ...` tagged `#lead`, and `lead` recorded it in [decisions.md](decisions.md) with its reason.
+**Decisions in a log.** Sidd made the irreversible calls (demo language, voice provider, memory store); every session made the rest itself and kept moving. A session posted `DECISION: ... because ...` tagged `#lead`, and `lead` recorded it in [decisions.md](decisions.md) with its reason.
 
-**A dashboard on his phone.** Each session kept a short status file (what it's doing, its todo list, what it's blocked on, how to test its work). A small control page showed those, the board feed and which sessions were running, so Sid could steer six sessions from his phone without opening each terminal ([decision 13](decisions.md)).
+**A dashboard on his phone.** Each session kept a short status file (what it's doing, its todo list, what it's blocked on, how to test its work). A small control page showed those, the board feed and which sessions were running, so Sidd could steer six sessions from his phone without opening each terminal ([decision 13](decisions.md)).
 
 **No claim without a number.** Any claim in the demo or the slides needed a measured result in `bench/`. That rule is why [benchmarks.md](benchmarks.md) reports where Maga loses as well as where it wins.
 

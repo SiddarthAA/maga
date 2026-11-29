@@ -277,6 +277,6 @@ The full story: **[docs/how-it-was-built.md](docs/how-it-was-built.md)**.
 <br>
 
 <p align="center">
-  Built by <b>Sid</b> · <a href="https://github.com/SiddarthAA">SiddarthA</a> · <a href="https://x.com/SiddarthAhhaaa">@SiddarthAhhaaa</a> · <a href="LICENSE">MIT</a><br>
+  Built by <b>Sidd</b> · <a href="https://github.com/SiddarthAA">SiddarthA</a> · <a href="https://x.com/SiddarthAhhaaa">@SiddarthAhhaaa</a> · <a href="LICENSE">MIT</a><br>
   <sub>Every parent deserves someone who listens.</sub>
 </p>
