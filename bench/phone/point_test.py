@@ -3,8 +3,17 @@ Formats: px (Clicky-style pixel coords in the downscaled image), norm (0-1000), 
 Ground truth = bounds of the target's nearest clickable ancestor from `uiautomator dump`. Run:
   uv run --no-project --with boto3 --with pillow python point_test.py [data_dir] [formats]   (inputs: pointing/ = emulator screencap + uiautomator dump)
 """
-import io, os, re, sys, json, time, statistics, xml.etree.ElementTree as ET
+
+import io
+import json
+import os
+import re
+import statistics
+import sys
+import time
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+
 import boto3
 from PIL import Image
 
@@ -36,26 +45,35 @@ TARGETS = [
     ("settings", "Sound & vibration", "how do i make the ringtone louder?"),
 ]
 
+
 def rect(b):
-    a = list(map(int, re.findall(r"\d+", b))); return a  # l,t,r,b
+    a = list(map(int, re.findall(r"\d+", b)))
+    return a  # l,t,r,b
+
 
 def load(screen):
     root = ET.parse(f"{D}/{screen}.xml").getroot()
     parent = {c: p for p in root.iter() for c in p}
+
     def clickable_rect(n):
         m = n
         while m is not None and m.tag == "node":
-            if m.get("clickable") == "true": return rect(m.get("bounds"))
+            if m.get("clickable") == "true":
+                return rect(m.get("bounds"))
             m = parent.get(m)
         return rect(n.get("bounds"))
+
     nodes, by_label = [], {}
     for n in root.iter("node"):
         label = n.get("text") or n.get("content-desc")
-        if not label and n.get("clickable") != "true": continue
+        if not label and n.get("clickable") != "true":
+            continue
         r = clickable_rect(n)
-        nodes.append({"id": len(nodes), "label": label or "", "cls": n.get("class").split(".")[-1],
-                      "click": n.get("clickable") == "true", "rect": r})
-        if label: by_label.setdefault(label, r)
+        nodes.append(
+            {"id": len(nodes), "label": label or "", "cls": n.get("class").split(".")[-1], "click": n.get("clickable") == "true", "rect": r}
+        )
+        if label:
+            by_label.setdefault(label, r)
     # merged list: one element per clickable node, labelled with its descendants' text (fixes "empty row container" misses)
     merged = []
     for n in root.iter("node"):
@@ -63,21 +81,41 @@ def load(screen):
         if n.get("clickable") == "true":
             kids = [k.get("text") or k.get("content-desc") for k in n.iter("node") if k is not n]
             label = " / ".join([own] + [k for k in kids if k]) if own else " / ".join(k for k in kids if k)
-            merged.append({"id": len(merged), "label": label, "cls": n.get("class").split(".")[-1], "click": True, "rect": rect(n.get("bounds"))})
+            merged.append(
+                {"id": len(merged), "label": label, "cls": n.get("class").split(".")[-1], "click": True, "rect": rect(n.get("bounds"))}
+            )
         elif own and clickable_rect(n) == rect(n.get("bounds")) and n.get("clickable") != "true":
-            merged.append({"id": len(merged), "label": own, "cls": n.get("class").split(".")[-1], "click": False, "rect": rect(n.get("bounds"))})
+            merged.append(
+                {"id": len(merged), "label": own, "cls": n.get("class").split(".")[-1], "click": False, "rect": rect(n.get("bounds"))}
+            )
     img = Image.open(f"{D}/{screen}.png").convert("RGB")
     W, H = img.size
-    s = LONG / max(W, H); w, h = round(W * s), round(H * s)
-    buf = io.BytesIO(); img.resize((w, h), Image.LANCZOS).save(buf, "JPEG", quality=80)
-    tree = "\n".join(f"[{x['id']}] {x['cls']} \"{x['label']}\"{' clickable' if x['click'] else ''}" for x in nodes)
-    mtree = "\n".join(f"[{x['id']}] {x['cls']} \"{x['label']}\"{' clickable' if x['click'] else ''}" for x in merged)
-    return {"merged": merged, "mtree": mtree, "nodes": nodes, "by_label": by_label, "W": W, "H": H, "w": w, "h": h, "jpeg": buf.getvalue(), "tree": tree}
+    s = LONG / max(W, H)
+    w, h = round(W * s), round(H * s)
+    buf = io.BytesIO()
+    img.resize((w, h), Image.LANCZOS).save(buf, "JPEG", quality=80)
+    tree = "\n".join(f'[{x["id"]}] {x["cls"]} "{x["label"]}"{" clickable" if x["click"] else ""}' for x in nodes)
+    mtree = "\n".join(f'[{x["id"]}] {x["cls"]} "{x["label"]}"{" clickable" if x["click"] else ""}' for x in merged)
+    return {
+        "merged": merged,
+        "mtree": mtree,
+        "nodes": nodes,
+        "by_label": by_label,
+        "W": W,
+        "H": H,
+        "w": w,
+        "h": h,
+        "jpeg": buf.getvalue(),
+        "tree": tree,
+    }
+
 
 SCREENS = {s: load(s) for s in ("home", "settings")}
 
-BASE = ("You are a patient helper looking at an elderly person's Android phone. Answer in one short spoken sentence, "
-        "then on the last line put exactly one pointer tag for the thing she should tap.\n")
+BASE = (
+    "You are a patient helper looking at an elderly person's Android phone. Answer in one short spoken sentence, "
+    "then on the last line put exactly one pointer tag for the thing she should tap.\n"
+)
 FMT = {
     "px": "The image is {w}x{h} pixels, origin top-left. Tag: [POINT:x,y] with integer pixel coordinates of the centre of the element in that image.",
     "norm": "Use normalized coordinates: x and y from 0 to 1000 across the image width and height, origin top-left. Tag: [POINT:x,y] for the centre of the element.",
@@ -88,8 +126,10 @@ FMT = {
 }
 br = boto3.client("bedrock-runtime", region_name="us-west-2")
 
+
 def ask(model, fmt, t):
-    sc = SCREENS[t[0]]; target = sc["by_label"][t[1]]
+    sc = SCREENS[t[0]]
+    target = sc["by_label"][t[1]]
     content = []
     if fmt in ("px", "norm", "id_img", "idm_img"):
         content.append({"image": {"format": "jpeg", "source": {"bytes": sc["jpeg"]}}})
@@ -97,8 +137,12 @@ def ask(model, fmt, t):
         content.append({"text": "UI elements:\n" + (sc["mtree"] if fmt.startswith("idm") else sc["tree"])})
     content.append({"text": t[2]})
     t0 = time.time()
-    r = br.converse(modelId=model, system=[{"text": BASE + FMT[fmt].format(w=sc["w"], h=sc["h"])}],
-                    messages=[{"role": "user", "content": content}], inferenceConfig={"maxTokens": 200})
+    r = br.converse(
+        modelId=model,
+        system=[{"text": BASE + FMT[fmt].format(w=sc["w"], h=sc["h"])}],
+        messages=[{"role": "user", "content": content}],
+        inferenceConfig={"maxTokens": 200},
+    )
     dt = time.time() - t0
     out = "".join(c.get("text", "") for c in r["output"]["message"]["content"])
     pt = None
@@ -106,7 +150,8 @@ def ask(model, fmt, t):
         els = sc["merged"] if fmt.startswith("idm") else sc["nodes"]
         m = re.search(r"\[POINT:#(\d+)", out)
         if m and int(m.group(1)) < len(els):
-            l, tp, rr, b = els[int(m.group(1))]["rect"]; pt = ((l + rr) / 2, (tp + b) / 2)
+            l, tp, rr, b = els[int(m.group(1))]["rect"]
+            pt = ((l + rr) / 2, (tp + b) / 2)
     else:
         m = re.search(r"\[POINT:\s*(-?\d+)\s*,\s*(-?\d+)", out)
         if m:
@@ -116,13 +161,26 @@ def ask(model, fmt, t):
     l, tp, rr, b = target
     hit = pt is not None and l <= pt[0] <= rr and tp <= pt[1] <= b
     err = None if pt is None else ((pt[0] - (l + rr) / 2) ** 2 + (pt[1] - (tp + b) / 2) ** 2) ** 0.5
-    return {"model": model, "fmt": fmt, "target": t[1], "hit": hit, "err_px": err, "s": dt,
-            "in_tok": r["usage"]["inputTokens"], "out": out.strip()[-80:], "stop": r.get("stopReason")}
+    return {
+        "model": model,
+        "fmt": fmt,
+        "target": t[1],
+        "hit": hit,
+        "err_px": err,
+        "s": dt,
+        "in_tok": r["usage"]["inputTokens"],
+        "out": out.strip()[-80:],
+        "stop": r.get("stopReason"),
+    }
+
 
 def demo():  # self-check of the mapping with a fake answer: centre of Photos must hit
-    sc = SCREENS["home"]; l, t, r, b = sc["by_label"]["Photos"]
-    x = round((l + r) / 2 * sc["w"] / sc["W"]); y = round((t + b) / 2 * sc["h"] / sc["H"])
+    sc = SCREENS["home"]
+    l, t, r, b = sc["by_label"]["Photos"]
+    x = round((l + r) / 2 * sc["w"] / sc["W"])
+    y = round((t + b) / 2 * sc["h"] / sc["H"])
     assert l <= x * sc["W"] / sc["w"] <= r and t <= y * sc["H"] / sc["h"] <= b
+
 
 if __name__ == "__main__":
     demo()
@@ -136,7 +194,10 @@ if __name__ == "__main__":
         for f in FORMATS:
             c = [r for r in res if r["model"] == m and r["fmt"] == f]
             errs = [r["err_px"] for r in c if r["err_px"] is not None]
-            print(f"{m.split('.')[-1]} | {f} | {sum(r['hit'] for r in c)}/{len(c)} | "
-                  f"{statistics.median(errs):.0f} | {statistics.median(r['s'] for r in c):.2f} | {c[0]['in_tok']}")
+            print(
+                f"{m.split('.')[-1]} | {f} | {sum(r['hit'] for r in c)}/{len(c)} | "
+                f"{statistics.median(errs):.0f} | {statistics.median(r['s'] for r in c):.2f} | {c[0]['in_tok']}"
+            )
     for r in res:
-        if not r["hit"]: print("MISS", r["model"].split(".")[-1], r["fmt"], r["target"], r["err_px"] and round(r["err_px"]), "|", r["out"])
+        if not r["hit"]:
+            print("MISS", r["model"].split(".")[-1], r["fmt"], r["target"], r["err_px"] and round(r["err_px"]), "|", r["out"])

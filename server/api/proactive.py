@@ -1,9 +1,10 @@
-"""Proactive Maga (DECISIONS #38): medicine reminders at their times and the 8 PM summary to the guardians.
+"""Proactive Maga (docs/decisions.md #38): medicine reminders at their times and the 8 PM summary to the guardians.
 
 Reminder: at the medication's time, say it and ask 'दवाई ले ली?' (card + voice). Not taken after RETRY_S: a gentle
 second reminder. Still not taken at ESCALATE_S: a guardian alert (app + Telegram) and a missed dose_event.
 'ले ली' counts any time while the reminder is open (session.py routes it here).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -20,9 +21,9 @@ from . import session, store
 
 log = logging.getLogger("api.proactive")
 
-RETRY_S = float(os.environ.get("REMIND_RETRY_S", "600"))        # +10 min: gentle second reminder
+RETRY_S = float(os.environ.get("REMIND_RETRY_S", "600"))  # +10 min: gentle second reminder
 ESCALATE_S = float(os.environ.get("REMIND_ESCALATE_S", "1800"))  # +30 min: tell the guardian
-SUMMARY_AT = os.environ.get("SUMMARY_AT", "20:00")               # daily summary to each guardian (local time)
+SUMMARY_AT = os.environ.get("SUMMARY_AT", "20:00")  # daily summary to each guardian (local time)
 TICK_S = 20
 TASKS: set[asyncio.Task] = set()
 
@@ -64,22 +65,40 @@ async def record_dose(v, tenant: str, user: str, med: dict, slot_: str, status: 
     A second 'taken' for the same medicine and slot within 10 min is the same dose, logged once. Returns False then."""
     now, name = time.time(), med.get("name") or "medicine"
     label = f"{name} {med.get('dose', '')}".strip()
-    if status == "taken" and store.one("select id from doses where tenant=? and user=? and medication=? and slot=? and "
-                                       "status='taken' and ts>?", tenant, user, name, slot_, now - 600):
+    if status == "taken" and store.one(
+        "select id from doses where tenant=? and user=? and medication=? and slot=? and status='taken' and ts>?",
+        tenant,
+        user,
+        name,
+        slot_,
+        now - 600,
+    ):
         return False
     late = 0
     if status == "taken":
-        missed = store.one("select id from doses where tenant=? and user=? and medication=? and slot=? and status='missed' "
-                           "and superseded=0 and ts>? order by ts desc limit 1", tenant, user, name, slot_, now - 18 * 3600)
+        missed = store.one(
+            "select id from doses where tenant=? and user=? and medication=? and slot=? and status='missed' "
+            "and superseded=0 and ts>? order by ts desc limit 1",
+            tenant,
+            user,
+            name,
+            slot_,
+            now - 18 * 3600,
+        )
         if missed:
             store.update("doses", {"id": missed["id"]}, superseded=1)
             late = 1
     store.insert("doses", tenant=tenant, user=user, medication=name, status=status, slot=slot_, ts=now, via=via, late=late)
     store.log_activity(tenant, user, f"dose_{status}", f"{label} ({slot_}){' late' if late else ''}{' via ' + via if via else ''}")
     try:
-        await v.engine.write(tenant, user, f"{user} {'took' if status == 'taken' else 'missed'} {label} ({slot_} dose)"
-                             f"{' late' if late else ''} at {time.strftime('%H:%M')}.", "dose_event",
-                             {"medication": name, "status": status, "ts": now, "slot": slot_, "via": via, "late": bool(late)})
+        await v.engine.write(
+            tenant,
+            user,
+            f"{user} {'took' if status == 'taken' else 'missed'} {label} ({slot_} dose)"
+            f"{' late' if late else ''} at {time.strftime('%H:%M')}.",
+            "dose_event",
+            {"medication": name, "status": status, "ts": now, "slot": slot_, "via": via, "late": bool(late)},
+        )
     except Exception:
         log.exception("dose_event write failed")
     return True
@@ -92,8 +111,11 @@ def due_med(tenant: str, user: str, name: str = "") -> tuple[dict | None, str]:
         meds = [m for m in meds if name.lower() in m["name"].lower() or m["name"].lower() in name.lower()] or meds
     now = time.localtime()
     mins = now.tm_hour * 60 + now.tm_min
-    best = min(((abs(int(t[:2]) * 60 + int(t[3:]) - mins), m, t) for m in meds for t in (m.get("times") or ["12:00"])),
-               default=None, key=lambda x: x[0])
+    best = min(
+        ((abs(int(t[:2]) * 60 + int(t[3:]) - mins), m, t) for m in meds for t in (m.get("times") or ["12:00"])),
+        default=None,
+        key=lambda x: x[0],
+    )
     return (best[1], slot(best[2])[0]) if best else (None, slot(time.strftime("%H:%M"))[0])
 
 
@@ -102,10 +124,16 @@ def lines(user: dict, settings: dict, r: Reminder) -> tuple[str, str, str]:
     spoken = r.med.get("spoken") or r.label
     a = session.address(r.tenant, r.user, user.get("lang", "hi-IN"))
     if user.get("lang", "hi-IN").startswith("hi"):
-        return (f"{a}, {r.slot_hi} की दवाई का समय हो गया। {spoken} लीजिए।",
-                f"{a}, याद दिला रहा हूँ, {spoken} अभी बाकी है। ले लीजिए।", "दवाई ले ली?")
-    return (f"{a}, it's time for your {r.slot} medicine. Please take {r.label}.",
-            f"{a}, just a reminder: {r.label} is still pending.", "Have you taken it?")
+        return (
+            f"{a}, {r.slot_hi} की दवाई का समय हो गया। {spoken} लीजिए।",
+            f"{a}, याद दिला रहा हूँ, {spoken} अभी बाकी है। ले लीजिए।",
+            "दवाई ले ली?",
+        )
+    return (
+        f"{a}, it's time for your {r.slot} medicine. Please take {r.label}.",
+        f"{a}, just a reminder: {r.label} is still pending.",
+        "Have you taken it?",
+    )
 
 
 async def nudge(r: Reminder, second: bool):
@@ -136,6 +164,7 @@ async def run(r: Reminder, retry_s: float = RETRY_S, escalate_s: float = ESCALAT
             return True
         except TimeoutError:
             return False
+
     nudges = [spawn(nudge(r, second=False))]
     try:
         if await taken_by(t0 + retry_s):
@@ -146,9 +175,13 @@ async def run(r: Reminder, retry_s: float = RETRY_S, escalate_s: float = ESCALAT
         r.status = "missed"
         await r.dose_event("missed")
         w = store.who(r.tenant, r.user)
-        store.add_alert(r.tenant, r.user, "attention",
-                        f"{w['name']} hasn't taken {w['her']} {r.slot} medicine, {r.label}, due at {store.clock_hhmm(r.at)}. "
-                        f"Maga reminded {w['him']} twice.")
+        store.add_alert(
+            r.tenant,
+            r.user,
+            "attention",
+            f"{w['name']} hasn't taken {w['her']} {r.slot} medicine, {r.label}, due at {store.clock_hhmm(r.at)}. "
+            f"Maga reminded {w['him']} twice.",
+        )
     finally:
         session.REMINDERS.get(key, []).remove(r)
         if not r.done.is_set():
@@ -169,13 +202,41 @@ def remind_now(v, tenant: str, user: str, med: dict, retry_s: float = RETRY_S, e
     return r
 
 
-# --- routine nudges (DECISIONS 46c): one gentle offer at a routine's time -------------------------
+# --- routine nudges (docs/decisions.md #46c): one gentle offer at a routine's time -------------------------
 
-DAYS = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6,
-        "somvar": 0, "mangalvar": 1, "budhvar": 2, "guruvar": 3, "shukravar": 4, "shanivar": 5, "ravivar": 6,
-        "सोमवार": 0, "मंगलवार": 1, "बुधवार": 2, "गुरुवार": 3, "शुक्रवार": 4, "शनिवार": 5, "रविवार": 6}
-PARTS = {"morning": "07:00", "afternoon": "14:00", "evening": "18:00", "night": "21:00",
-         "सुबह": "07:00", "दोपहर": "14:00", "शाम": "18:00", "रात": "21:00"}
+DAYS = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+    "somvar": 0,
+    "mangalvar": 1,
+    "budhvar": 2,
+    "guruvar": 3,
+    "shukravar": 4,
+    "shanivar": 5,
+    "ravivar": 6,
+    "सोमवार": 0,
+    "मंगलवार": 1,
+    "बुधवार": 2,
+    "गुरुवार": 3,
+    "शुक्रवार": 4,
+    "शनिवार": 5,
+    "रविवार": 6,
+}
+PARTS = {
+    "morning": "07:00",
+    "afternoon": "14:00",
+    "evening": "18:00",
+    "night": "21:00",
+    "सुबह": "07:00",
+    "दोपहर": "14:00",
+    "शाम": "18:00",
+    "रात": "21:00",
+}
 
 
 def parse_schedule(text: str) -> tuple[set[int] | None, str | None]:
@@ -214,19 +275,34 @@ def offer(routine: dict, user: dict, settings: dict, s) -> tuple[str, str, ToolC
     a = session.address(routine["tenant"], routine["user"], "hi-IN" if hi else "en-IN")
     new = lambda name, args: ToolCall(f"nudge-{uuid.uuid4().hex[:8]}", name, args)
     if "bhajan" in title or "भजन" in title:
-        return ((f"{a}, {part_hi} के भजन लगा दूँ?" if hi else f"{a}, shall I put on your {slot(at or '07:00')[0]} bhajans?"),
-                ("लगा रहा हूँ।" if hi else "Putting them on."), new("play_youtube", favourite_video(s, routine["tenant"], routine["user"])))
+        return (
+            (f"{a}, {part_hi} के भजन लगा दूँ?" if hi else f"{a}, shall I put on your {slot(at or '07:00')[0]} bhajans?"),
+            ("लगा रहा हूँ।" if hi else "Putting them on."),
+            new("play_youtube", favourite_video(s, routine["tenant"], routine["user"])),
+        )
     if "temple" in title or "mandir" in title or "मंदिर" in title:
-        return ((f"{a}, आज मंदिर जाने का दिन है। रास्ता दिखा दूँ?" if hi else f"{a}, it's your temple day. Shall I show the way?"),
-                ("रास्ता खोल रहा हूँ।" if hi else "Opening the way."), new("open_maps", {"query": "temple near me", "mode": "search"}))
+        return (
+            (f"{a}, आज मंदिर जाने का दिन है। रास्ता दिखा दूँ?" if hi else f"{a}, it's your temple day. Shall I show the way?"),
+            ("रास्ता खोल रहा हूँ।" if hi else "Opening the way."),
+            new("open_maps", {"query": "temple near me", "mode": "search"}),
+        )
     if "news" in title or "समाचार" in title:
-        return ((f"{a}, समाचार का समय हो गया। लगा दूँ?" if hi else f"{a}, it's news time. Shall I put it on?"),
-                ("समाचार लगा रहा हूँ।" if hi else "Putting the news on."), new("play_youtube", {"query": "आज की हिंदी खबरें"}))
+        return (
+            (f"{a}, समाचार का समय हो गया। लगा दूँ?" if hi else f"{a}, it's news time. Shall I put it on?"),
+            ("समाचार लगा रहा हूँ।" if hi else "Putting the news on."),
+            new("play_youtube", {"query": "आज की हिंदी खबरें"}),
+        )
     if "walk" in title or "सैर" in title:
-        return ((f"{a}, {part_hi} की सैर का समय हो गया। आज चलेंगे?" if hi else f"{a}, it's time for your walk. Going today?"),
-                ("बहुत अच्छा, आराम से जाइए।" if hi else "Lovely, take it easy."), None)
-    return ((f"{a}, {routine['title']} का समय हो गया।" if hi else f"{a}, it's time for {routine['title']}. Shall we?"),
-            ("ठीक है।" if hi else "Okay."), None)
+        return (
+            (f"{a}, {part_hi} की सैर का समय हो गया। आज चलेंगे?" if hi else f"{a}, it's time for your walk. Going today?"),
+            ("बहुत अच्छा, आराम से जाइए।" if hi else "Lovely, take it easy."),
+            None,
+        )
+    return (
+        (f"{a}, {routine['title']} का समय हो गया।" if hi else f"{a}, it's time for {routine['title']}. Shall we?"),
+        ("ठीक है।" if hi else "Okay."),
+        None,
+    )
 
 
 async def nudge_routine(v, routine: dict) -> bool:
@@ -247,22 +323,33 @@ async def nudge_routine(v, routine: dict) -> bool:
 
 # --- daily summary ---------------------------------------------------------------------
 
-SUMMARY_SYS = ("You write a short evening update for a grown-up son about one elderly parent, from the facts given. "
-               "At most 5 short lines, plain text, no markdown, no greetings, no headings. First line: anything he should act "
-               "on (a missed medicine, a scam), if any. Then medicines taken, scams blocked, what they did with Maga. "
-               "Say only what the facts show; never give medical advice; say 'Quiet day.' only if nothing happened.")
+SUMMARY_SYS = (
+    "You write a short evening update for a grown-up son about one elderly parent, from the facts given. "
+    "At most 5 short lines, plain text, no markdown, no greetings, no headings. First line: anything he should act "
+    "on (a missed medicine, a scam), if any. Then medicines taken, scams blocked, what they did with Maga. "
+    "Say only what the facts show; never give medical advice; say 'Quiet day.' only if nothing happened."
+)
 
 
 def day_facts(tenant: str, user: str, since: float) -> dict:
     acts = store.rows("select kind, text from activity where tenant=? and user=? and ts>=? order by ts", tenant, user, since)
-    alerts = store.rows("select severity, text from alerts where tenant=? and user=? and ts>=? and severity!='info' order by ts",
-                        tenant, user, since)
-    meds = [f"{m['data']['name']} {m['data'].get('dose', '')} at {', '.join(m['data'].get('times') or [])}".strip()
-            for m in store.rows("select * from profile where tenant=? and user=? and kind='medication'", tenant, user)]
+    alerts = store.rows(
+        "select severity, text from alerts where tenant=? and user=? and ts>=? and severity!='info' order by ts", tenant, user, since
+    )
+    meds = [
+        f"{m['data']['name']} {m['data'].get('dose', '')} at {', '.join(m['data'].get('times') or [])}".strip()
+        for m in store.rows("select * from profile where tenant=? and user=? and kind='medication'", tenant, user)
+    ]
     pick = lambda k: [a["text"] for a in acts if a["kind"] == k]
-    return {"medicines_scheduled": meds, "doses_taken": pick("dose_taken"), "doses_missed": pick("dose_missed"),
-            "scams_warned": pick("scam"), "actions": pick("action")[-8:], "she_said": pick("turn")[-6:],
-            "family_alerts": [f"{a['severity']}: {a['text'][:120]}" for a in alerts][-5:]}
+    return {
+        "medicines_scheduled": meds,
+        "doses_taken": pick("dose_taken"),
+        "doses_missed": pick("dose_missed"),
+        "scams_warned": pick("scam"),
+        "actions": pick("action")[-8:],
+        "she_said": pick("turn")[-6:],
+        "family_alerts": [f"{a['severity']}: {a['text'][:120]}" for a in alerts][-5:],
+    }
 
 
 def plain(name: str, f: dict) -> str:
@@ -288,10 +375,15 @@ async def write_summary(v, name: str, f: dict) -> str:
         return plain(name, f)
     try:
         from brain import llm
+
         fast, _ = llm.models()
         text = ""
-        async for ev in llm.stream(fast, SUMMARY_SYS, [{"role": "user", "content": [
-                {"text": f"Parent: {name}\nFacts (JSON): {json.dumps(f, ensure_ascii=False)}"}]}], max_tokens=300):
+        async for ev in llm.stream(
+            fast,
+            SUMMARY_SYS,
+            [{"role": "user", "content": [{"text": f"Parent: {name}\nFacts (JSON): {json.dumps(f, ensure_ascii=False)}"}]}],
+            max_tokens=300,
+        ):
             text += ev if isinstance(ev, str) else ""
         return f"{name}:\n{text.strip()}" if text.strip() else plain(name, f)
     except Exception:
@@ -315,7 +407,9 @@ async def summary(v, tenant: str, send: bool = True) -> dict[str, str]:
             if send:
                 if store.telegram_on(tenant):
                     store.telegram("", text, raw=True)
-                store.insert("summaries", tenant=tenant, guardian=g["id"], text=text, ts=time.time())  # the web's letters  # ponytail: one TELEGRAM_CHAT_ID for all guardians; per-guardian chat ids when there are two sons
+                store.insert(
+                    "summaries", tenant=tenant, guardian=g["id"], text=text, ts=time.time()
+                )  # the web's letters  # ponytail: one TELEGRAM_CHAT_ID for all guardians; per-guardian chat ids when there are two sons
     return out
 
 
@@ -325,14 +419,14 @@ async def loop(v):
     while True:
         day, hhmm = time.strftime("%Y-%m-%d"), time.strftime("%H:%M")
         try:
-            for m in store.rows("select p.* from profile p join users u on u.tenant=p.tenant and u.id=p.user "
-                                "where p.kind='medication' and u.role='elder'"):
+            for m in store.rows(
+                "select p.* from profile p join users u on u.tenant=p.tenant and u.id=p.user where p.kind='medication' and u.role='elder'"
+            ):
                 for at in m["data"].get("times") or []:
                     if at == hhmm and (day, m["id"], at) not in fired:
                         fired.add((day, m["id"], at))
                         spawn(run(Reminder(v, m["tenant"], m["user"], m["data"], at)))
-            for r in store.rows("select r.* from routines r join users u on u.tenant=r.tenant and u.id=r.user "
-                                "where u.role='elder'"):
+            for r in store.rows("select r.* from routines r join users u on u.tenant=r.tenant and u.id=r.user where u.role='elder'"):
                 days, at = parse_schedule(r["schedule"])
                 if at == hhmm and (days is None or time.localtime().tm_wday in days) and (day, "r", r["id"]) not in fired:
                     fired.add((day, "r", r["id"]))

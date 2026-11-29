@@ -17,9 +17,21 @@ Converted sources are written to --out, dry-run through /events/import, then sen
   python3 -I tools/agenteye_import.py --dry-run --out /tmp/agenteye-import
   python3 -I tools/agenteye_import.py --only screen,context
 """
-import argparse, gzip, json, os, re, sqlite3, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+
+import argparse
+import gzip
+import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,8 +52,7 @@ def load_env():
 ENV = load_env()
 URL, KEY = ENV["AGENTEYE_URL"].rstrip("/"), ENV["AGENTEYE_KEY"]
 ENVIRONMENT = ENV.get("AGENTEYE_ENV", "dev")
-SECRETS = sorted({v for k, v in ENV.items() if re.search(r"KEY|SECRET|TOKEN|PASSWORD", k) and len(v) >= 8},
-                 key=len, reverse=True)
+SECRETS = sorted({v for k, v in ENV.items() if re.search(r"KEY|SECRET|TOKEN|PASSWORD", k) and len(v) >= 8}, key=len, reverse=True)
 
 
 def scrub(text):
@@ -51,7 +62,7 @@ def scrub(text):
 
 
 def iso(ts):
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def day(ts):
@@ -69,13 +80,18 @@ def clip(o, n=1000):
 
 
 def ev(sid, agent, typ, ts, **fields):
-    return {"session_id": sid, "agent_id": agent, "type": typ, "timestamp": iso(ts),
-            "environment": ENVIRONMENT, **{k: v for k, v in fields.items() if v is not None}}
+    return {
+        "session_id": sid,
+        "agent_id": agent,
+        "type": typ,
+        "timestamp": iso(ts),
+        "environment": ENVIRONMENT,
+        **{k: v for k, v in fields.items() if v is not None},
+    }
 
 
 def http(path, body, ctype, timeout=600):
-    req = urllib.request.Request(URL + path, data=body, method="POST",
-                                 headers={"Authorization": f"Bearer {KEY}", "Content-Type": ctype})
+    req = urllib.request.Request(URL + path, data=body, method="POST", headers={"Authorization": f"Bearer {KEY}", "Content-Type": ctype})
     for attempt in range(6):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -105,6 +121,7 @@ def import_file(rel, data, dry, fmt=None):
 
 # ---------- 1. Claude Code transcripts ----------
 
+
 def slug(desc):
     s = re.sub(r"[^a-z0-9]+", "-", desc.split(":")[0].lower()).strip("-")
     return s[:40].rstrip("-") or "subagent"
@@ -126,6 +143,7 @@ def trim_transcript(data, n):
             if isinstance(x, list):
                 return [walk(v) for v in x]
             return clip(x, n)
+
         out.append(json.dumps(walk(o), ensure_ascii=False))
     return "\n".join(out)
 
@@ -155,15 +173,20 @@ def transcripts(dry):
             text, trimmed = trim_transcript(text, 4000), True
             code, res = import_file(rel, text.encode(), dry)
         sess = res.get("sessions") or [{}]
-        row = {"file": rel, "status": code, "agent_id": sess[0].get("agent_id"), "trimmed": trimmed,
-               **{k: res.get(k) for k in ("events", "accepted", "skipped", "invalid", "existing_sessions",
-                                           "redacted", "error", "message")}}
+        row = {
+            "file": rel,
+            "status": code,
+            "agent_id": sess[0].get("agent_id"),
+            "trimmed": trimmed,
+            **{k: res.get(k) for k in ("events", "accepted", "skipped", "invalid", "existing_sessions", "redacted", "error", "message")},
+        }
         print(json.dumps(row), flush=True)
         results.append(row)
     return results
 
 
 # ---------- 2. screen-agent runs ----------
+
 
 def screen(r):
     if not r:
@@ -185,22 +208,53 @@ def screen_events():
         seen, pending = Counter(), None
         for r in rows:
             if "did" in r:
-                k = seen[r["step"]]; seen[r["step"]] += 1
+                k = seen[r["step"]]
+                seen[r["step"]] += 1
                 cid = f"{sid}-{r['step']}" + (f"-{k}" if k else "")
                 a = pending if pending and pending.get("step") == r["step"] else None
                 t0 = a["ts"] if a else r["ts"]
-                out.append(ev(sid, A, "tool_use", t0, tool_name="ui_action", tool_call_id=cid, input=clip(r["did"], 300),
-                              step=r["step"], reason=((a or {}).get("action") or {}).get("reason"), screen=screen(a),
-                              retry=r.get("retry")))
+                out.append(
+                    ev(
+                        sid,
+                        A,
+                        "tool_use",
+                        t0,
+                        tool_name="ui_action",
+                        tool_call_id=cid,
+                        input=clip(r["did"], 300),
+                        step=r["step"],
+                        reason=((a or {}).get("action") or {}).get("reason"),
+                        screen=screen(a),
+                        retry=r.get("retry"),
+                    )
+                )
                 res = r.get("result") or {}
-                out.append(ev(sid, A, "tool_result", r["ts"], tool_name="ui_action", tool_call_id=cid, output=clip(res, 500),
-                              error=None if r.get("result_ok") else (res.get("error") or "failed"),
-                              duration_ms=round((r["ts"] - t0) * 1000, 1)))
+                out.append(
+                    ev(
+                        sid,
+                        A,
+                        "tool_result",
+                        r["ts"],
+                        tool_name="ui_action",
+                        tool_call_id=cid,
+                        output=clip(res, 500),
+                        error=None if r.get("result_ok") else (res.get("error") or "failed"),
+                        duration_ms=round((r["ts"] - t0) * 1000, 1),
+                    )
+                )
                 pending = None
             elif r.get("stuck") or (r.get("blocker") and not r.get("action")):
-                out.append(ev(sid, A, "error", r["ts"], error_type="stuck" if r.get("stuck") else "blocker",
-                              message=f"{r.get('stuck') or r.get('blocker')} (step {r['step']}, recovery {r.get('recovery')})",
-                              screen=screen(r)))
+                out.append(
+                    ev(
+                        sid,
+                        A,
+                        "error",
+                        r["ts"],
+                        error_type="stuck" if r.get("stuck") else "blocker",
+                        message=f"{r.get('stuck') or r.get('blocker')} (step {r['step']}, recovery {r.get('recovery')})",
+                        screen=screen(r),
+                    )
+                )
             elif r.get("action"):
                 pending = r
         last = rows[-1]
@@ -208,7 +262,9 @@ def screen_events():
         if "did" in last:
             ok = bool(last.get("result_ok"))
             res = last.get("result") or {}
-            summary = res.get("error") or f"{last['did'].get('action')} {(last['did'].get('target') or {}).get('label') or ''}".strip() + " ok"
+            summary = (
+                res.get("error") or f"{last['did'].get('action')} {(last['did'].get('target') or {}).get('label') or ''}".strip() + " ok"
+            )
         elif act:
             ok, summary = act.get("action") in ("done", "ask_user"), f"{act.get('action')}: {act.get('reason') or ''}".strip(": ")
         else:
@@ -218,6 +274,7 @@ def screen_events():
 
 
 # ---------- 3. context-engine lookups ----------
+
 
 def context_events():
     out = []
@@ -239,21 +296,47 @@ def context_events():
                     cid = f"{sid}-{rid}"
                     its = x.get("items") or []
                     lat = x.get("latency_ms")
-                    out.append(ev(sid, A, "tool_use", ts, tool_name="context.retrieve", tool_call_id=cid,
-                                  input={"query": clip(x.get("query") or "", 500)}))
-                    out.append(ev(sid, A, "tool_result", ts + (lat or 0) / 1000, tool_name="context.retrieve", tool_call_id=cid,
-                                  duration_ms=lat, output={
-                                      "intent": x.get("intent"),
-                                      "items": {"count": len(its) if isinstance(its, list) else its,
-                                                "top": [clip(i.get("text", ""), 200) for i in its[:5]] if isinstance(its, list) else []},
-                                      "used_tokens": x.get("used_tokens"), "budget": x.get("budget"), "latency_ms": lat,
-                                      "known_facts": x.get("known_facts"), "skipped": x.get("skipped")}))
+                    out.append(
+                        ev(
+                            sid,
+                            A,
+                            "tool_use",
+                            ts,
+                            tool_name="context.retrieve",
+                            tool_call_id=cid,
+                            input={"query": clip(x.get("query") or "", 500)},
+                        )
+                    )
+                    out.append(
+                        ev(
+                            sid,
+                            A,
+                            "tool_result",
+                            ts + (lat or 0) / 1000,
+                            tool_name="context.retrieve",
+                            tool_call_id=cid,
+                            duration_ms=lat,
+                            output={
+                                "intent": x.get("intent"),
+                                "items": {
+                                    "count": len(its) if isinstance(its, list) else its,
+                                    "top": [clip(i.get("text", ""), 200) for i in its[:5]] if isinstance(its, list) else [],
+                                },
+                                "used_tokens": x.get("used_tokens"),
+                                "budget": x.get("budget"),
+                                "latency_ms": lat,
+                                "known_facts": x.get("known_facts"),
+                                "skipped": x.get("skipped"),
+                            },
+                        )
+                    )
                 end = items[-1][1] + (items[-1][2].get("latency_ms") or 0) / 1000
                 out.append(ev(sid, A, "agent_end", end, outcome="success", summary=f"{len(items)} lookups"))
     return out
 
 
 # ---------- 4. test runs ----------
+
 
 def r1_verdicts():
     md = ROOT / "bench/demo/pixel-r1.md"
@@ -266,8 +349,10 @@ def r1_verdicts():
 
 
 def tool_pair(sid, A, cid, ts, name, args, result=None):
-    return [ev(sid, A, "tool_use", ts, tool_name=name, tool_call_id=cid, input=clip(args, 500)),
-            ev(sid, A, "tool_result", ts, tool_name=name, tool_call_id=cid, output=clip(result, 800))]
+    return [
+        ev(sid, A, "tool_use", ts, tool_name=name, tool_call_id=cid, input=clip(args, 500)),
+        ev(sid, A, "tool_result", ts, tool_name=name, tool_call_id=cid, output=clip(result, 800)),
+    ]
 
 
 def test_events():
@@ -282,13 +367,30 @@ def test_events():
             if "task" in r:  # son's task from the family app
                 t = r["task"]
                 out.append(ev(sid, A, "agent_start", t["created"], goal=f"{tag} family task: {t.get('request')}", asker=t.get("asker")))
-                out.append(ev(sid, A, "agent_end", t["updated"], outcome=outcome,
-                              summary=clip(" > ".join(r.get("steps") or []), 1500), task_state=t.get("state"),
-                              screens=r.get("screens")))
+                out.append(
+                    ev(
+                        sid,
+                        A,
+                        "agent_end",
+                        t["updated"],
+                        outcome=outcome,
+                        summary=clip(" > ".join(r.get("steps") or []), 1500),
+                        task_state=t.get("state"),
+                        screens=r.get("screens"),
+                    )
+                )
                 continue
             t0 = r["t0"]
             heard = r.get("heard") or []
-            out.append(ev(sid, A, "agent_start", t0, goal=clip(f"{tag} {r.get('clip')}: {heard[0] if heard else ''} (start: {r.get('start')})", 500)))
+            out.append(
+                ev(
+                    sid,
+                    A,
+                    "agent_start",
+                    t0,
+                    goal=clip(f"{tag} {r.get('clip')}: {heard[0] if heard else ''} (start: {r.get('start')})", 500),
+                )
+            )
             for j, h in enumerate(heard):
                 out.append(ev(sid, A, "human_input", t0, input_id=f"{sid}-heard-{j}", response=clip(h, 500)))
             for j, tl in enumerate(r.get("tools") or []):
@@ -297,10 +399,21 @@ def test_events():
                 if a.get("severity") == "critical":
                     out.append(ev(sid, A, "error", t0, error_type="critical_alert", message=clip(a.get("text") or "", 500)))
             said = r.get("said") or []
-            out.append(ev(sid, A, "agent_end", t0 + (r.get("dur") or 0), outcome=outcome,
-                          summary=clip(said[-1] if said else "(nothing said)", 800), alerts=clip(r.get("alerts"), 300),
-                          blocked=r.get("blocked") or None, end_screen=r.get("end"), ttfa_ms=r.get("ttfa_ms"),
-                          auto_run=r.get("auto_run")))
+            out.append(
+                ev(
+                    sid,
+                    A,
+                    "agent_end",
+                    t0 + (r.get("dur") or 0),
+                    outcome=outcome,
+                    summary=clip(said[-1] if said else "(nothing said)", 800),
+                    alerts=clip(r.get("alerts"), 300),
+                    blocked=r.get("blocked") or None,
+                    end_screen=r.get("end"),
+                    ttfa_ms=r.get("ttfa_ms"),
+                    auto_run=r.get("auto_run"),
+                )
+            )
     for f in sorted((ROOT / "bench/demo").glob("medicine*.jsonl")):
         mt = datetime.fromtimestamp(f.stat().st_mtime).astimezone()
         rows = [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
@@ -319,22 +432,40 @@ def test_events():
                 out += tool_pair(sid, A, f"{sid}-{j}", t0, tl.get("name") or "tool", tl.get("args") or tl, tl.get("result"))
             tr = r.get("trace")
             if isinstance(tr, dict):
-                out += tool_pair(sid, A, f"{sid}-ctx", t0, "context.retrieve", {"query": tr.get("query")},
-                                 {k: tr.get(k) for k in ("intent", "items", "kinds", "used_tokens", "budget", "ms")}
-                                 | {"top": [clip(x, 200) for x in (tr.get("texts") or [])[:5]]})
-            out.append(ev(sid, A, "agent_end", t0 + (r.get("turn_ms") or 0) / 1000,
-                          outcome="success" if r.get("ok") else "failure",
-                          summary=clip(r.get("why") or r.get("said") or r.get("reply") or r.get("reminder") or "", 800),
-                          turn_ms=r.get("turn_ms"), ttfa=r.get("ttfa")))
+                out += tool_pair(
+                    sid,
+                    A,
+                    f"{sid}-ctx",
+                    t0,
+                    "context.retrieve",
+                    {"query": tr.get("query")},
+                    {k: tr.get(k) for k in ("intent", "items", "kinds", "used_tokens", "budget", "ms")}
+                    | {"top": [clip(x, 200) for x in (tr.get("texts") or [])[:5]]},
+                )
+            out.append(
+                ev(
+                    sid,
+                    A,
+                    "agent_end",
+                    t0 + (r.get("turn_ms") or 0) / 1000,
+                    outcome="success" if r.get("ok") else "failure",
+                    summary=clip(r.get("why") or r.get("said") or r.get("reply") or r.get("reminder") or "", 800),
+                    turn_ms=r.get("turn_ms"),
+                    ttfa=r.get("ttfa"),
+                )
+            )
     return out
 
 
 # ---------- 5. backend activity ----------
 
+
 def backend_events():
     con = sqlite3.connect(f"file:{ROOT / 'server/data/maga.db'}?mode=ro", uri=True)
     rows = [("act", *r) for r in con.execute("select id, user, kind, text, ts from activity where tenant='maga'")]
-    rows += [("alert", *r) for r in con.execute("select id, user, severity, text, ts from alerts where tenant='maga' and severity='critical'")]
+    rows += [
+        ("alert", *r) for r in con.execute("select id, user, severity, text, ts from alerts where tenant='maga' and severity='critical'")
+    ]
     con.close()
     groups = defaultdict(list)
     for r in rows:
@@ -354,8 +485,7 @@ def backend_events():
                 out.append(ev(sid, A, "human_input", ts, input_id=cid, response=clip(text, 800)))
             else:
                 out += tool_pair(sid, A, cid, ts, f"maga.{kind}", {"text": clip(text, 300)}, clip(text, 800))
-        out.append(ev(sid, A, "agent_end", items[-1][5], outcome="success",
-                      summary=", ".join(f"{n} {k}" for k, n in kinds.most_common())))
+        out.append(ev(sid, A, "agent_end", items[-1][5], outcome="success", summary=", ".join(f"{n} {k}" for k, n in kinds.most_common())))
     return out
 
 
@@ -364,17 +494,25 @@ def send_converted(name, events, out_dir, dry):
     body = scrub("\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n")
     path.write_text(body)
     code, res = import_file(path.name, body.encode(), True, fmt="agenteye")
-    row = {"source": name, "file": str(path), "events": len(events), "sessions": res.get("session_count"),
-           "dry_status": code, "dry_invalid": res.get("invalid"), "dry_skipped": res.get("skipped"),
-           "agents": sorted({e["agent_id"] for e in events})}
+    row = {
+        "source": name,
+        "file": str(path),
+        "events": len(events),
+        "sessions": res.get("session_count"),
+        "dry_status": code,
+        "dry_invalid": res.get("invalid"),
+        "dry_skipped": res.get("skipped"),
+        "agents": sorted({e["agent_id"] for e in events}),
+    }
     if not dry:
         lines = body.splitlines()
         acc = skp = 0
         for i in range(0, len(lines), 500):
-            code, res = http("/events", "\n".join(lines[i:i + 500]).encode(), "application/x-ndjson", timeout=120)
+            code, res = http("/events", "\n".join(lines[i : i + 500]).encode(), "application/x-ndjson", timeout=120)
             if code != 200:
                 print(f"  {name} batch {i // 500}: HTTP {code} {res}", file=sys.stderr)
-            acc += res.get("accepted", 0); skp += res.get("skipped", 0)
+            acc += res.get("accepted", 0)
+            skp += res.get("skipped", 0)
         row.update(accepted=acc, skipped=skp)
     print(json.dumps(row), flush=True)
     return row
@@ -384,10 +522,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true", help="convert and preview; store nothing")
     ap.add_argument("--only", default="screen,context,tests,backend,transcripts")
-    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "agenteye-import"),
-                    help="where converted JSONL goes (keep it out of the repo)")
+    ap.add_argument(
+        "--out", default=os.path.join(tempfile.gettempdir(), "agenteye-import"), help="where converted JSONL goes (keep it out of the repo)"
+    )
     a = ap.parse_args()
-    out_dir = Path(a.out); out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = Path(a.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
     conv = {"screen": screen_events, "context": context_events, "tests": test_events, "backend": backend_events}
     for name in a.only.split(","):
         if name == "transcripts":

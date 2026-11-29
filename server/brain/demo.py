@@ -3,16 +3,23 @@
     cd server && uv run --env-file ../.env python -m brain.demo [beat ...]
 Device tools get canned results, so no phone is needed.
 """
-import asyncio, sys, time
+
+import asyncio
+import sys
+import time
 from time import perf_counter
 
-from core.contracts import ContextItem, ContextPack, ToolCall, ToolResult, Turn, Verdict
 from brain import make_brain, make_guard
+from core.contracts import ContextItem, ContextPack, ToolCall, ToolResult, Turn
 
-PACK = ContextPack([ContextItem("Ravi is her son, lives in Bengaluru, phone +91 98450 12345", "person", "p1", 1),
-                    ContextItem("Priya is her granddaughter (Ravi's daughter), 9 years old", "person", "p2", 1),
-                    ContextItem("Metformin 500 mg, one tablet after dinner (Dr. Sharma)", "routine", "r1", 1),
-                    ContextItem("She likes morning bhajans, especially Hanuman Chalisa", "preference", "f1", 1)])
+PACK = ContextPack(
+    [
+        ContextItem("Ravi is her son, lives in Bengaluru, phone +91 98450 12345", "person", "p1", 1),
+        ContextItem("Priya is her granddaughter (Ravi's daughter), 9 years old", "person", "p2", 1),
+        ContextItem("Metformin 500 mg, one tablet after dinner (Dr. Sharma)", "routine", "r1", 1),
+        ContextItem("She likes morning bhajans, especially Hanuman Chalisa", "preference", "f1", 1),
+    ]
+)
 BEATS = {
     "hi": "Hi Maga, good morning.",
     "call": "Call Ravi.",
@@ -44,7 +51,10 @@ async def run(brain, guard, key, text, mode="auto"):
             brain.tool_result(turn.session, await fake_device(item))
         else:
             out.append(item)
-    print(f"[{key}] guard={v.risk}({(tg - t0) * 1000:.0f}ms) first={(first - tg) * 1000:.0f}ms total={(perf_counter() - tg) * 1000:.0f}ms\n  {text}\n  -> {' | '.join(out)}\n", flush=True)
+    print(
+        f"[{key}] guard={v.risk}({(tg - t0) * 1000:.0f}ms) first={(first - tg) * 1000:.0f}ms total={(perf_counter() - tg) * 1000:.0f}ms\n  {text}\n  -> {' | '.join(out)}\n",
+        flush=True,
+    )
 
 
 async def main(keys):

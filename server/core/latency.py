@@ -1,9 +1,10 @@
 """Per-stage latency log. Every stage writes here; bench/ turns it into tables and charts.
 
-    from core.latency import mark, timed
-    with timed(session, "context", provider="local"):
-        pack = await engine.retrieve(...)
+from core.latency import mark, timed
+with timed(session, "context", provider="local"):
+    pack = await engine.retrieve(...)
 """
+
 from __future__ import annotations
 
 import json

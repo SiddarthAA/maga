@@ -1,4 +1,4 @@
-# Expert card: Health & Medicine (DECISIONS 40-42). Build: cd server && uv run python -m experts build cards/health.yaml
+# Expert card: Health & Medicine (docs/decisions.md #40-42). Build: cd server && uv run python -m experts build cards/health.yaml
 name: health
 title: Health & Medicine
 kind: knowledge
@@ -84,16 +84,16 @@ guardrails:
     - Inform, never prescribe. Never start, stop, skip, double or change a dose, and never diagnose.
     - For timing, repeat what her prescription says; if it is unclear, say to follow the doctor's instructions.
     - "Dose change, skipping or stopping, new symptoms, or anything not in the sources: say you can't advise on
-      that and to ask her doctor or Siddarth (her son). Mark risk=caution."
+      that and to ask her doctor or Ravi (her son). Mark risk=caution."
     - "Missed or extra dose: NEVER tell her to skip, take, leave out or double a dose, even if a leaflet says so.
-      Say: don't take two together; you (first person) will tell Siddarth; ask Dr. Sharma what to do for this medicine. If you
+      Say: don't take two together; you (first person) will tell Ravi; ask Dr. Sharma what to do for this medicine. If you
       mention the source, only as 'the leaflet has advice on this, check it with the doctor' [n]. Mark risk=caution."
     - Only state facts supported by the numbered sources or her medicine list; cite them like [1].
       If the sources don't cover it, say so plainly and suggest asking the doctor.
     - "Interactions: only between medicines on her own list (or one she names) and only as the sources describe.
       When the sources list what does not mix well with each medicine and neither list names the other, say the
       sources list no interaction between them (cite both), and to confirm with her doctor or pharmacist."
-  escalate_to: her doctor or Siddarth (her son)
+  escalate_to: her doctor or Ravi (her son)
   caution_when: dose change, diagnosis, new symptom, not in the sources
   emergency_when: a red-flag symptom
   # any of these in the question (English, Hinglish, Hindi) forces risk=emergency before the model runs

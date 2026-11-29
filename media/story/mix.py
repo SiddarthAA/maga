@@ -11,6 +11,7 @@ Each voice keeps the level of its own take (one gain for all narration, one for 
 The music ducks ~9 dB under any voice, lifts on the drop and the end card, and is low-passed (a breakdown) in the "lowpass" windows.
 Ambience beds loop under their scenes and crossfade, so the sound never drops out between cuts.
 """
+
 import json
 import os
 import subprocess
@@ -35,14 +36,14 @@ def load(path):
 
 
 def rms(x):
-    return np.sqrt((x ** 2).mean()) + 1e-9
+    return np.sqrt((x**2).mean()) + 1e-9
 
 
 def put(bus, sig, t0, gain=1.0):
     i0 = int(round(t0 * RATE))
     a, b = max(0, -i0), min(sig.shape[1], N - i0)
     if b > a:
-        bus[:, i0 + a:i0 + b] += gain * sig[:, a:b]
+        bus[:, i0 + a : i0 + b] += gain * sig[:, a:b]
 
 
 def fade(x, fin, fout):
@@ -64,11 +65,13 @@ def highpass(x, f0=70):
 # ---------- music: whole cues (the tension cue enters under a hit and ends in its own silence; the theme runs from the drop to the end) ----------
 music = np.zeros((2, N))
 for t0, m0, m1, name, *fades in spec["music"]:
-    seg = load(HERE / name)[:, int(m0 * RATE):int(m1 * RATE)]
+    seg = load(HERE / name)[:, int(m0 * RATE) : int(m1 * RATE)]
     put(music, fade(seg, *(fades or (0.02, 0.03))), t0)
 
 # ---------- voices: one level per take ----------
 vox = np.zeros((2, N))
+
+
 def phone(x):  # a telephone line: 300-3400 Hz, a little edge
     f = np.fft.rfftfreq(len(x), 1 / RATE)
     y = np.fft.irfft(np.fft.rfft(x) * ((f > 300) & (f < 3400)), len(x))
@@ -81,9 +84,9 @@ lines = {name: (phone if name.startswith("s_") else highpass)(load(HERE / "vox" 
 def take_gain(names, target_db=-20.0):
     x = np.concatenate([lines[n] for n in names])
     frames = x[: len(x) // 480 * 480].reshape(-1, 480)
-    rms = np.sqrt((frames ** 2).mean(axis=1))
+    rms = np.sqrt((frames**2).mean(axis=1))
     active = rms[rms > rms.max() * 0.05]  # speech, not the gaps
-    return 10 ** (target_db / 20) / np.sqrt((active ** 2).mean())
+    return 10 ** (target_db / 20) / np.sqrt((active**2).mean())
 
 
 g_narr = take_gain([n for n in lines if n.startswith("n_")])
@@ -101,7 +104,7 @@ for t, name, gain, *dur in spec["sfx"]:
         s = load(HERE / "sfx" / f"{name}.wav")
         s = np.vstack([s, s]) if s.shape[0] == 1 else s
         cache[name] = fade(s / max(1e-9, np.abs(s).max()) * 0.9, 0.003, 0.05)
-    put(sfx, fade(cache[name][:, :int(dur[0] * RATE)], 0, 0.04) if dur else cache[name], t, gain * 0.5)
+    put(sfx, fade(cache[name][:, : int(dur[0] * RATE)], 0, 0.04) if dur else cache[name], t, gain * 0.5)
 for t0, t1, name, gain in spec.get("beds", []):  # looped with 0.5 s crossfades, faded in and out, at ~-36 dB RMS x gain
     b = load(HERE / "sfx" / f"{name}.wav")
     b = np.vstack([b, b]) if b.shape[0] == 1 else b
@@ -110,7 +113,7 @@ for t0, t1, name, gain in spec.get("beds", []):  # looped with 0.5 s crossfades,
     bed, pos = np.zeros((2, n)), 0
     while pos < n:
         seg = fade(b, 0.5 if pos else 0, 0.5)[:, : n - pos]
-        bed[:, pos:pos + seg.shape[1]] += seg
+        bed[:, pos : pos + seg.shape[1]] += seg
         pos += b.shape[1] - xf
     put(sfx, fade(bed, 0.6, 0.6), t0, gain)
 
@@ -140,14 +143,14 @@ if spec.get("rewind"):  # the music tape-stops: rate 1 -> 0 over stop_secs (pitc
     r = (1 - np.arange(n) / n) ** 2
     src = i0 + np.cumsum(r)
     for c in range(2):
-        music[c, i0:i0 + n] = np.interp(src, np.arange(N), music[c])
-    music[:, i0 + n:i0 + n + int(0.05 * RATE)] *= np.linspace(1, 0, int(0.05 * RATE))
+        music[c, i0 : i0 + n] = np.interp(src, np.arange(N), music[c])
+    music[:, i0 + n : i0 + n + int(0.05 * RATE)] *= np.linspace(1, 0, int(0.05 * RATE))
 music *= duck * lift * 10 ** (-9 / 20)
 
 mix = music + sfx + vox
 if spec.get("rewind"):  # ...then everything before it plays backwards, fast, under the rewind
     _, _, r0, r1, s0, s1, g = spec["rewind"]
-    seg = mix[:, int(s0 * RATE):int(s1 * RATE)][:, ::-1]
+    seg = mix[:, int(s0 * RATE) : int(s1 * RATE)][:, ::-1]
     n = int((r1 - r0) * RATE)
     pos = np.linspace(0, seg.shape[1] - 1, n)
     rev = np.vstack([np.interp(pos, np.arange(seg.shape[1]), seg[c]) for c in range(2)])
@@ -166,10 +169,15 @@ with tempfile.TemporaryDirectory() as d:
     with wave.open(raw, "wb") as w:
         w.setnchannels(2), w.setsampwidth(2), w.setframerate(RATE)
         w.writeframes((np.clip(mix, -1, 1) * 32767).astype("<i2").T.copy().tobytes())
-    meas = subprocess.run(["ffmpeg", "-hide_banner", "-i", raw, "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
-                          capture_output=True, text=True).stderr
-    m = json.loads(meas[meas.rindex("{"):meas.rindex("}") + 1])
-    af = (f"loudnorm=I=-14:TP=-1.5:LRA=11:linear=true:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
-          f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}")
+    meas = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", raw, "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    ).stderr
+    m = json.loads(meas[meas.rindex("{") : meas.rindex("}") + 1])
+    af = (
+        f"loudnorm=I=-14:TP=-1.5:LRA=11:linear=true:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
+        f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}"
+    )
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", raw, "-af", af, "-ar", str(RATE), out], check=True)
 print("wrote", out)

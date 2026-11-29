@@ -1,4 +1,5 @@
 """SQLite store (stdlib sqlite3). One short-lived connection per call; every row is scoped by tenant."""
+
 from __future__ import annotations
 
 import hashlib
@@ -105,8 +106,7 @@ def one(sql: str, *args) -> dict | None:
 
 def insert(table: str, **vals) -> int:
     with db() as c:
-        cur = c.execute(f"insert into {table}({','.join(vals)}) values({','.join('?' * len(vals))})",
-                        [_in(v) for v in vals.values()])
+        cur = c.execute(f"insert into {table}({','.join(vals)}) values({','.join('?' * len(vals))})", [_in(v) for v in vals.values()])
         return cur.lastrowid
 
 
@@ -114,8 +114,10 @@ def update(table: str, where: dict, **vals) -> None:
     if not vals:
         return
     with db() as c:
-        c.execute(f"update {table} set {','.join(f'{k}=?' for k in vals)} where {' and '.join(f'{k}=?' for k in where)}",
-                  [_in(v) for v in vals.values()] + list(where.values()))
+        c.execute(
+            f"update {table} set {','.join(f'{k}=?' for k in vals)} where {' and '.join(f'{k}=?' for k in where)}",
+            [_in(v) for v in vals.values()] + list(where.values()),
+        )
 
 
 def delete(table: str, **where) -> int:
@@ -125,8 +127,8 @@ def delete(table: str, **where) -> int:
 
 MARKER = "Maga alert:"  # every alert we send out starts with this; notifications containing it are our own echo
 SUMMARY_MARKER = "Maga's daily letter"
-DEDUPE_S = 120             # same user + severity + text inside this window = the same alert
-TG_MIN_GAP_S = 10          # at most one Telegram message per user per this many seconds
+DEDUPE_S = 120  # same user + severity + text inside this window = the same alert
+TG_MIN_GAP_S = 10  # at most one Telegram message per user per this many seconds
 TG_LAST: dict[tuple[str, str], float] = {}
 
 
@@ -139,8 +141,14 @@ def add_alert(tenant: str, user: str, severity: str, text: str, notify: bool = T
     """Every alert (REST or session) lands here: stored for the app's poll, and pushed to Telegram if configured.
     A repeat of the same alert within DEDUPE_S is not stored or sent again; the earlier row comes back with deduped=True."""
     now = time.time()
-    dup = one("select * from alerts where tenant=? and user=? and severity=? and text=? and ts>? order by ts desc limit 1",
-              tenant, user, severity, text, now - DEDUPE_S)
+    dup = one(
+        "select * from alerts where tenant=? and user=? and severity=? and text=? and ts>? order by ts desc limit 1",
+        tenant,
+        user,
+        severity,
+        text,
+        now - DEDUPE_S,
+    )
     if dup:
         log.warning("alert deduped (same as #%s within %ss): %.80s", dup["id"], DEDUPE_S, text)
         return dup | {"deduped": True}
@@ -158,14 +166,18 @@ def settings(tenant: str, user: str) -> dict:
     out = {r["key"]: r["value"] for r in rows("select key, value from settings where tenant=? and user=?", tenant, user)}
     u = one("select mode from users where tenant=? and id=?", tenant, user)
     out.setdefault("experts_enabled", ["health"])
-    out.setdefault("maga_voice", "son")  # DECISIONS 54: Maga speaks as her son or daughter  # DECISIONS 47: the son toggles experts per parent; health on by default
+    out.setdefault(
+        "maga_voice", "son"
+    )  # docs/decisions.md #54: Maga speaks as her son or daughter  # docs/decisions.md #47: the son toggles experts per parent; health on by default
     return {**out, "mode": u["mode"]} if u else out
 
 
 def set_settings(tenant: str, user: str, vals: dict) -> None:
     with db() as c:
-        c.executemany("insert into settings values(?,?,?,?) on conflict(tenant,user,key) do update set value=excluded.value",
-                      [(tenant, user, k, json.dumps(v)) for k, v in vals.items()])
+        c.executemany(
+            "insert into settings values(?,?,?,?) on conflict(tenant,user,key) do update set value=excluded.value",
+            [(tenant, user, k, json.dumps(v)) for k, v in vals.items()],
+        )
         if "mode" in vals:  # users.mode is the source of truth; settings.mode mirrors it
             c.execute("update users set mode=? where tenant=? and id=?", (vals["mode"], tenant, user))
 
@@ -182,29 +194,102 @@ SEED = {
         dict(id="ravi", name="Ravi", role="guardian", lang="en-IN", mode="instruct"),
     ],
     "people": [
-        dict(name="Ravi", relation="son", phone="+1 415 555 0142", aliases=["Ravi beta", "beta", "रवि"],
-             notes="Lives in the US (California). Usually calls on Sunday mornings."),
-        dict(name="Priya", relation="granddaughter", phone="+91 98450 11223", aliases=["Pinky", "प्रिया"],
-             notes="Ravi's daughter; studies in Bengaluru."),
-        dict(name="Dr. Sharma", relation="doctor", phone="+91 80 4110 2233", aliases=["doctor sahab", "डॉक्टर साहब"],
-             notes="Family doctor; clinic near the temple."),
-        dict(name="Lakshmi", relation="neighbour", phone="+91 98860 44556", aliases=["Lakshmi aunty", "लक्ष्मी"],
-             notes="Lives next door and keeps a spare key."),
+        dict(
+            name="Ravi",
+            relation="son",
+            phone="+1 415 555 0142",
+            aliases=["Ravi beta", "beta", "रवि"],
+            notes="Lives in the US (California). Usually calls on Sunday mornings.",
+        ),
+        dict(
+            name="Priya",
+            relation="granddaughter",
+            phone="+91 98450 11223",
+            aliases=["Pinky", "प्रिया"],
+            notes="Ravi's daughter; studies in Bengaluru.",
+        ),
+        dict(
+            name="Dr. Sharma",
+            relation="doctor",
+            phone="+91 80 4110 2233",
+            aliases=["doctor sahab", "डॉक्टर साहब"],
+            notes="Family doctor; clinic near the temple.",
+        ),
+        dict(
+            name="Lakshmi",
+            relation="neighbour",
+            phone="+91 98860 44556",
+            aliases=["Lakshmi aunty", "लक्ष्मी"],
+            notes="Lives next door and keeps a spare key.",
+        ),
     ],
     "households": [dict(id="home", name="Home")],
     "profile": [  # {user, kind: medication|relation|condition|doctor|preference, data: {...}}
-        dict(user="amma", kind="medication", data=dict(name="Metformin", dose="500 mg", times=["21:00"], food="after dinner",
-             purpose="diabetes", prescribed_by="Dr. Sharma", spoken="मेटफॉर्मिन पाँच सौ")),
-        dict(user="amma", kind="medication", data=dict(name="Amlodipine", dose="5 mg", times=["08:00"], food="after breakfast",
-             purpose="blood pressure", prescribed_by="Dr. Sharma", spoken="एम्लोडिपिन पाँच")),
-        dict(user="appa", kind="medication", data=dict(name="Aspirin", dose="75 mg", times=["14:00"], food="after lunch",
-             purpose="heart", prescribed_by="Dr. Sharma", spoken="एस्पिरिन")),
+        dict(
+            user="amma",
+            kind="medication",
+            data=dict(
+                name="Metformin",
+                dose="500 mg",
+                times=["21:00"],
+                food="after dinner",
+                purpose="diabetes",
+                prescribed_by="Dr. Sharma",
+                spoken="मेटफॉर्मिन पाँच सौ",
+            ),
+        ),
+        dict(
+            user="amma",
+            kind="medication",
+            data=dict(
+                name="Amlodipine",
+                dose="5 mg",
+                times=["08:00"],
+                food="after breakfast",
+                purpose="blood pressure",
+                prescribed_by="Dr. Sharma",
+                spoken="एम्लोडिपिन पाँच",
+            ),
+        ),
+        dict(
+            user="appa",
+            kind="medication",
+            data=dict(
+                name="Aspirin",
+                dose="75 mg",
+                times=["14:00"],
+                food="after lunch",
+                purpose="heart",
+                prescribed_by="Dr. Sharma",
+                spoken="एस्पिरिन",
+            ),
+        ),
         dict(user="amma", kind="condition", data=dict(name="Type 2 diabetes", since="", notes="")),
         dict(user="amma", kind="condition", data=dict(name="High blood pressure", since="", notes="")),
-        dict(user="amma", kind="place", data=dict(name="Temple", address="Shiva Temple, MG Road, Bengaluru",
-             aliases=["mandir", "मंदिर"], lat=None, lng=None, notes="Goes every Tuesday.")),
-        dict(user="amma", kind="place", data=dict(name="Dr. Sharma's clinic", address="Jayanagar, Bengaluru",
-             aliases=["clinic", "doctor", "डॉक्टर"], lat=None, lng=None, notes="")),
+        dict(
+            user="amma",
+            kind="place",
+            data=dict(
+                name="Temple",
+                address="Shiva Temple, MG Road, Bengaluru",
+                aliases=["mandir", "मंदिर"],
+                lat=None,
+                lng=None,
+                notes="Goes every Tuesday.",
+            ),
+        ),
+        dict(
+            user="amma",
+            kind="place",
+            data=dict(
+                name="Dr. Sharma's clinic",
+                address="Jayanagar, Bengaluru",
+                aliases=["clinic", "doctor", "डॉक्टर"],
+                lat=None,
+                lng=None,
+                notes="",
+            ),
+        ),
     ],
     "routines": [
         dict(title="Metformin 500 mg", kind="medicine", schedule="every night after dinner", details="Diabetes tablet."),
@@ -212,11 +297,18 @@ SEED = {
         dict(title="Morning bhajans", kind="habit", schedule="daily at 7:00 AM", details="Likes to listen to bhajans on YouTube."),
         dict(title="Temple visit", kind="event", schedule="every Tuesday", details="Goes to the temple."),
     ],
-    "settings": {"amma": {
-        "allowed_apps": ["com.google.android.youtube", "com.google.android.dialer", "com.google.android.apps.photos",
-                         "com.android.camera2", "com.ubercab"],
-        "spend_limit": 500,
-    }},
+    "settings": {
+        "amma": {
+            "allowed_apps": [
+                "com.google.android.youtube",
+                "com.google.android.dialer",
+                "com.google.android.apps.photos",
+                "com.android.camera2",
+                "com.ubercab",
+            ],
+            "spend_limit": 500,
+        }
+    },
 }
 
 
@@ -230,8 +322,11 @@ def init() -> list[tuple[str, int]]:
         if "aliases" not in cols:
             c.execute("alter table users add column aliases text not null default '[]'")
         dcols = [r[1] for r in c.execute("pragma table_info(doses)")]
-        for col, ddl in (("via", "text not null default ''"), ("late", "integer not null default 0"),
-                         ("superseded", "integer not null default 0")):
+        for col, ddl in (
+            ("via", "text not null default ''"),
+            ("late", "integer not null default 0"),
+            ("superseded", "integer not null default 0"),
+        ):
             if col not in dcols:  # DBs from before Pixel r2
                 c.execute(f"alter table doses add column {col} {ddl}")
     local = PATH.parent / "seed.local.json"
@@ -255,21 +350,38 @@ def init() -> list[tuple[str, int]]:
     for user, vals in seed["settings"].items():
         set_settings("maga", user, vals)
     set_settings("maga", "", {"seed": src})
-    new = [(t, insert(t, tenant="maga", user=r.get("user", "amma"), **{k: v for k, v in r.items() if k != "user"}))
-           for t in ("people", "routines", "profile") for r in seed[t]]
+    new = [
+        (t, insert(t, tenant="maga", user=r.get("user", "amma"), **{k: v for k, v in r.items() if k != "user"}))
+        for t in ("people", "routines", "profile")
+        for r in seed[t]
+    ]
     return new
 
 
 # --- family-facing words: plain sentences, her name, the app's name, 12-hour time (no packages/severities) ----
 
 APP_NAMES = {
-    "sms": "Messages", "com.google.android.apps.messaging": "Messages", "com.android.mms": "Messages",
-    "com.android.messaging": "Messages", "com.samsung.android.messaging": "Messages", "com.whatsapp": "WhatsApp",
-    "com.whatsapp.w4b": "WhatsApp Business", "org.telegram.messenger": "Telegram", "org.telegram.messenger.web": "Telegram",
-    "org.thoughtcrime.securesms": "Signal", "com.facebook.orca": "Messenger", "com.google.android.dialer": "Phone",
-    "com.android.dialer": "Phone", "com.samsung.android.dialer": "Phone", "com.android.server.telecom": "Phone",
-    "com.truecaller": "Truecaller", "com.google.android.gm": "Gmail", "com.microsoft.office.outlook": "Outlook",
-    "com.google.android.youtube": "YouTube", "com.ubercab": "Uber", "com.olacabs.customer": "Ola",
+    "sms": "Messages",
+    "com.google.android.apps.messaging": "Messages",
+    "com.android.mms": "Messages",
+    "com.android.messaging": "Messages",
+    "com.samsung.android.messaging": "Messages",
+    "com.whatsapp": "WhatsApp",
+    "com.whatsapp.w4b": "WhatsApp Business",
+    "org.telegram.messenger": "Telegram",
+    "org.telegram.messenger.web": "Telegram",
+    "org.thoughtcrime.securesms": "Signal",
+    "com.facebook.orca": "Messenger",
+    "com.google.android.dialer": "Phone",
+    "com.android.dialer": "Phone",
+    "com.samsung.android.dialer": "Phone",
+    "com.android.server.telecom": "Phone",
+    "com.truecaller": "Truecaller",
+    "com.google.android.gm": "Gmail",
+    "com.microsoft.office.outlook": "Outlook",
+    "com.google.android.youtube": "YouTube",
+    "com.ubercab": "Uber",
+    "com.olacabs.customer": "Ola",
 }
 
 
@@ -314,6 +426,7 @@ def log_activity(tenant: str, user: str, kind: str, text: str) -> None:
 
 # --- alert delivery beyond the app ----------------------------------------------
 
+
 def telegram(severity: str, text: str, raw: bool = False) -> None:
     """Fire-and-forget Bot API sendMessage when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set.
     raw=True sends text as is (it must carry its own marker, e.g. the daily summary)."""
@@ -323,8 +436,11 @@ def telegram(severity: str, text: str, raw: bool = False) -> None:
 
     def go():
         try:
-            r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage",
-                           json={"chat_id": chat, "text": text if raw else f"{MARKER} {text}"}, timeout=10)
+            r = httpx.post(
+                f"https://api.telegram.org/bot{tok}/sendMessage",
+                json={"chat_id": chat, "text": text if raw else f"{MARKER} {text}"},
+                timeout=10,
+            )
             if r.status_code != 200:
                 log.warning("telegram sendMessage -> HTTP %s", r.status_code)
         except Exception as e:  # never log the URL: it carries the token

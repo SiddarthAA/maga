@@ -5,6 +5,7 @@ Adds multi-script search keywords to the fact (Devanagari, Hinglish, Kannada, ro
 entity aliases, and for free text (episodes, remembered facts) atomic English facts with dates,
 relations and supersession of older facts. Never on the read path.
 """
+
 from __future__ import annotations
 
 import json
@@ -21,30 +22,66 @@ FREE_TEXT = {"episode", "fact", "turn", "event"}
 TOOL = {
     "name": "save_memory",
     "description": "Save search keywords, entities, atomic facts and relations for one memory write.",
-    "inputSchema": {"json": {
-        "type": "object",
-        "properties": {
-            "keywords": {"type": "string", "description": "6-12 space-separated search aliases for the INPUT"},
-            "entities": {"type": "array", "items": {"type": "object", "properties": {
-                "name": {"type": "string"}, "type": {"type": "string"},
-                "aliases": {"type": "array", "items": {"type": "string"}}}, "required": ["name"]}},
-            "facts": {"type": "array", "items": {"type": "object", "properties": {
-                "text": {"type": "string"}, "kind": {"type": "string"},
-                "entities": {"type": "array", "items": {"type": "string"}},
-                "valid_from": {"type": "string"}, "valid_to": {"type": "string"},
-                "importance": {"type": "integer"}, "keywords": {"type": "string"},
-                "supersedes": {"type": "integer"}}, "required": ["text", "kind"]}},
-            "events": {"type": "array", "items": {"type": "object", "properties": {
-                "type": {"type": "string", "enum": ["dose_taken", "dose_missed", "call", "visit", "other"]},
-                "medication": {"type": "string"}, "person": {"type": "string"},
-                "time": {"type": "string", "description": "HH:MM (24h) when it happened, if known"},
-                "text": {"type": "string"}}, "required": ["type", "text"]}},
-            "relations": {"type": "array", "items": {"type": "object", "properties": {
-                "src": {"type": "string"}, "rel": {"type": "string"}, "dst": {"type": "string"}},
-                "required": ["src", "rel", "dst"]}},
-        },
-        "required": ["keywords"],
-    }},
+    "inputSchema": {
+        "json": {
+            "type": "object",
+            "properties": {
+                "keywords": {"type": "string", "description": "6-12 space-separated search aliases for the INPUT"},
+                "entities": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "type": {"type": "string"},
+                            "aliases": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["name"],
+                    },
+                },
+                "facts": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string"},
+                            "kind": {"type": "string"},
+                            "entities": {"type": "array", "items": {"type": "string"}},
+                            "valid_from": {"type": "string"},
+                            "valid_to": {"type": "string"},
+                            "importance": {"type": "integer"},
+                            "keywords": {"type": "string"},
+                            "supersedes": {"type": "integer"},
+                        },
+                        "required": ["text", "kind"],
+                    },
+                },
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string", "enum": ["dose_taken", "dose_missed", "call", "visit", "other"]},
+                            "medication": {"type": "string"},
+                            "person": {"type": "string"},
+                            "time": {"type": "string", "description": "HH:MM (24h) when it happened, if known"},
+                            "text": {"type": "string"},
+                        },
+                        "required": ["type", "text"],
+                    },
+                },
+                "relations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"src": {"type": "string"}, "rel": {"type": "string"}, "dst": {"type": "string"}},
+                        "required": ["src", "rel", "dst"],
+                    },
+                },
+            },
+            "required": ["keywords"],
+        }
+    },
 }
 
 SYSTEM = """You maintain the long-term memory of one person ("{user}") for a voice assistant. Call save_memory once.
@@ -62,7 +99,7 @@ valid_from/valid_to (ISO date) when stated. If a fact replaces an existing fact 
 set supersedes to that fact's id. Never repeat an existing fact. relations: (src, rel, dst) between entity names.
 events (free text only): things that HAPPENED in this conversation. A dose she says she took or skipped
 ('मैंने दवाई ले ली', 'took my BP tablet') -> dose_taken/dose_missed with medication = the exact name from her
-medicines below (if she doesn't name it, the one due nearest to the recorded time). A call or visit ('Siddarth ka
+medicines below (if she doesn't name it, the one due nearest to the recorded time). A call or visit ('Ravi ka
 phone aaya tha', 'Lakshmi came over') -> call/visit with person = the name. text = one English sentence.
 Never record what the assistant (Maga) said, suggested or offered as a fact about her life.
 For structured records (person/routine/medication/preference): facts = [], relations = [] and events = []."""
@@ -71,21 +108,30 @@ For structured records (person/routine/medication/preference): facts = [], relat
 @lru_cache(maxsize=1)
 def _client():
     import boto3
+
     return boto3.client("bedrock-runtime", region_name=os.environ.get("CONTEXT_AWS_REGION", "us-west-2"))
 
 
 @lru_cache(maxsize=1)
 def _openai():
     import openai
+
     return openai.OpenAI(timeout=30)
 
 
 def _call_openai(system: str, prompt: str) -> dict:
-    kw = dict(model=OPENAI_MODEL, max_completion_tokens=2000,
-              messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-              tools=[{"type": "function", "function": {"name": TOOL["name"], "description": TOOL["description"],
-                                                       "parameters": TOOL["inputSchema"]["json"]}}],
-              tool_choice={"type": "function", "function": {"name": TOOL["name"]}})
+    kw = dict(
+        model=OPENAI_MODEL,
+        max_completion_tokens=2000,
+        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        tools=[
+            {
+                "type": "function",
+                "function": {"name": TOOL["name"], "description": TOOL["description"], "parameters": TOOL["inputSchema"]["json"]},
+            }
+        ],
+        tool_choice={"type": "function", "function": {"name": TOOL["name"]}},
+    )
     try:
         r = _openai().chat.completions.create(reasoning_effort="none", **kw)
     except Exception as e:  # models without reasoning_effort="none"
@@ -97,9 +143,13 @@ def _call_openai(system: str, prompt: str) -> dict:
 
 
 def call(user: str, kind: str, text: str, when: float, existing: list[tuple[int, str]], meds: list[str] = ()) -> dict:
-    prompt = (f"Input (kind={kind}, recorded {datetime.fromtimestamp(when):%Y-%m-%d %a %H:%M}):\n{text}\n\n"
-              "Existing related facts (id: text):\n" + ("\n".join(f"{i}: {t}" for i, t in existing) or "(none)")
-              + "\n\nHer medicines:\n" + ("\n".join(meds) or "(none)"))
+    prompt = (
+        f"Input (kind={kind}, recorded {datetime.fromtimestamp(when):%Y-%m-%d %a %H:%M}):\n{text}\n\n"
+        "Existing related facts (id: text):\n"
+        + ("\n".join(f"{i}: {t}" for i, t in existing) or "(none)")
+        + "\n\nHer medicines:\n"
+        + ("\n".join(meds) or "(none)")
+    )
     system = SYSTEM.format(user=user)
     if PROVIDER == "openai":
         try:
@@ -111,7 +161,8 @@ def call(user: str, kind: str, text: str, when: float, existing: list[tuple[int,
 
 def _call_bedrock(system: str, prompt: str) -> dict:
     r = _client().converse(
-        modelId=BEDROCK_MODEL, system=[{"text": system}],
+        modelId=BEDROCK_MODEL,
+        system=[{"text": system}],
         messages=[{"role": "user", "content": [{"text": prompt}]}],
         inferenceConfig={"maxTokens": 2000},
         toolConfig={"tools": [{"toolSpec": TOOL}], "toolChoice": {"tool": {"name": "save_memory"}}},
@@ -138,8 +189,9 @@ def enrich(engine, tenant: str, user: str, fid: int, where: str | None = None) -
         meds = [own.text[f] for f in own.profile_rows if own.kind[f] == "medication"]
     # never learn from Maga's own lines: a wrong name she said ("offered to call Ravi") would feed itself back.
     # Facts come from her lines and from tool/action lines only.
-    said = text if kind not in FREE_TEXT else "\n".join(
-        ln for ln in text.splitlines() if not re.match(r"\s*(maga|assistant)\s*:", ln, re.I))
+    said = (
+        text if kind not in FREE_TEXT else "\n".join(ln for ln in text.splitlines() if not re.match(r"\s*(maga|assistant)\s*:", ln, re.I))
+    )
     out = call(user, kind, said, observed, existing, meds)
     user_for_writes = user
     user = where or user  # keywords/entities go to the file that holds the fact
@@ -147,8 +199,10 @@ def enrich(engine, tenant: str, user: str, fid: int, where: str | None = None) -
         engine.add_keywords(tenant, user, fid, out["keywords"])
     with ns.lock:
         from .engine import _tx
+
         with _tx(ns.db) as db:
             from .engine import RELATION_WORDS, fold
+
             for e in out.get("entities") or []:
                 al = [a for a in e.get("aliases") or [] if not (ns.household and set(fold(a)) & RELATION_WORDS)]
                 engine._entity(db, e["name"], e.get("type"), al, fid)
@@ -162,8 +216,10 @@ def enrich(engine, tenant: str, user: str, fid: int, where: str | None = None) -
         if out.get("relations"):
             with ns.lock, _tx(ns.db) as db:
                 for r in out["relations"]:
-                    db.execute("insert into edge(src, rel, dst, fact) values(?,?,?,?)",
-                               (engine._entity(db, r["src"]), r["rel"], engine._entity(db, r["dst"]), fid))
+                    db.execute(
+                        "insert into edge(src, rel, dst, fact) values(?,?,?,?)",
+                        (engine._entity(db, r["src"]), r["rel"], engine._entity(db, r["dst"]), fid),
+                    )
                 ns.dirty = True
     return out
 
@@ -179,27 +235,41 @@ def apply_events(engine, tenant: str, user: str, events: list[dict], observed: f
         if ev.get("type") in ("dose_taken", "dose_missed") and ev.get("medication"):
             if engine.has_dose_near(tenant, user, ev["medication"], ts):  # backend's reminder confirm already logged it
                 continue
-            engine.write_sync(tenant, user, "", "dose_event",
-                              {"medication": ev["medication"], "ts": ts, "src": src,
-                               "status": "taken" if ev["type"] == "dose_taken" else "missed"})
+            engine.write_sync(
+                tenant,
+                user,
+                "",
+                "dose_event",
+                {"medication": ev["medication"], "ts": ts, "src": src, "status": "taken" if ev["type"] == "dose_taken" else "missed"},
+            )
         elif ev.get("text"):
-            engine.write_sync(tenant, user, ev["text"], "event",
-                              {"entities": [ev["person"]] if ev.get("person") else [], "ts": ts, "src": src})
+            engine.write_sync(
+                tenant, user, ev["text"], "event", {"entities": [ev["person"]] if ev.get("person") else [], "ts": ts, "src": src}
+            )
 
 
 if __name__ == "__main__":  # live smoke test: uv run --env-file ../.env python -m context.extract
     import tempfile
+
     from .engine import Engine
+
     eng = Engine(tempfile.mkdtemp())
     eng.log = False
-    eng.write_sync("t", "amma", "", "medication", {"name": "Metformin", "dose": "500 mg", "times": ["21:00"],
-                                                    "food": "after dinner", "purpose": "diabetes"})
-    eng.write_sync("t", "amma", "", "medication", {"name": "Amlodipine", "dose": "5 mg", "times": ["08:30"],
-                                                    "purpose": "blood pressure"})
+    eng.write_sync(
+        "t",
+        "amma",
+        "",
+        "medication",
+        {"name": "Metformin", "dose": "500 mg", "times": ["21:00"], "food": "after dinner", "purpose": "diabetes"},
+    )
+    eng.write_sync("t", "amma", "", "medication", {"name": "Amlodipine", "dose": "5 mg", "times": ["08:30"], "purpose": "blood pressure"})
     import time as _t
+
     tonight = datetime.now().replace(hour=21, minute=20).timestamp()
-    for text in ("Conversation at 21:20:\namma: मैंने दवाई ले ली।\nMaga: बहुत अच्छा अम्मा।",
-                 "Conversation at 21:25:\namma: Siddarth ka phone aaya tha, woh Sunday ko aayega."):
+    for text in (
+        "Conversation at 21:20:\namma: मैंने दवाई ले ली।\nMaga: बहुत अच्छा अम्मा।",
+        "Conversation at 21:25:\namma: Ravi ka phone aaya tha, woh Sunday ko aayega.",
+    ):
         fid = eng.write_sync("t", "amma", text, "episode", {"ts": tonight})
         t0 = _t.perf_counter()
         out = enrich(eng, "t", "amma", fid)

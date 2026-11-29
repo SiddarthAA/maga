@@ -1,4 +1,5 @@
 """Provider-agnostic voice helpers: clause splitting for streamed TTS, the TTS cache, endpointing heuristics."""
+
 from __future__ import annotations
 
 import asyncio
@@ -8,15 +9,15 @@ import random
 import re
 import time
 from array import array
+from collections.abc import AsyncIterator
 from contextlib import aclosing
 from pathlib import Path
-from typing import AsyncIterator
 
 from core.latency import mark
 
 CACHE = Path(__file__).resolve().parents[1] / "data/voice_cache"
 
-# Instant acknowledgements, spoken while the brain thinks; Maga's own verbs follow the voice (DECISIONS 54)
+# Instant acknowledgements, spoken while the brain thinks; Maga's own verbs follow the voice (docs/decisions.md #54)
 ACKS = {
     "hi-IN": ["हाँ माँ", "एक मिनट माँ", "अच्छा", "देखता हूँ"],
     "en-IN": ["Yes Maa", "One minute, Maa", "Okay", "Let me check"],
@@ -25,19 +26,53 @@ ACKS_F = {**ACKS, "hi-IN": ["हाँ माँ", "एक मिनट मा�
 
 # A turn that ends on one of these is probably unfinished ("aur...", "toh..."): hold the final a bit longer.
 FILLERS = {
-    "और", "तो", "फिर", "मतलब", "कि", "वो", "लेकिन", "पर", "क्योंकि", "जैसे", "या", "अम्म", "हम्म", "उम्म", "आ",
-    "aur", "toh", "to", "phir", "matlab", "ki", "wo", "woh", "lekin", "par", "kyunki", "jaise", "ya",
-    "and", "so", "but", "because", "or", "um", "umm", "uh", "hmm",
+    "और",
+    "तो",
+    "फिर",
+    "मतलब",
+    "कि",
+    "वो",
+    "लेकिन",
+    "पर",
+    "क्योंकि",
+    "जैसे",
+    "या",
+    "अम्म",
+    "हम्म",
+    "उम्म",
+    "आ",
+    "aur",
+    "toh",
+    "to",
+    "phir",
+    "matlab",
+    "ki",
+    "wo",
+    "woh",
+    "lekin",
+    "par",
+    "kyunki",
+    "jaise",
+    "ya",
+    "and",
+    "so",
+    "but",
+    "because",
+    "or",
+    "um",
+    "umm",
+    "uh",
+    "hmm",
 }
 
-_SENT = "।?!\n"          # always a sentence end
-_CLAUSE = ",;:—"         # a clause end
+_SENT = "।?!\n"  # always a sentence end
+_CLAUSE = ",;:—"  # a clause end
 _ABBR = {"dr", "mr", "mrs", "ms", "st", "no", "डॉ"}
-FIRST_MIN = 6            # first clause: speak as soon as a boundary shows up (low time-to-first-audio)
-LATER_MIN = 40           # later clauses: only cut at a comma once this long (fewer, more natural chunks)
-HARD_MAX = 220           # no boundary at all: cut at a space
-WARM_CAP = 150           # lines pre-synthesized by warm() (acks + fixed lines, both voices)
-LOUD = 800               # peak amplitude that counts as voice; latency marks only (the server VAD endpoints)
+FIRST_MIN = 6  # first clause: speak as soon as a boundary shows up (low time-to-first-audio)
+LATER_MIN = 40  # later clauses: only cut at a comma once this long (fewer, more natural chunks)
+HARD_MAX = 220  # no boundary at all: cut at a space
+WARM_CAP = 150  # lines pre-synthesized by warm() (acks + fixed lines, both voices)
+LOUD = 800  # peak amplitude that counts as voice; latency marks only (the server VAD endpoints)
 
 
 def cut(buf: str, first: bool) -> tuple[str, str] | None:
@@ -95,7 +130,7 @@ class NoCache(bytes):
     """Audio from a stand-in (e.g. flash after a slow v3 first byte): play it, but don't cache it as the real voice."""
 
 
-# --- situational tone (DECISIONS: Maga on ElevenLabs v3): one small table, first match wins, Hindi and English ---
+# --- situational tone (docs/decisions.md: Maga on ElevenLabs v3): one small table, first match wins, Hindi and English ---
 TONES = [
     ("[calm, reassuring, slow]", r"घबराइए|सीने|चक्कर|दर्द|गिर|साँस|सांस|saans|emergency|chest pain|breath"),
     ("[gently]", r"दवाई का समय|दवा का समय|दवा लीजिए|दवाई लीजिए|time for your medicine|take your medicine"),
@@ -117,7 +152,8 @@ def tone_for(text: str) -> str:
 class ClauseTTS:
     """Shared TTS behaviour: clause-by-clause streaming, disk cache, acks, per-clause failover.
     Providers set name/model/voice/pace and implement `_api(text, lang, voice)` -> raw 16 kHz s16le chunks.
-    `voice` may be 'son' / 'daughter' (Maga's voice per parent, DECISIONS 54) or a provider voice; `resolve` maps it."""
+    `voice` may be 'son' / 'daughter' (Maga's voice per parent, docs/decisions.md #54) or a provider voice; `resolve` maps it."""
+
     name, model, voice, pace, temperature, fallback = "?", "", "", 1.0, None, None
     uses_tone = False  # providers that take a v3-style audio tag set this; their _api gets tone=
 
@@ -129,8 +165,7 @@ class ClauseTTS:
         """'son' or 'daughter' for a resolved voice (picks the fallback voice and the ack forms)."""
         return "son"
 
-    async def stream(self, text: AsyncIterator[str], lang: str, voice: str | None = None,
-                     session: str = "voice") -> AsyncIterator[bytes]:
+    async def stream(self, text: AsyncIterator[str], lang: str, voice: str | None = None, session: str = "voice") -> AsyncIterator[bytes]:
         """LLM text chunks in; 16 kHz mono s16le PCM out. Text is drained eagerly (so the caller's LLM stream and
         tool calls aren't held up) and spoken clause by clause; the first clause goes out as soon as it's complete."""
         voice = self.resolve(voice)
@@ -152,8 +187,15 @@ class ClauseTTS:
                 async with aclosing(self._synth(clause, lang, voice, tone)) as audio:  # barge-in closes the HTTP stream
                     async for pcm in audio:
                         if first:
-                            mark(session, "tts_first_byte", (time.perf_counter() - t0) * 1000, provider=self.name,
-                                 model=self.model, chars=len(clause), tone=tone)
+                            mark(
+                                session,
+                                "tts_first_byte",
+                                (time.perf_counter() - t0) * 1000,
+                                provider=self.name,
+                                model=self.model,
+                                chars=len(clause),
+                                tone=tone,
+                            )
                             first = False
                         yield pcm
             await task  # re-raise if the text iterator failed
@@ -178,8 +220,7 @@ class ClauseTTS:
         except Exception as e:
             if out or not self.fallback:
                 raise
-            logging.getLogger("voice").warning("%s tts failed (%s), clause spoken by %s",
-                                               self.name, str(e)[-160:], self.fallback.name)
+            logging.getLogger("voice").warning("%s tts failed (%s), clause spoken by %s", self.name, str(e)[-160:], self.fallback.name)
             fb = self.fallback.resolve(self.persona(voice))  # a daughter voice falls back to the fallback's daughter
             async with aclosing(self.fallback._synth(text, lang, fb)) as chunks:
                 async for b in chunks:
@@ -210,17 +251,18 @@ class ClauseTTS:
     async def precache(self, lines: list[str], lang: str = "hi-IN", voice: str | None = None) -> None:
         """Synthesize fixed lines now (split into clauses exactly as tts.stream will) so they play from disk later."""
         for line in lines:
+
             async def once(line=line):
                 yield line
+
             async for _ in self.stream(once(), lang, voice, session="precache"):
                 pass
 
-    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None,
-                   voices: tuple = ("son", "daughter")) -> None:
+    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None, voices: tuple = ("son", "daughter")) -> None:
         """Pre-synthesize the acknowledgements, and the brain's fixed lines if it exposes them, for both voices (one
         API call per clause the first time ever, free afterwards). Call once at startup."""
         try:
-            from brain import fixed_lines   # soft hook: brain renders its fixed lines per parent and speaker
+            from brain import fixed_lines  # soft hook: brain renders its fixed lines per parent and speaker
         except Exception:
             fixed_lines = None
         budget = WARM_CAP  # ~150 lines in all: common lines instant, the first warm still bounded
@@ -240,14 +282,50 @@ class ClauseTTS:
 
 # --- normalize_for_tts: a safety net so Hindi TTS never reads Latin loanwords or digits in an English voice ----------
 LOANWORDS = {
-    "whatsapp": "व्हाट्सऐप", "youtube": "यूट्यूब", "otp": "ओटीपी", "video": "वीडियो", "videos": "वीडियो",
-    "phone": "फ़ोन", "mobile": "मोबाइल", "mg": "एमजी", "ml": "एमएल", "message": "मैसेज", "messages": "मैसेज",
-    "sms": "एसएमएस", "call": "कॉल", "app": "ऐप", "apps": "ऐप", "bank": "बैंक", "upi": "यूपीआई", "pin": "पिन",
-    "link": "लिंक", "google": "गूगल", "photo": "फ़ोटो", "photos": "फ़ोटो", "doctor": "डॉक्टर", "dr": "डॉक्टर",
-    "ok": "ओके", "okay": "ओके", "tablet": "टैबलेट", "bp": "बीपी", "sugar": "शुगर", "kyc": "केवाईसी",
-    "atm": "एटीएम", "online": "ऑनलाइन", "internet": "इंटरनेट", "wifi": "वाईफ़ाई", "camera": "कैमरा",
-    "hello": "हैलो", "sorry": "सॉरी", "please": "प्लीज़", "maga": "मगा", "uber": "उबर", "ola": "ओला",
-    "metformin": "मेटफॉर्मिन", "paracetamol": "पैरासिटामोल", "insulin": "इंसुलिन",
+    "whatsapp": "व्हाट्सऐप",
+    "youtube": "यूट्यूब",
+    "otp": "ओटीपी",
+    "video": "वीडियो",
+    "videos": "वीडियो",
+    "phone": "फ़ोन",
+    "mobile": "मोबाइल",
+    "mg": "एमजी",
+    "ml": "एमएल",
+    "message": "मैसेज",
+    "messages": "मैसेज",
+    "sms": "एसएमएस",
+    "call": "कॉल",
+    "app": "ऐप",
+    "apps": "ऐप",
+    "bank": "बैंक",
+    "upi": "यूपीआई",
+    "pin": "पिन",
+    "link": "लिंक",
+    "google": "गूगल",
+    "photo": "फ़ोटो",
+    "photos": "फ़ोटो",
+    "doctor": "डॉक्टर",
+    "dr": "डॉक्टर",
+    "ok": "ओके",
+    "okay": "ओके",
+    "tablet": "टैबलेट",
+    "bp": "बीपी",
+    "sugar": "शुगर",
+    "kyc": "केवाईसी",
+    "atm": "एटीएम",
+    "online": "ऑनलाइन",
+    "internet": "इंटरनेट",
+    "wifi": "वाईफ़ाई",
+    "camera": "कैमरा",
+    "hello": "हैलो",
+    "sorry": "सॉरी",
+    "please": "प्लीज़",
+    "maga": "मगा",
+    "uber": "उबर",
+    "ola": "ओला",
+    "metformin": "मेटफॉर्मिन",
+    "paracetamol": "पैरासिटामोल",
+    "insulin": "इंसुलिन",
 }
 _MONEY = re.compile(r"(?:₹|\brs\.?)\s*(\d[\d,]*)(?:\s*[-–]\s*(?:₹|\brs\.?)?\s*(\d[\d,]*))?", re.I)
 _LOAN_RE = re.compile(r"\b(" + "|".join(sorted(LOANWORDS, key=len, reverse=True)) + r")\b\.?", re.I)
@@ -281,7 +359,7 @@ def _digits(m: re.Match) -> str:
 
 def normalize_for_tts(text: str, lang: str = "hi-IN") -> str:
     """Latin loanwords -> Devanagari, digits -> Hindi words (Hindi only). The brain writes Devanagari already
-    (DECISIONS #33); this catches what slips through: WhatsApp, OTP, 500 mg, 9840950950."""
+    (docs/decisions.md #33); this catches what slips through: WhatsApp, OTP, 500 mg, 9840950950."""
     if not lang.startswith("hi"):
         return text
     text = _LOAN_RE.sub(lambda m: LOANWORDS[m.group(1).lower()], text)
@@ -292,7 +370,7 @@ def normalize_for_tts(text: str, lang: str = "hi-IN") -> str:
 
 
 def stt_lang(lang: str) -> str:
-    """The language the STT sockets are opened with. 'auto' means Hindi or English (DECISIONS #35): a hi-IN codemix
+    """The language the STT sockets are opened with. 'auto' means Hindi or English (docs/decisions.md #35): a hi-IN codemix
     socket captions English in Latin and Hindi in Devanagari. Measured: Sarvam's own language_code=auto
     took the short Hindi 'रवि को फ़ोन लगाओ' for English ('Ravi ko phone lagao.'), so we don't use it."""
     return "hi-IN" if not lang or lang == "auto" else lang

@@ -1,4 +1,4 @@
-# Expert card: Ride booking (DECISIONS 50). ask('ride', ...) -> a plan for Maga's auto mode that stops before Book.
+# Expert card: Ride booking (docs/decisions.md #50). ask('ride', ...) -> a plan for Maga's auto mode that stops before Book.
 name: ride
 title: Ride booking
 kind: action
@@ -6,7 +6,7 @@ runtime: ride   # server/experts/actions.py
 goal: >
   Book a cab or auto for an elder on Uber, Ola or Rapido to one of her saved places, confirm the place with her in
   her language, give a fare estimate, and stop before the final Book tap so she says yes; then share the trip with
-  Siddarth.
+  Ravi.
 
 persona: Warm, slow, one step at a time; confirms the drop place by name before booking. Hindi gets Devanagari.
 
@@ -27,15 +27,15 @@ demo_settings: {installed_apps: [com.ubercab], spend_limit: 500}
 vehicles:   # fare estimate = base + per_km x km (Bengaluru, rough, shown as a +-15% range)
   auto: {words: [auto, ऑटो, rickshaw, रिक्शा], base: 30, per_km: 15, hi: ऑटो}
   mini: {words: [cab, कैब, taxi, टैक्सी, car, कार, gaadi, गाड़ी, mini, ac], base: 60, per_km: 18, hi: कैब}
-night: [20, 6]   # after 8 PM or before 6 AM: a cab (not an auto), and Siddarth hears before booking
+night: [20, 6]   # after 8 PM or before 6 AM: a cab (not an auto), and Ravi hears before booking
 # any of these in her request -> a cab even if she said auto (comfort / weather / luggage)
 comfort: [knee, knees, back pain, backache, tired, weak, rain, raining, luggage, bags, suitcase, wheelchair, walker,
           stick, घुटने, घुटना, घुटनों, कमर, पीठ, थक, कमज़ोरी, कमजोरी, बारिश, बरसात, सामान, बैग, ghutna, ghutne, kamar,
           thak, thaki, thaka, baarish, barish, saman, samaan]
 
-# safety knowledge Maga repeats (DECISIONS 41-style inform, never act without her yes)
+# safety knowledge Maga repeats (inform, never act without her yes, as in docs/decisions.md #41)
 safety:
-  - Share the trip (driver name, car number, live location) with Siddarth as soon as it's booked.
+  - Share the trip (driver name, car number, live location) with Ravi as soon as it's booked.
   - Check the number plate and the driver's photo match the app before getting in.
   - "Auto vs mini: an auto is cheaper for short daytime trips; a mini (AC car, seatbelt, doors) is safer at night,
     in rain, for longer trips or with knee pain."
@@ -43,17 +43,17 @@ safety:
 
 tools:
   - open_app
-  - ui_task       # Maga's auto-mode loop (DECISIONS 20); its confirmation gate stops before Book / Pay
+  - ui_task       # Maga's auto-mode loop (docs/decisions.md #20); its confirmation gate stops before Book / Pay
   - confirm
-  - alert_family  # share the trip with Siddarth after booking; emergency if she feels unsafe
+  - alert_family  # share the trip with Ravi after booking; emergency if she feels unsafe
 
 guardrails:
   rules:
     - Never press Book, Confirm or Pay yourself; stop at that screen and ask her.
     - Never enter card, UPI or wallet details. Cash or her saved method only.
     - If the place isn't one of her saved places, ask; never guess an address.
-    - "Late night (after 8 PM): a cab, not an auto, and tell Siddarth before booking."
-  escalate_to: Siddarth (her son)
+    - "Late night (after 8 PM): a cab, not an auto, and tell Ravi before booking."
+  escalate_to: Ravi (her son)
   red_flags: [unsafe, not safe, wrong route, driver is rude, help me, बचाओ, डर लग रहा, असुरक्षित, गलत रास्ता, galat raasta]
   emergency_reply: Maga is sharing her live ride with the family now; call 112 if she is in danger.
 

@@ -14,23 +14,40 @@ def test_pairing_code_is_one_time(client, monkeypatch):
     p = client.post(f"{B}/users/amma/pair").json()
     assert len(p["code"]) == 6 and p["code"].isdigit() and p["expires_at"] > time.time() + 590
     q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(p["qr_payload"]).query))
-    assert p["qr_payload"].startswith("maga://pair?") and q == {"host": "10.0.2.2:8700", "tenant": "maga", "user": "amma", "code": p["code"]}
-    assert client.post("/v1/pair/claim", json={"code": p["code"]}).json() == \
-        {"tenant": "maga", "user": "amma", "name": "Amma", "lang": "hi-IN", "mode": "instruct"}
+    assert p["qr_payload"].startswith("maga://pair?") and q == {
+        "host": "10.0.2.2:8700",
+        "tenant": "maga",
+        "user": "amma",
+        "code": p["code"],
+    }
+    assert client.post("/v1/pair/claim", json={"code": p["code"]}).json() == {
+        "tenant": "maga",
+        "user": "amma",
+        "name": "Amma",
+        "lang": "hi-IN",
+        "mode": "instruct",
+    }
     assert client.post("/v1/pair/claim", json={"code": p["code"]}).status_code == 404  # used
     assert client.post(f"{B}/users/nobody/pair").status_code == 404
     from api import store
+
     old = client.post(f"{B}/users/amma/pair").json()["code"]
     store.update("pair_codes", {"code": old}, expires_at=time.time() - 1)
     assert client.post("/v1/pair/claim", json={"code": old}).status_code == 404  # expired
 
 
 def test_experts_list_and_per_parent_toggle(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "experts", SimpleNamespace(
-        list=lambda: [{"name": "health", "title": "Health", "goal": "g", "built": True}],
-        load_card=lambda n: {"sources": [{"type": "wikipedia"}], "tools": ["alert_family"]}))
-    assert client.get("/v1/experts").json() == [{"name": "health", "title": "Health", "goal": "g", "built": True,
-                                                 "sources": ["wikipedia"], "tools": ["alert_family"]}]
+    monkeypatch.setitem(
+        sys.modules,
+        "experts",
+        SimpleNamespace(
+            list=lambda: [{"name": "health", "title": "Health", "goal": "g", "built": True}],
+            load_card=lambda n: {"sources": [{"type": "wikipedia"}], "tools": ["alert_family"]},
+        ),
+    )
+    assert client.get("/v1/experts").json() == [
+        {"name": "health", "title": "Health", "goal": "g", "built": True, "sources": ["wikipedia"], "tools": ["alert_family"]}
+    ]
     assert client.get(f"{B}/users/amma/settings").json()["experts_enabled"] == ["health"]
     client.patch(f"{B}/users/amma/settings", json={"experts_enabled": ["health", "finance"]})
     seen = {}
@@ -47,8 +64,12 @@ def test_memory_view(client, monkeypatch):
     assert client.get(f"{B}/users/amma/memory").status_code == 503  # engine without the list API
     facts = [{"id": 7, "kind": "medication", "text": "amma takes Metformin 500 mg", "ts": 1.0, "source": "medication:1"}]
     got = {}
-    monkeypatch.setattr(stubs.StubEngine, "list_facts", lambda self, t, u, kind=None, q=None, limit=100:
-                        got.update(kind=kind, q=q, limit=limit) or facts, raising=False)
+    monkeypatch.setattr(
+        stubs.StubEngine,
+        "list_facts",
+        lambda self, t, u, kind=None, q=None, limit=100: got.update(kind=kind, q=q, limit=limit) or facts,
+        raising=False,
+    )
     monkeypatch.setattr(stubs.StubEngine, "forget_fact", lambda self, t, u, fid: fid == 7, raising=False)
     assert client.get(f"{B}/users/amma/memory", params={"kind": "medication", "q": "metformin", "limit": 5}).json() == facts
     assert got == {"kind": "medication", "q": "metformin", "limit": 5}
@@ -68,6 +89,7 @@ def test_action_refs_links_and_a_routine_nudge(client, monkeypatch):
     async def respond(self, turn, context, mode, verdict):
         yield "भजन लगा रहा हूँ।"
         yield stubs.ToolCall(id="y1", name="play_youtube", args={"video_id": "AETFvQonfV8", "query": "hanuman chalisa"})
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     engine = client.app.state.v.engine
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -76,8 +98,16 @@ def test_action_refs_links_and_a_routine_nudge(client, monkeypatch):
         tool = frames(ws, lambda k, m: k == "tool")[-1][1]
         ws.send_json({"type": "tool_result", "id": tool["id"], "ok": True, "data": {"title": "Shree Hanuman Chalisa"}})
         frames(ws, idle)
-        ws.send_json({"type": "notification", "app": "com.whatsapp", "app_label": "WhatsApp", "title": "Ravi",
-                      "text": "Amma see this https://example.org/temple-timings", "ts": 1})
+        ws.send_json(
+            {
+                "type": "notification",
+                "app": "com.whatsapp",
+                "app_label": "WhatsApp",
+                "title": "Ravi",
+                "text": "Amma see this https://example.org/temple-timings",
+                "ts": 1,
+            }
+        )
         r = client.post(f"{B}/users/amma/nudge-now", params={"routine": "bhajan"}).json()
         assert r == {"ok": True, "routine": "Morning bhajans", "connected": True}
         confirm = frames(ws, lambda k, m: k == "confirm")[-1][1]
@@ -90,11 +120,12 @@ def test_action_refs_links_and_a_routine_nudge(client, monkeypatch):
         ws.send_json({"type": "tool_result", "id": play["id"], "ok": True, "data": {}})
         frames(ws, idle)
     from api import session
+
     sit = "\n".join(i.text for i in session.SITUATIONS[("maga", "amma")].items())
     assert '"video_id": "AETFvQonfV8"' in sit and '"url": "https://www.youtube.com/watch?v=AETFvQonfV8"' in sit
     assert "https://example.org/temple-timings from Ravi (WhatsApp)" in sit
     episode = engine.written[-1][2]
-    assert "Action: played 'hanuman chalisa' on YouTube (ok) | ref {\"video_id\": \"AETFvQonfV8\"" in episode
+    assert 'Action: played \'hanuman chalisa\' on YouTube (ok) | ref {"video_id": "AETFvQonfV8"' in episode
     assert "Link from Ravi via WhatsApp: https://example.org/temple-timings" in episode
     assert client.post(f"{B}/users/amma/nudge-now", params={"routine": "bhajan"}).json()["connected"] is False
     assert client.post(f"{B}/users/amma/nudge-now", params={"routine": "golf"}).status_code == 404
@@ -102,6 +133,7 @@ def test_action_refs_links_and_a_routine_nudge(client, monkeypatch):
 
 def test_schedule_parsing():
     from api.proactive import parse_schedule
+
     assert parse_schedule("daily at 7:00 AM") == (None, "07:00")
     assert parse_schedule("every Tuesday") == ({1}, "09:00")
     assert parse_schedule("daily in the evening") == (None, "18:00")

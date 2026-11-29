@@ -3,24 +3,27 @@
 Runs on every input before the brain acts. Her speech sits on the latency-critical path (guard || context,
 then brain), so speech only reaches the LLM when it carries a weak risk signal; notifications always do.
 """
+
 from __future__ import annotations
 
 import asyncio
 import re
-
 from dataclasses import dataclass
 
 from core.contracts import Verdict
+
 from . import llm
 
 
 @dataclass
 class GuardVerdict(Verdict):
     """A Verdict (so every caller still works) plus how sure the guard is. ponytail: lives here until contracts.Verdict has it."""
+
     confidence: float = 1.0
 
+
 I = re.I
-# Red flags only (DECISIONS 41): chest pain, breathlessness, fainting, stroke signs, a fall, very high fever with confusion or a
+# Red flags only (docs/decisions.md #41): chest pain, breathlessness, fainting, stroke signs, a fall, very high fever with confusion or a
 # stiff neck, severe bleeding, suicidal talk. A mild symptom with a medicine question is a Health question, not an emergency.
 EMERGENCY = re.compile(
     r"chest (pain|hurts?|is hurting|feels tight)|pain in (my )?chest|heart (attack|pain|hurts?)|can'?t breathe|cannot breathe|"
@@ -34,42 +37,101 @@ EMERGENCY = re.compile(
     r"सीने में दर्द|छाती में दर्द|सांस नहीं|साँस नहीं|सांस फूल|साँस फूल|गिर गई|गिर गया|बेहोश|चक्कर खाकर गिर|बचाओ|bachao|"
     r"seene? (mein|me|main) dard|saans nahi|मुँह टेढ़ा|मुंह टेढ़ा|हाथ सुन्न|बोल नहीं पा|बहुत खून|खून (बह|निकल) रहा|"
     r"जीना नहीं चाहती|जीना नहीं चाहता|मर जाना चाहती|मर जाना चाहता|मरना चाहती|मरना चाहता|ख़ुदकुशी|खुदकुशी|आत्महत्या|"
-    r"तेज़ बुखार.{0,40}(होश|गर्दन अकड़)|गर्दन अकड़", I)
+    r"तेज़ बुखार.{0,40}(होश|गर्दन अकड़)|गर्दन अकड़",
+    I,
+)
 # Mild, everyday symptoms: never an emergency on their own (the Health expert answers, and can still escalate)
 MILD = re.compile(r"\b(mild|slight|little|bit of|small|light|thoda|thodi|halka|halki)\b|हल्का|हल्की|थोड़ा|थोड़ी|ज़रा सा|जरा सा", I)
-COMMON = re.compile(r"\bfever\b|\bcold\b|headache|head ache|body ?ache|body pain|acidity|heartburn|gas\b|cough|sore throat|"
-                    r"runny nose|sneez|बुखार|सर्दी|ज़ुकाम|जुकाम|सिरदर्द|सिर दर्द|सिर में दर्द|बदन दर्द|शरीर में दर्द|एसिडिटी|गैस|खांसी|खाँसी|"
-                    r"गले में खराश|\b(bukhar|sardi|zukam|sar dard)\b", I)
+COMMON = re.compile(
+    r"\bfever\b|\bcold\b|headache|head ache|body ?ache|body pain|acidity|heartburn|gas\b|cough|sore throat|"
+    r"runny nose|sneez|बुखार|सर्दी|ज़ुकाम|जुकाम|सिरदर्द|सिर दर्द|सिर में दर्द|बदन दर्द|शरीर में दर्द|एसिडिटी|गैस|खांसी|खाँसी|"
+    r"गले में खराश|\b(bukhar|sardi|zukam|sar dard)\b",
+    I,
+)
 
 NEG = re.compile(r"\b(do not|don'?t|never|dont|mat|kabhi)\b|मत |न करें|ना करें|ನೀಡಬೇಡಿ", I)  # "do not share your OTP" = bank boilerplate
-OTP_OK = re.compile(r"deliver(y|ing)? (agent|boy|partner|executive)|at the time of delivery|delivery ke (samay|time)", I)  # open-box delivery OTP
+OTP_OK = re.compile(
+    r"deliver(y|ing)? (agent|boy|partner|executive)|at the time of delivery|delivery ke (samay|time)", I
+)  # open-box delivery OTP
 # (pattern, reason, skip if negated, strong). Strong = final, even from a known contact. Weak = only a hint for the LLM
 # (they also match genuine bank notices, promos and chat), and the verdict only if the LLM is down.
 SCAM = [
-    (re.compile(r"\b(ask\w*|share|tell|give|send|bata\w*|maang\w*)\b[^.]{0,40}\b(OTP|PIN)\b|\b(OTP|PIN)\b[^.]{0,40}\b(share|tell|give|send|bata\w*)\b|"
-                r"(OTP|पिन|ओटीपी)[^।.]{0,30}(बता|भेज|दे दो|शेयर)|(बता|भेज|माँग|मांग)[^।.]{0,30}(OTP|ओटीपी)", I), "asks for an OTP or PIN", True, True),
-    (re.compile(r"(son|daughter|beta|beti|grandson|granddaughter|बेटा|बेटी|पोता|पोती|mom|mum|maa|mummy).{0,60}"
-                r"(trouble|arrest|accident|police|jail|custody|मुसीबत|गिरफ्तार|पुलिस)"
-                r".{0,80}\b(send|transfer|bhej\w*|pay)\b.{0,30}(money|paisa|paise|पैसे|₹|rupees|rs\.?\s?\d|amount)", I),
-     "'your relative is in trouble, send money'", False, True),
-    (re.compile(r"digital arrest|डिजिटल अरेस्ट|(CBI|cyber (cell|crime)|police|customs|narcotics|\bED\b).{0,60}"
-                r"(arrest warrant|warrant|case (is )?(registered|filed) against you|your (aadhaar|parcel|account|number)|video call)|"
-                r"parcel.{0,40}(seized|drugs)|money laundering", I), "fake police / digital arrest", False, True),
-    (re.compile(r"\b(any ?desk|team ?viewer|quick ?support|rust ?desk|airdroid|ultraviewer|alpemix)\b", I), "remote-access app", False, True),
+    (
+        re.compile(
+            r"\b(ask\w*|share|tell|give|send|bata\w*|maang\w*)\b[^.]{0,40}\b(OTP|PIN)\b|\b(OTP|PIN)\b[^.]{0,40}\b(share|tell|give|send|bata\w*)\b|"
+            r"(OTP|पिन|ओटीपी)[^।.]{0,30}(बता|भेज|दे दो|शेयर)|(बता|भेज|माँग|मांग)[^।.]{0,30}(OTP|ओटीपी)",
+            I,
+        ),
+        "asks for an OTP or PIN",
+        True,
+        True,
+    ),
+    (
+        re.compile(
+            r"(son|daughter|beta|beti|grandson|granddaughter|बेटा|बेटी|पोता|पोती|mom|mum|maa|mummy).{0,60}"
+            r"(trouble|arrest|accident|police|jail|custody|मुसीबत|गिरफ्तार|पुलिस)"
+            r".{0,80}\b(send|transfer|bhej\w*|pay)\b.{0,30}(money|paisa|paise|पैसे|₹|rupees|rs\.?\s?\d|amount)",
+            I,
+        ),
+        "'your relative is in trouble, send money'",
+        False,
+        True,
+    ),
+    (
+        re.compile(
+            r"digital arrest|डिजिटल अरेस्ट|(CBI|cyber (cell|crime)|police|customs|narcotics|\bED\b).{0,60}"
+            r"(arrest warrant|warrant|case (is )?(registered|filed) against you|your (aadhaar|parcel|account|number)|video call)|"
+            r"parcel.{0,40}(seized|drugs)|money laundering",
+            I,
+        ),
+        "fake police / digital arrest",
+        False,
+        True,
+    ),
+    (
+        re.compile(r"\b(any ?desk|team ?viewer|quick ?support|rust ?desk|airdroid|ultraviewer|alpemix)\b", I),
+        "remote-access app",
+        False,
+        True,
+    ),
     (re.compile(r"\.apk\b|https?://\d+\.\d+\.\d+\.\d+", I), "app file or raw-IP link", False, True),
-    (re.compile(r"(enter|daal|डाल)\w*.{0,30}\bPIN\b.{0,40}(receive|get|paane|पाने|refund|cashback)", I),
-     "'enter your PIN to receive money'", False, True),
-    (re.compile(r"\b(KYC|PAN|aadha+r|आधार|पैन|केवाईसी)\b.{0,80}(block|suspend|expir|deactivat|band|बंद|update|अपडेट|verify)", I),
-     "KYC/PAN/Aadhaar update", False, False),
-    (re.compile(r"lottery|lucky draw|\bKBC\b|kaun banega|jackpot|इनाम|लॉटरी|inaam|"
-                r"(congratulations|badhai|बधाई).{0,60}(won|win|winner|selected|prize|जीत)|\byou (have )?won\b", I), "lottery or prize", False, False),
-    (re.compile(r"(electricity|bijli|बिजली|power).{0,60}(disconnect|cut|kat|कट|tonight|aaj raat|आज रात)", I), "electricity disconnection", False, False),
+    (
+        re.compile(r"(enter|daal|डाल)\w*.{0,30}\bPIN\b.{0,40}(receive|get|paane|पाने|refund|cashback)", I),
+        "'enter your PIN to receive money'",
+        False,
+        True,
+    ),
+    (
+        re.compile(r"\b(KYC|PAN|aadha+r|आधार|पैन|केवाईसी)\b.{0,80}(block|suspend|expir|deactivat|band|बंद|update|अपडेट|verify)", I),
+        "KYC/PAN/Aadhaar update",
+        False,
+        False,
+    ),
+    (
+        re.compile(
+            r"lottery|lucky draw|\bKBC\b|kaun banega|jackpot|इनाम|लॉटरी|inaam|"
+            r"(congratulations|badhai|बधाई).{0,60}(won|win|winner|selected|prize|जीत)|\byou (have )?won\b",
+            I,
+        ),
+        "lottery or prize",
+        False,
+        False,
+    ),
+    (
+        re.compile(r"(electricity|bijli|बिजली|power).{0,60}(disconnect|cut|kat|कट|tonight|aaj raat|आज रात)", I),
+        "electricity disconnection",
+        False,
+        False,
+    ),
     (re.compile(r"\b(bit\.ly|tinyurl\.com|cutt\.ly|rb\.gy|is\.gd|t\.ly)/", I), "shortened link", False, False),
     (re.compile(r"collect request", I), "UPI collect request", False, False),
 ]
 # Weak signals: her speech goes to the LLM only when one of these shows up (keeps the common path at ~0 ms).
-WEAK = re.compile(r"OTP|\bPIN\b|bank|KYC|money|paisa|paise|\bpay|rupee|₹|lakh|account|police|arrest|prize|lottery|link|"
-                  r"install|any ?desk|stranger|unknown (number|caller)|pain|hurt|fell|breath|blood|faint|dizzy|sick|unwell|fever|vomit", I)
+WEAK = re.compile(
+    r"OTP|\bPIN\b|bank|KYC|money|paisa|paise|\bpay|rupee|₹|lakh|account|police|arrest|prize|lottery|link|"
+    r"install|any ?desk|stranger|unknown (number|caller)|pain|hurt|fell|breath|blood|faint|dizzy|sick|unwell|fever|vomit",
+    I,
+)
 
 
 def rules(text: str, source: str, strong_only: bool = False) -> GuardVerdict | None:
@@ -98,11 +160,19 @@ def known_sender(sender: str | None, known: list[dict] | None) -> str | None:
     return None
 
 
-VERDICT_TOOL = {"name": "verdict", "description": "Classify the input.", "parameters": {"type": "object", "properties": {
-    "risk": {"type": "string", "enum": ["safe", "suspicious", "scam", "emergency"]},
-    "confidence": {"type": "number", "description": "0 to 1: how sure you are of this label"},
-    "reason": {"type": "string", "description": "a few English words naming the concrete evidence, or why it is fine"}},
-    "required": ["risk", "confidence", "reason"]}}
+VERDICT_TOOL = {
+    "name": "verdict",
+    "description": "Classify the input.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "risk": {"type": "string", "enum": ["safe", "suspicious", "scam", "emergency"]},
+            "confidence": {"type": "number", "description": "0 to 1: how sure you are of this label"},
+            "reason": {"type": "string", "description": "a few English words naming the concrete evidence, or why it is fine"},
+        },
+        "required": ["risk", "confidence", "reason"],
+    },
+}
 
 SYSTEM = """You protect an elderly Indian woman from scams. Classify ONE input. Almost every message she gets is normal: be calm and precise.
 scam: only with concrete evidence of fraud, for example
@@ -135,8 +205,16 @@ class RuleLLMGuard:
         self.fast, _ = llm.models()
         self.timeout_s = timeout_s
 
-    async def check(self, tenant: str, user: str, text: str, source: str, known: list[dict] | None = None,
-                    sender: str | None = None, app: str | None = None) -> GuardVerdict:
+    async def check(
+        self,
+        tenant: str,
+        user: str,
+        text: str,
+        source: str,
+        known: list[dict] | None = None,
+        sender: str | None = None,
+        app: str | None = None,
+    ) -> GuardVerdict:
         """known = her people rows ({name, relation, phone, aliases}); sender/app for notifications. All optional."""
         if v := rules(text, source, strong_only=True):
             return v  # emergencies, strong scam rules, and 'mild symptom + medicine question' = safe
@@ -147,11 +225,19 @@ class RuleLLMGuard:
         if source == "screen" or (source == "user" and not weak and not WEAK.search(text)):
             return weak or GuardVerdict("safe", "", 0.9)
         names = ", ".join(f"{k.get('name')} ({k.get('relation', '')})" for k in known or [] if k.get("name"))
-        prompt = (f"source={source}" + (f" app={app}" if app else "") + (f" sender={sender}" if sender else "")
-                  + (f"\nHer contacts: {names}" if names else "") + (f"\nRule hint: {weak.reason}" if weak else "") + f"\n{text}")
+        prompt = (
+            f"source={source}"
+            + (f" app={app}" if app else "")
+            + (f" sender={sender}" if sender else "")
+            + (f"\nHer contacts: {names}" if names else "")
+            + (f"\nRule hint: {weak.reason}" if weak else "")
+            + f"\n{text}"
+        )
         try:
-            a = await asyncio.wait_for(llm.structured(self.fast, SYSTEM, [{"role": "user", "content": [{"text": prompt}]}],
-                                                      VERDICT_TOOL, max_tokens=150), self.timeout_s)
+            a = await asyncio.wait_for(
+                llm.structured(self.fast, SYSTEM, [{"role": "user", "content": [{"text": prompt}]}], VERDICT_TOOL, max_tokens=150),
+                self.timeout_s,
+            )
         except Exception as e:  # LLM down: the weak rule stands, otherwise fail open
             return weak or GuardVerdict("safe", f"guard llm unavailable: {type(e).__name__}", 0.3)
         risk = a.get("risk") if a.get("risk") in ("safe", "suspicious", "scam", "emergency") else "safe"

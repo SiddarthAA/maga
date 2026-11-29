@@ -13,6 +13,7 @@ brain.expert_answers(session) -> health-expert answers with citations for the fa
 await suggest_line(user, nudge, lang) -> one gentle yes/no suggestion in her language for proactive nudges;
 fixed_lines(tenant, user, lang, speaker) -> every fixed line for that parent and speaker ('son'|'daughter'), to pre-cache TTS.
 """
+
 from .brain import LLMBrain, confirm_answer, fixed_lines, suggest_line, summarize_day  # noqa: F401  (backend/voice helpers)
 from .guard import RuleLLMGuard
 

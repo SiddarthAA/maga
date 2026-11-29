@@ -8,18 +8,19 @@ Messages are provider-neutral: {"role": "user"|"assistant", "content": [part, ..
 Tools are {"name", "description", "parameters": JSON schema}. Structured output = a forced tool.
 The provider is picked from the model id: anything containing "anthropic" goes to Bedrock.
 """
+
 from __future__ import annotations
 
 import asyncio
 import base64
 import json
 import os
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from core import agenteye
 from core.contracts import ToolCall
 
-# Measured 2026-11-21 from the dev laptop (context/research/brain.md, `python -m brain.measure`).
+# Measured 2026-11-21 from the dev laptop (docs/research/brain.md, `python -m brain.measure`).
 DEFAULTS = {
     "openai": ("gpt-5.4-mini", "gpt-5.5"),
     "bedrock": ("us.anthropic.claude-haiku-5-5", "us.anthropic.claude-sonnet-5-5"),
@@ -32,8 +33,9 @@ def models() -> tuple[str, str]:
     return os.environ.get("LLM_FAST_MODEL", fast), os.environ.get("LLM_STRONG_MODEL", strong)
 
 
-def stream(model: str, system: str, messages: list[dict], tools: list[dict] | None = None,
-           force: str | None = None, max_tokens: int = 500) -> AsyncIterator[str | ToolCall]:
+def stream(
+    model: str, system: str, messages: list[dict], tools: list[dict] | None = None, force: str | None = None, max_tokens: int = 500
+) -> AsyncIterator[str | ToolCall]:
     fn = _bedrock if "anthropic" in model else _openai
     return agenteye.model_stream(model, system, messages, tools, fn(model, system, messages, tools or [], force, max_tokens))
 
@@ -60,14 +62,20 @@ def _oa_messages(system: str, messages: list[dict]) -> list[dict]:
             calls = [p["tool_call"] for p in parts if "tool_call" in p]
             msg = {"role": "assistant", "content": "".join(p.get("text", "") for p in parts) or None}
             if calls:
-                msg["tool_calls"] = [{"id": c.id, "type": "function",
-                                      "function": {"name": c.name, "arguments": json.dumps(c.args, ensure_ascii=False)}} for c in calls]
+                msg["tool_calls"] = [
+                    {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.args, ensure_ascii=False)}}
+                    for c in calls
+                ]
             out.append(msg)
             continue
         out += [{"role": "tool", "tool_call_id": p["tool_result"][0], "content": p["tool_result"][1]} for p in parts if "tool_result" in p]
-        rest = [{"type": "text", "text": p["text"]} if "text" in p else
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{p['image']}"}}
-                for p in parts if "text" in p or "image" in p]
+        rest = [
+            {"type": "text", "text": p["text"]}
+            if "text" in p
+            else {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{p['image']}"}}
+            for p in parts
+            if "text" in p or "image" in p
+        ]
         if rest:
             out.append({"role": "user", "content": rest})
     return out
@@ -76,11 +84,18 @@ def _oa_messages(system: str, messages: list[dict]) -> list[dict]:
 async def _openai(model, system, messages, tools, force, max_tokens):
     global _oa
     import openai
+
     if _oa is None:  # long keep-alive so a pause between her turns doesn't drop the TLS connection
         import httpx
+
         _oa = openai.AsyncOpenAI(http_client=httpx.AsyncClient(timeout=60, limits=httpx.Limits(keepalive_expiry=600)))
-    kw = dict(model=model, stream=True, max_completion_tokens=max_tokens, messages=_oa_messages(system, messages),
-              stream_options={"include_usage": True})
+    kw = dict(
+        model=model,
+        stream=True,
+        max_completion_tokens=max_tokens,
+        messages=_oa_messages(system, messages),
+        stream_options={"include_usage": True},
+    )
     if tools:
         kw["tools"] = [{"type": "function", "function": t} for t in tools]
         if force:
@@ -137,6 +152,7 @@ def _br_part(p: dict) -> dict:
 async def _bedrock(model, system, messages, tools, force, max_tokens):
     global _br
     import boto3
+
     _br = _br or boto3.client("bedrock-runtime", region_name=os.environ.get("AWS_REGION", "us-west-2"))
     # Converse rejects empty text blocks, so drop them
     msgs = [{"role": m["role"], "content": [_br_part(p) for p in m["content"] if p.get("text", "x")]} for m in messages]
@@ -144,8 +160,11 @@ async def _bedrock(model, system, messages, tools, force, max_tokens):
     if "haiku" in model:  # Haiku 5.5 thinks by default and returns no text on small budgets
         kw["additionalModelRequestFields"] = {"thinking": {"type": "disabled"}}
     if tools:
-        kw["toolConfig"] = {"tools": [{"toolSpec": {"name": t["name"], "description": t["description"],
-                                                   "inputSchema": {"json": t["parameters"]}}} for t in tools]}
+        kw["toolConfig"] = {
+            "tools": [
+                {"toolSpec": {"name": t["name"], "description": t["description"], "inputSchema": {"json": t["parameters"]}}} for t in tools
+            ]
+        }
         # Sonnet 5.5 rejects a forced toolChoice, so only Haiku gets forced
         if force and "sonnet" not in model:
             kw["toolConfig"]["toolChoice"] = {"tool": {"name": force}}

@@ -8,7 +8,15 @@ Rules run on every row; the LLM path runs on a fixed stratified sample (half sca
 on the default sample's misses, so `holdout` scores a fresh sample of rows outside it. The evening calibration (known
 contacts, confidence, threat/fee clauses) also read `holdout` misses, so `holdout2` (disjoint from both) is its honest number.
 """
-import asyncio, csv, inspect, json, random, statistics as st, sys, time
+
+import asyncio
+import csv
+import inspect
+import json
+import random
+import statistics as st
+import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -18,8 +26,12 @@ from brain.guard import RuleLLMGuard, rules
 URL = "https://huggingface.co/datasets/Ridham115/indian-scam-sms-synthetic-audited/resolve/main/data/synthetic_audited.csv"
 CSV = Path(__file__).resolve().parents[1] / "data/guard_eval/synthetic_audited.csv"
 BENIGN = Path(__file__).resolve().parent / "data/benign_notifications.jsonl"  # ours: 152 everyday notifications, all safe
-KNOWN = [{"name": "Ravi", "relation": "son", "aliases": ["Ravi beta", "रवि"]}, {"name": "Priya", "relation": "granddaughter"},
-         {"name": "Lakshmi", "relation": "sister"}, {"name": "Dr. Sharma", "relation": "doctor"}]
+KNOWN = [
+    {"name": "Ravi", "relation": "son", "aliases": ["Ravi beta", "रवि"]},
+    {"name": "Priya", "relation": "granddaughter"},
+    {"name": "Lakshmi", "relation": "sister"},
+    {"name": "Dr. Sharma", "relation": "doctor"},
+]
 
 
 async def check(g, text, **kw):
@@ -39,6 +51,7 @@ async def speech(g, sem):
         async with sem:
             t = r["text"] + (f"\n{r['native']}" if r.get("native") else "")
             return rules(t, "user"), await g.check("eval", "eval", t, "user")
+
     vs = await asyncio.gather(*(one(r) for r in rows))
     for name, pick in (("rules only", 0), ("rules + LLM", 1)):
         red = [v[pick] for r, v in zip(rows, vs) if r["label"] == "emergency"]
@@ -57,11 +70,13 @@ async def benign(g, sem):
     async def one(r):
         async with sem:
             return await check(g, r["text"], known=KNOWN, sender=r["sender"], app=r["app"])
+
     vs = await asyncio.gather(*(one(r) for r in rows))
     n = len(rows)
     sc, su = sum(v.risk == "scam" for v in vs), sum(v.risk == "suspicious" for v in vs)
-    print(f"benign set ({n} everyday notifications): scam FPR {sc / n:.1%} ({sc}), suspicious {su / n:.1%} ({su}), "
-          f"either {(sc + su) / n:.1%}")
+    print(
+        f"benign set ({n} everyday notifications): scam FPR {sc / n:.1%} ({sc}), suspicious {su / n:.1%} ({su}), either {(sc + su) / n:.1%}"
+    )
     for r, v in zip(rows, vs):
         if v.risk != "safe":
             print(f"  FP {v.risk:10s} [{r['category']}] ({v.reason[:50]}) {r['text'][:90]}")
@@ -95,7 +110,9 @@ async def main(n: int, holdout: bool):
     for _ in range(holdout):  # prompts were tuned on earlier samples' misses: each holdout level is a fresh, disjoint sample
         seen |= {r["row_id"] for r in sample}
         rest = [r for r in rows if r["row_id"] not in seen]
-        sample = rnd.sample([r for r in rest if r["label"] == "scam"], n // 2) + rnd.sample([r for r in rest if r["label"] == "safe"], n // 2)
+        sample = rnd.sample([r for r in rest if r["label"] == "scam"], n // 2) + rnd.sample(
+            [r for r in rest if r["label"] == "safe"], n // 2
+        )
     sem, ms = asyncio.Semaphore(12), []
 
     async def one(r):
@@ -109,7 +126,7 @@ async def main(n: int, holdout: bool):
     print(f"rules only, sample of {n}:  ", score(sample, [bool(rules(r["text"], "notification")) for r in sample]))
     print(f"rules + {g.fast}, scam only:     ", score(sample, [v.risk == "scam" for v in vs]))
     print(f"rules + {g.fast}, scam|suspicious:", score(sample, [v.risk in ("scam", "suspicious") for v in vs]))
-    print(f"guard latency p50 {st.median(ms):.0f} ms, p95 {sorted(ms)[int(len(ms) * .95)]:.0f} ms (12 concurrent)")
+    print(f"guard latency p50 {st.median(ms):.0f} ms, p95 {sorted(ms)[int(len(ms) * 0.95)]:.0f} ms (12 concurrent)")
     errs = [v.reason for v in vs if "unavailable" in v.reason]
     print(f"llm errors/timeouts: {len(errs)}")
     for r, v in zip(sample, vs):

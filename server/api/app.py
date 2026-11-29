@@ -2,6 +2,7 @@
 
 Run: cd server && uv run uvicorn api.app:app --port 8700 --env-file ../.env
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -75,14 +76,15 @@ class HouseholdIn(BaseModel):
 
 # --- personal profile (contracts: 'Household and personal profile') -------------------
 
+
 class MedicationIn(BaseModel):
     name: str
     dose: str = ""
-    times: list[str] = []      # "HH:MM" 24h, local time: the reminder schedule
-    food: str = ""             # "after dinner", "before breakfast"
+    times: list[str] = []  # "HH:MM" 24h, local time: the reminder schedule
+    food: str = ""  # "after dinner", "before breakfast"
     purpose: str = ""
     prescribed_by: str = ""
-    spoken: str = ""           # how Maga says it in her language, e.g. "मेटफॉर्मिन पाँच सौ"
+    spoken: str = ""  # how Maga says it in her language, e.g. "मेटफॉर्मिन पाँच सौ"
 
     @field_validator("times")
     @classmethod
@@ -91,7 +93,7 @@ class MedicationIn(BaseModel):
             h, _, m = t.partition(":")
             if not (h.isdigit() and m.isdigit() and int(h) < 24 and int(m) < 60 and len(m) == 2):
                 raise ValueError(f"time {t!r} is not HH:MM")
-        return [f"{int(t[:t.index(':')]):02d}:{t[-2:]}" for t in v]
+        return [f"{int(t[: t.index(':')]):02d}:{t[-2:]}" for t in v]
 
 
 class RelationIn(BaseModel):
@@ -114,9 +116,9 @@ class DoctorIn(BaseModel):
 
 
 class PlaceIn(BaseModel):
-    name: str                   # "the temple", "Dr. Sharma's clinic"
+    name: str  # "the temple", "Dr. Sharma's clinic"
     address: str = ""
-    aliases: list[str] = []     # "mandir", "मंदिर"
+    aliases: list[str] = []  # "mandir", "मंदिर"
     lat: float | None = None
     lng: float | None = None
     notes: str = ""
@@ -132,29 +134,70 @@ def _join(*parts) -> str:
 
 
 PROFILE = {  # route section -> (engine kind, model, sentence for older engines, extra meta for their graph)
-    "medications": ("medication", MedicationIn, lambda u, d: _join(
-        f"{u} takes {d['name']} {d['dose']}".strip(), f"at {', '.join(d['times'])}" if d["times"] else "",
-        f"({d['food']})" if d["food"] else "", f"for {d['purpose']}" if d["purpose"] else "",
-        f"prescribed by {d['prescribed_by']}" if d["prescribed_by"] else "") + ".",
-        lambda d: {"entities": [d["name"]] + ([d["prescribed_by"]] if d["prescribed_by"] else [])}),
-    "relations": ("relation", RelationIn, lambda u, d: f"{d['src']} {d['rel']} {d['dst']}.",
-                  lambda d: {"entities": [d["src"], d["dst"]], "relations": [[d["src"], d["rel"], d["dst"]]]}),
-    "conditions": ("condition", ConditionIn, lambda u, d: _join(f"{u} has {d['name']}", f"since {d['since']}" if d["since"] else "",
-                                                                f"({d['notes']})" if d["notes"] else "") + ".", lambda d: {}),
-    "doctors": ("doctor", DoctorIn, lambda u, d: _join(f"{u}'s doctor is {d['name']}", d["speciality"] and f"({d['speciality']})",
-                                                       d["clinic"] and f"at {d['clinic']}", d["phone"] and f"phone {d['phone']}") + ".",
-                lambda d: {"entities": [d["name"]]}),
+    "medications": (
+        "medication",
+        MedicationIn,
+        lambda u, d: (
+            _join(
+                f"{u} takes {d['name']} {d['dose']}".strip(),
+                f"at {', '.join(d['times'])}" if d["times"] else "",
+                f"({d['food']})" if d["food"] else "",
+                f"for {d['purpose']}" if d["purpose"] else "",
+                f"prescribed by {d['prescribed_by']}" if d["prescribed_by"] else "",
+            )
+            + "."
+        ),
+        lambda d: {"entities": [d["name"]] + ([d["prescribed_by"]] if d["prescribed_by"] else [])},
+    ),
+    "relations": (
+        "relation",
+        RelationIn,
+        lambda u, d: f"{d['src']} {d['rel']} {d['dst']}.",
+        lambda d: {"entities": [d["src"], d["dst"]], "relations": [[d["src"], d["rel"], d["dst"]]]},
+    ),
+    "conditions": (
+        "condition",
+        ConditionIn,
+        lambda u, d: (
+            _join(f"{u} has {d['name']}", f"since {d['since']}" if d["since"] else "", f"({d['notes']})" if d["notes"] else "") + "."
+        ),
+        lambda d: {},
+    ),
+    "doctors": (
+        "doctor",
+        DoctorIn,
+        lambda u, d: (
+            _join(
+                f"{u}'s doctor is {d['name']}",
+                d["speciality"] and f"({d['speciality']})",
+                d["clinic"] and f"at {d['clinic']}",
+                d["phone"] and f"phone {d['phone']}",
+            )
+            + "."
+        ),
+        lambda d: {"entities": [d["name"]]},
+    ),
     "preferences": ("preference", PreferenceIn, lambda u, d: f"{u}: {d['text']}.", lambda d: {}),
-    "places": ("place", PlaceIn, lambda u, d: _join(f"{u}'s saved place: {d['name']}" + (f", {d['address']}" if d["address"] else ""),
-                                                   f"(also called {', '.join(d['aliases'])})" if d["aliases"] else "",
-                                                   f"- {d['notes']}" if d["notes"] else "") + ".",
-               lambda d: {"entities": [d["name"], *d["aliases"]]}),
+    "places": (
+        "place",
+        PlaceIn,
+        lambda u, d: (
+            _join(
+                f"{u}'s saved place: {d['name']}" + (f", {d['address']}" if d["address"] else ""),
+                f"(also called {', '.join(d['aliases'])})" if d["aliases"] else "",
+                f"- {d['notes']}" if d["notes"] else "",
+            )
+            + "."
+        ),
+        lambda d: {"entities": [d["name"], *d["aliases"]]},
+    ),
 }
 SECTION = {kind: section for section, (kind, *_) in PROFILE.items()}
 ENGINE_PHRASES = {"relation", "doctor", "medication", "condition"}  # a household-aware engine writes these sentences itself
 
 
 # --- memory hook: people and routines become facts in the context engine -----
+
 
 def person_text(user: str, p: dict) -> str:
     s = f"{p['name']} is {user}'s {p['relation'] or 'contact'}."
@@ -192,7 +235,6 @@ async def remember(table: str, row: dict):
         log.exception("context write failed for %s:%s", table, row["id"])
 
 
-
 async def forget(table: str, row: dict):
     """Deleted row -> the engine stops returning it: engine.forget if it has one, else a superseding tombstone write."""
     kind, e = (row["kind"] if table == "profile" else KINDS[table][0]), app.state.v.engine
@@ -203,8 +245,9 @@ async def forget(table: str, row: dict):
                 await r
         else:
             what = row.get("name") or row.get("title") or row.get("data", {}).get("name") or row["id"]
-            await e.write(row["tenant"], row["user"], f"{what} was removed from {row['user']}'s {table}.", kind,
-                          {"id": row["id"], "deleted": True})
+            await e.write(
+                row["tenant"], row["user"], f"{what} was removed from {row['user']}'s {table}.", kind, {"id": row["id"], "deleted": True}
+            )
     except Exception:
         log.exception("context forget failed for %s:%s", table, row["id"])
 
@@ -215,8 +258,10 @@ def sync_households(tenant: str):
     if not callable(f):
         return
     for h in store.rows("select id from households where tenant=?", tenant):
-        members = [{"user": u["id"], "name": u["name"], "role": u["role"], "aliases": u["aliases"]}
-                   for u in store.rows("select * from users where tenant=? and household=?", tenant, h["id"])]
+        members = [
+            {"user": u["id"], "name": u["name"], "role": u["role"], "aliases": u["aliases"]}
+            for u in store.rows("select * from users where tenant=? and household=?", tenant, h["id"])
+        ]
         try:
             f(tenant, h["id"], members, share_personal=True)
         except Exception:
@@ -233,8 +278,11 @@ async def lifespan(app: FastAPI):
         sync_households(t["id"])
     for table, i in new:
         await remember(table, store.one(f"select * from {table} where id=?", i))
-    app.state.warm = [asyncio.create_task(warm(app.state.v)), asyncio.create_task(keep_warm(app.state.v)),
-                      asyncio.create_task(proactive.loop(app.state.v))]
+    app.state.warm = [
+        asyncio.create_task(warm(app.state.v)),
+        asyncio.create_task(keep_warm(app.state.v)),
+        asyncio.create_task(proactive.loop(app.state.v)),
+    ]
     yield
 
 
@@ -262,6 +310,7 @@ def healthz():
 
 
 # --- tenants and users ---------------------------------------------------------
+
 
 @app.get("/v1/tenants")
 def list_tenants():
@@ -313,6 +362,7 @@ def patch_user(tenant: str, user: str, patch: dict = Body(...)):
 
 
 # --- people and routines (same shape; every write also feeds the context engine) ----
+
 
 def _list(table, tenant, user):
     return store.rows(f"select * from {table} where tenant=? and user=? order by id", tenant, user)
@@ -399,6 +449,7 @@ def delete_routine(tenant: str, user: str, rid: int, bg: BackgroundTasks):
 
 # --- settings, consent, alerts -------------------------------------------------
 
+
 @app.get("/v1/tenants/{tenant}/users/{user}/settings")
 def get_settings(tenant: str, user: str):
     get_user(tenant, user)
@@ -461,10 +512,13 @@ def ack_alert(tenant: str, aid: int, patch: dict = Body(...)):
 
 # --- households (who lives together) and the personal profile ---------------------------
 
+
 @app.get("/v1/tenants/{tenant}/households")
 def list_households(tenant: str):
-    return [h | {"members": store.rows("select id, name, role from users where tenant=? and household=?", tenant, h["id"])}
-            for h in store.rows("select * from households where tenant=? order by id", tenant)]
+    return [
+        h | {"members": store.rows("select id, name, role from users where tenant=? and household=?", tenant, h["id"])}
+        for h in store.rows("select * from households where tenant=? order by id", tenant)
+    ]
 
 
 @app.post("/v1/tenants/{tenant}/households", status_code=201)
@@ -554,17 +608,16 @@ def delete_profile(tenant: str, user: str, section: str, pid: int, bg: Backgroun
     return {"ok": True}
 
 
-# --- proactive: reminders and the daily summary (DECISIONS #38) ------------------------------
+# --- proactive: reminders and the daily summary (docs/decisions.md #38) ------------------------------
+
 
 @app.post("/v1/tenants/{tenant}/users/{user}/remind-now")
-async def remind_now(tenant: str, user: str, med: str = "", retry_s: float = proactive.RETRY_S,
-               escalate_s: float = proactive.ESCALATE_S):
+async def remind_now(tenant: str, user: str, med: str = "", retry_s: float = proactive.RETRY_S, escalate_s: float = proactive.ESCALATE_S):
     """Demo trigger: run a medicine reminder now (?med=metformin; retry_s/escalate_s shorten the +10/+30 min)."""
     get_user(tenant, user)
     m = must(proactive.find_med(tenant, user, med), "medication")
     r = proactive.remind_now(app.state.v, tenant, user, m, retry_s, escalate_s)
-    return {"ok": True, "medication": r.label, "slot": r.slot,
-            "connected": bool(CONNECTED.get((tenant, user)))}
+    return {"ok": True, "medication": r.label, "slot": r.slot, "connected": bool(CONNECTED.get((tenant, user)))}
 
 
 @app.post("/v1/tenants/{tenant}/users/{user}/test-message")
@@ -576,8 +629,16 @@ async def test_message(tenant: str, user: str, body: dict):
     if not live:
         raise HTTPException(409, "her app is not connected")
     app_id, label = ("com.whatsapp", "WhatsApp") if body.get("app") == "whatsapp" else ("sms", "SMS")
-    live[0].spawn(live[0].on_notification({"app": app_id, "app_label": label, "title": str(body.get("sender") or "VM-SBIBNK"),
-                                           "text": str(must(body.get("text"), "text"))}))
+    live[0].spawn(
+        live[0].on_notification(
+            {
+                "app": app_id,
+                "app_label": label,
+                "title": str(body.get("sender") or "VM-SBIBNK"),
+                "text": str(must(body.get("text"), "text")),
+            }
+        )
+    )
     return {"ok": True, "app": label}
 
 
@@ -597,8 +658,12 @@ async def nudge_now(tenant: str, user: str, routine: str = ""):
 def list_doses(tenant: str, user: str, since: float = 0):
     """Family view: [{medication, status: taken|missed, ts, slot}], oldest first; poll with ?since=<epoch s>."""
     get_user(tenant, user)
-    rows = store.rows("select medication, status, ts, slot, via, late from doses where tenant=? and user=? and ts>? "
-                      "and superseded=0 order by ts", tenant, user, since)  # a late 'taken' replaces its 'missed'
+    rows = store.rows(
+        "select medication, status, ts, slot, via, late from doses where tenant=? and user=? and ts>? and superseded=0 order by ts",
+        tenant,
+        user,
+        since,
+    )  # a late 'taken' replaces its 'missed'
     return [r | {"late": bool(r["late"])} for r in rows]
 
 
@@ -609,7 +674,7 @@ async def summary_now(tenant: str, send: bool = True):
     return {"guardians": await proactive.summary(app.state.v, tenant, send)}
 
 
-# --- pairing: the son's web app shows a QR, the parent's phone scans it once (DECISIONS 44) -----------
+# --- pairing: the son's web app shows a QR, the parent's phone scans it once (docs/decisions.md #44) -----------
 
 PAIR_TTL_S = 600
 
@@ -624,7 +689,7 @@ def pair(tenant: str, user: str):
     now = time.time()
     with store.db() as c:
         c.execute("delete from pair_codes where expires_at<?", (now,))
-    while store.one("select code from pair_codes where code=?", code := f"{secrets.randbelow(10 ** 6):06d}"):
+    while store.one("select code from pair_codes where code=?", code := f"{secrets.randbelow(10**6):06d}"):
         pass
     store.insert("pair_codes", code=code, tenant=tenant, user=user, expires_at=now + PAIR_TTL_S)
     host = os.environ.get("PUBLIC_HOST", "127.0.0.1:8700")
@@ -645,6 +710,7 @@ def pair_claim(c: ClaimIn):
 
 
 # --- memory view: the son sees and edits what Maga remembers (context's list/forget API) ------------
+
 
 @app.get("/v1/tenants/{tenant}/users/{user}/memory")
 async def memory(tenant: str, user: str, kind: str | None = None, q: str | None = None, limit: int = 100):
@@ -668,7 +734,8 @@ async def forget_memory(tenant: str, user: str, fid: str):
     return {"ok": True}
 
 
-# --- family tasks: the son asks, Maga does it on her phone (DECISIONS 55) ---------------------
+# --- family tasks: the son asks, Maga does it on her phone (docs/decisions.md #55) ---------------------
+
 
 class TaskIn(BaseModel):
     expert: Literal["ride", "youtube", "groceries", "medicine"]
@@ -681,8 +748,11 @@ class ApproveIn(BaseModel):
 
 
 def _task(t: dict) -> dict:
-    return {k: t[k] for k in ("id", "user", "expert", "request", "asker", "state", "steps", "approval", "result", "error",
-                              "created", "updated") if k in t}
+    return {
+        k: t[k]
+        for k in ("id", "user", "expert", "request", "asker", "state", "steps", "approval", "result", "error", "created", "updated")
+        if k in t
+    }
 
 
 @app.post("/v1/tenants/{tenant}/users/{user}/tasks", status_code=202)
@@ -744,7 +814,7 @@ def task_screen(tid: str):
 # --- onboarding: which permission steps her phone has done (frontend reports them) --------------
 
 ONBOARD_STEPS = ("mic", "accessibility", "notifications", "overlay", "voice_test")  # the app's names (contracts)
-ONBOARD_ALIASES = {"screen": "accessibility", "test_voice": "voice_test"}            # the older names still work
+ONBOARD_ALIASES = {"screen": "accessibility", "test_voice": "voice_test"}  # the older names still work
 
 
 class OnboardIn(BaseModel):
@@ -774,6 +844,7 @@ def _onboarding(tenant: str, user: str) -> dict:
 
 # --- son's app v2: the day brief and translation (contracts, end of file) ------------------------
 
+
 @app.get("/v1/tenants/{tenant}/users/{user}/brief")
 async def day_brief(tenant: str, user: str):
     get_user(tenant, user)
@@ -791,6 +862,7 @@ async def translate(body: TranslateIn):
 
 
 # --- son's app v3: memory graph, ask about her, expert uses (contracts, end of file) ---------------
+
 
 @app.get("/v1/tenants/{tenant}/users/{user}/memory/graph")
 async def memory_graph(tenant: str, user: str):
@@ -831,7 +903,7 @@ async def draft_expert(body: DraftIn):
         experts = None
     f = getattr(experts, "draft", None)
     if not callable(f):
-        raise HTTPException(503, "experts.draft isn't available yet (the experts session is building it)")
+        raise HTTPException(503, "experts.draft isn't available")
     kw = {k: v for k, v in (("tenant", body.tenant), ("user", body.user)) if k in inspect.signature(f).parameters}
     try:
         call = f(body.line, **kw) if inspect.iscoroutinefunction(f) else asyncio.to_thread(f, body.line, **kw)
@@ -855,6 +927,7 @@ def expert_uses(name: str, tenant: str | None = None, user: str | None = None, l
 
 # --- context X-ray: what the engine fetched for each turn (round 6) -------------------------
 
+
 @app.get("/v1/tenants/{tenant}/users/{user}/context-traces")
 async def context_traces(tenant: str, user: str, limit: int = 20):
     get_user(tenant, user)
@@ -867,6 +940,7 @@ async def context_traces(tenant: str, user: str, limit: int = 20):
 
 # --- letters: every daily summary that was sent ---------------------------------------------
 
+
 @app.get("/v1/tenants/{tenant}/summaries")
 def summaries(tenant: str, since: float = 0, guardian: str | None = None):
     if guardian:
@@ -874,9 +948,10 @@ def summaries(tenant: str, since: float = 0, guardian: str | None = None):
     return store.rows("select * from summaries where tenant=? and ts>? order by ts", tenant, since)
 
 
-# --- experts (DECISIONS 40-42; the experts session owns server/experts) --------------------
+# --- experts (docs/decisions.md #40-42) --------------------
 
 # Make an expert (round 6): the son gives a goal and sources; experts.create builds it live in a thread.
+
 
 class SourceIn(BaseModel):
     kind: Literal["wikipedia", "web", "youtube"]
@@ -889,9 +964,17 @@ class SourceIn(BaseModel):
         is_url = u.scheme in ("http", "https") and bool(u.netloc)
         if self.kind in ("web", "youtube") and not is_url:
             raise ValueError(f"{self.kind} source must be an http(s) URL")
-        if self.kind == "wikipedia" and not is_url and (
-                not ref or len(ref) > 200 or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", ref)  # file:, c:, javascript:...
-                or any(c in ref for c in "/\\") or ref.startswith((".", "~"))):
+        if (
+            self.kind == "wikipedia"
+            and not is_url
+            and (
+                not ref
+                or len(ref) > 200
+                or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", ref)  # file:, c:, javascript:...
+                or any(c in ref for c in "/\\")
+                or ref.startswith((".", "~"))
+            )
+        ):
             raise ValueError("wikipedia source must be an article title or an http(s) URL")  # never a file path
         self.ref = ref
         return self
@@ -915,6 +998,7 @@ async def build_expert(job: dict, tenant: str, spec: dict):
 
     def progress(step, detail=""):  # called from the worker thread
         job["steps"].append({"step": step, "detail": detail, "ts": time.time()})
+
     try:
         row = await asyncio.to_thread(experts.create, spec, progress)
         job.update(state="done", expert=row)
@@ -935,7 +1019,7 @@ async def make_expert(spec: ExpertSpec, tenant: str = "maga"):
     except ImportError:
         experts = None
     if not callable(getattr(experts, "create", None)):
-        raise HTTPException(503, "experts.create isn't available yet (the experts session is building it)")
+        raise HTTPException(503, "experts.create isn't available")
     if any(j["state"] == "running" for j in JOBS.values()):
         raise HTTPException(409, "an expert is already being built; wait for it to finish")
     if spec.name in {c["name"] for c in await asyncio.to_thread(experts.list)}:
@@ -957,6 +1041,7 @@ async def list_experts():
     """[{name, title, goal, built, sources, tools}] from the expert cards."""
     try:
         import experts
+
         cards = await asyncio.to_thread(experts.list)
     except (ImportError, AttributeError):
         return []
@@ -966,12 +1051,15 @@ async def list_experts():
         if not ("sources" in c and "tools" in c) and callable(getattr(experts, "load_card", None)):
             try:
                 card = experts.load_card(c["name"])
-                extra = {"sources": [s.get("type", s) if isinstance(s, dict) else s for s in card.get("sources") or []],
-                         "tools": card.get("tools") or []}
+                extra = {
+                    "sources": [s.get("type", s) if isinstance(s, dict) else s for s in card.get("sources") or []],
+                    "tools": card.get("tools") or [],
+                }
             except Exception:
                 extra = {}
         out.append({"sources": [], "tools": [], **c, **extra})
     return out
+
 
 class AskIn(BaseModel):
     question: str
@@ -984,6 +1072,7 @@ class AskIn(BaseModel):
 async def expert_ask(name: str, q: AskIn):
     try:
         import experts
+
         ask = experts.ask
     except (ImportError, AttributeError):
         raise HTTPException(503, "experts are not available yet")
@@ -1018,9 +1107,11 @@ def photos_dir() -> Path:
 def list_photos(tenant: str, person: str | None = None):
     """{person: [url, ...]}; ?person= matches the folder name, case-insensitively."""
     root = photos_dir()
-    return {d.name: [f"/v1/tenants/{tenant}/photos/{d.name}/{f.name}" for f in sorted(d.iterdir()) if f.suffix.lower() in IMAGES]
-            for d in (sorted(root.iterdir()) if root.is_dir() else [])
-            if d.is_dir() and (not person or d.name.lower() == person.lower())}
+    return {
+        d.name: [f"/v1/tenants/{tenant}/photos/{d.name}/{f.name}" for f in sorted(d.iterdir()) if f.suffix.lower() in IMAGES]
+        for d in (sorted(root.iterdir()) if root.is_dir() else [])
+        if d.is_dir() and (not person or d.name.lower() == person.lower())
+    }
 
 
 @app.get("/v1/tenants/{tenant}/photos/{person}/{name}")
@@ -1033,6 +1124,7 @@ def get_photo(tenant: str, person: str, name: str):
 
 
 # --- the voice session -------------------------------------------------------
+
 
 @app.websocket("/v1/session")
 async def session(ws: WebSocket, tenant: str = "maga", user: str = "amma"):

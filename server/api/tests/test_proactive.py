@@ -59,8 +59,10 @@ def test_reminder_escalates_to_the_guardian(client):
     assert not r["connected"]
     assert until(lambda: client.get(f"{B}/alerts").json())
     a = client.get(f"{B}/alerts").json()[0]
-    assert a["severity"] == "attention" and a["text"] == \
-        "Amma hasn't taken their night medicine, Metformin 500 mg, due at 9:00 PM. Maga reminded them twice."
+    assert (
+        a["severity"] == "attention"
+        and a["text"] == "Amma hasn't taken their night medicine, Metformin 500 mg, due at 9:00 PM. Maga reminded them twice."
+    )
     assert any(w[3] == "dose_event" and w[4]["status"] == "missed" for w in client.app.state.v.engine.written)
     assert client.get(f"{B}/users/amma/doses").json()[0]["status"] == "missed"
     assert client.post(f"{B}/users/amma/remind-now", params={"med": "insulin"}).status_code == 404
@@ -68,6 +70,7 @@ def test_reminder_escalates_to_the_guardian(client):
 
 def test_summary_now(client):
     from api import store
+
     store.log_activity("maga", "amma", "dose_taken", "Metformin 500 mg (night) via confirm")
     store.log_activity("maga", "amma", "dose_missed", "Amlodipine 5 mg (morning)")
     store.log_activity("maga", "amma", "scam", "warned her about a scam message via SMS")
@@ -96,6 +99,7 @@ def test_language_follows_her_each_turn(client, monkeypatch):
         seen["tts_lang"] = lang
         async for _ in text:
             yield stubs._TONE
+
     monkeypatch.setattr(stubs.StubSTT, "stream", stream)
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     monkeypatch.setattr(stubs.StubTTS, "stream", tts)
@@ -121,10 +125,10 @@ def test_experts_ask_passes_asker(client, monkeypatch):
     def ask(name, q, tenant=None, user=None, asker=None):
         got.update(tenant=tenant, user=user, asker=asker)
         return {"answer": "ok", "citations": []}
+
     monkeypatch.setitem(sys.modules, "experts", SimpleNamespace(ask=ask))
-    client.post("/v1/experts/health/ask", json={"question": "How is Amma's sugar?", "tenant": "maga", "user": "amma",
-                                                 "asker": "siddarth"})
-    assert got == {"tenant": "maga", "user": "amma", "asker": "siddarth"}
+    client.post("/v1/experts/health/ask", json={"question": "How is Amma's sugar?", "tenant": "maga", "user": "amma", "asker": "ravi"})
+    assert got == {"tenant": "maga", "user": "amma", "asker": "ravi"}
 
 
 def test_reminder_clocks_dont_wait_for_the_card_and_the_card_says_what(client):
@@ -137,8 +141,14 @@ def test_reminder_clocks_dont_wait_for_the_card_and_the_card_says_what(client):
         t0 = time.time()
         client.post(f"{B}/users/amma/remind-now", params={"med": "metformin", "retry_s": 0.5, "escalate_s": 1.2})
         first = frames(ws, lambda k, m: k == "confirm")[-1][1]
-        assert first == {"type": "confirm", "id": first["id"], "question": "दवाई ले ली?", "kind": "reminder",
-                         "medication": "Metformin 500 mg", "user": "amma"}
+        assert first == {
+            "type": "confirm",
+            "id": first["id"],
+            "question": "दवाई ले ली?",
+            "kind": "reminder",
+            "medication": "Metformin 500 mg",
+            "user": "amma",
+        }
         out = frames(ws, lambda k, m: k == "say" and "याद दिला रहा हूँ" in m["text"])  # she ignored it
         assert time.time() - t0 < 5  # not after the card's own 60 s
         assert {"type": "confirm_done", "id": first["id"], "confirmed": False} in [m for k, m in out]  # replaced
@@ -154,6 +164,7 @@ def test_yes_to_a_reminder_is_acknowledged(client, monkeypatch):
     """Pixel F10: after her yes, Maga says the dose is noted (brain's dose_noted line); proactive speech isn't ttfa."""
     import json
     import os
+
     client.post(f"{B}/users/amma/profile/medications", json=MED)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
@@ -177,10 +188,14 @@ def test_a_dose_maga_logs_reaches_the_sons_today(client, monkeypatch):
 
     async def respond(self, turn, context, mode, verdict):
         yield "बहुत अच्छा माँ, मैंने लिख लिया है।"
-        c = stubs.ToolCall(id=f"d{turn.ts}", name="remember", args={"fact": "amma took her medicine", "kind": "dose_event",
-                                                                    "taken": True, "medication": "Metformin"})
+        c = stubs.ToolCall(
+            id=f"d{turn.ts}",
+            name="remember",
+            args={"fact": "amma took her medicine", "kind": "dose_event", "taken": True, "medication": "Metformin"},
+        )
         yield c
         self.results.pop(c.id, None)
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})

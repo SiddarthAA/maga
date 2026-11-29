@@ -4,10 +4,11 @@ CONTEXT_EMBEDDER=e5 (default): Xenova/multilingual-e5-small int8, 118 MB, ~3 ms/
 CONTEXT_EMBEDDER=gemma: onnx-community/embeddinggemma-300m-ONNX fp32, 1.2 GB, ~29 ms/query.
 Weights are cached under server/data/hf (gitignored); first use downloads them.
 """
+
 from __future__ import annotations
 
 import os
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -17,13 +18,20 @@ HF = Path(os.environ.get("CONTEXT_HF_CACHE", Path(__file__).resolve().parents[1]
 MODELS = {
     # name: (repo, onnx file, extra files, pooling, query prefix, doc prefix)
     "e5": ("Xenova/multilingual-e5-small", "onnx/model_quantized.onnx", [], "mean", "query: ", "passage: "),
-    "gemma": ("onnx-community/embeddinggemma-300m-ONNX", "onnx/model.onnx", ["onnx/model.onnx_data"], "sent",
-              "task: search result | query: ", "title: none | text: "),
+    "gemma": (
+        "onnx-community/embeddinggemma-300m-ONNX",
+        "onnx/model.onnx",
+        ["onnx/model.onnx_data"],
+        "sent",
+        "task: search result | query: ",
+        "title: none | text: ",
+    ),
 }
 
 
 def _fetch(repo: str, name: str) -> str:
     from huggingface_hub import hf_hub_download
+
     try:
         return hf_hub_download(repo, name, cache_dir=HF, local_files_only=True)
     except Exception:
@@ -34,6 +42,7 @@ class Embedder:
     def __init__(self, name: str):
         import onnxruntime as ort
         from tokenizers import Tokenizer
+
         repo, onnx, extra, self.pool, self.qp, self.dp = MODELS[name]
         self.name = name
         for f in extra:
@@ -62,16 +71,16 @@ class Embedder:
         v = v.astype(np.float32)
         return v / np.linalg.norm(v, axis=1, keepdims=True)
 
-    @lru_cache(maxsize=512)
+    @lru_cache(maxsize=512)  # noqa: B019  one Embedder per process (embedder() is cached), so no leak
     def query(self, text: str) -> np.ndarray:
         return self._enc([text], self.qp)[0]
 
     def docs(self, texts: list[str], batch: int = 32) -> np.ndarray:
         if not texts:
             return np.zeros((0, self.dim), np.float32)
-        return np.vstack([self._enc(texts[i:i + batch], self.dp) for i in range(0, len(texts), batch)])
+        return np.vstack([self._enc(texts[i : i + batch], self.dp) for i in range(0, len(texts), batch)])
 
 
-@lru_cache(maxsize=None)
+@cache
 def embedder(name: str | None = None) -> Embedder:
     return Embedder(name or os.environ.get("CONTEXT_EMBEDDER", "e5"))

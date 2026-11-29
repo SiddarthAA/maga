@@ -25,3 +25,25 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+extend-exclude = ["data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+    "E501",   # long lines: the formatter handles code, long prompt strings stay as written
+    "E731",   # small lambdas assigned to names are used on purpose
+    "B008",   # FastAPI Depends/Query defaults
+    "E741",   # `l` / `I` as short local names
+    "B007",   # unused names in tuple-unpacking loops read better than `_x`
+    "B023",   # closures over loop variables here all run inside the same iteration (reviewed)
+    "B904",   # HTTPException raised from an except: the chained traceback is fine
+    "B905",   # zip(strict=...) would change behaviour on uneven inputs
+    "UP031",  # %-formatting in a few scripts
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true

@@ -1,8 +1,9 @@
-"""The /v1/session orchestrator (protocol in context/contracts.md).
+"""The /v1/session orchestrator (protocol in docs/contracts.md).
 
 audio -> STT -> Turn -> (Guard.check || ContextEngine.retrieve) -> Brain.respond -> text -> TTS -> audio,
 with tool calls run as they arrive and fed back through brain.tool_result.
 """
+
 from __future__ import annotations
 
 import array
@@ -28,34 +29,56 @@ from . import store
 
 log = logging.getLogger("api.session")
 
-DEVICE_TOOLS = {"call_contact", "play_youtube", "open_photos", "open_app", "open_camera_and_capture", "media_control", "open_maps",
-                "read_screen", "ui_action", "highlight", "open_ride"}
-TIMEOUT_S = {"open_camera_and_capture": 60, "confirm": 60, "highlight": 30, "open_ride": 15}  # open_ride geocodes (5 s cap)  # highlight answers when she taps
+DEVICE_TOOLS = {
+    "call_contact",
+    "play_youtube",
+    "open_photos",
+    "open_app",
+    "open_camera_and_capture",
+    "media_control",
+    "open_maps",
+    "read_screen",
+    "ui_action",
+    "highlight",
+    "open_ride",
+}
+TIMEOUT_S = {
+    "open_camera_and_capture": 60,
+    "confirm": 60,
+    "highlight": 30,
+    "open_ride": 15,
+}  # open_ride geocodes (5 s cap)  # highlight answers when she taps
 DEFAULT_TIMEOUT_S = 20
 CONTEXT_BUDGET = 800
 ACK_AFTER_S = float(os.environ.get("ACK_AFTER_MS", "800")) / 1000  # 'haan maa' if the brain is silent this long; 0 = off
 ONBOARD_LINE = {"accessibility": "screen", "voice_test": "test", "test_voice": "test"}
 LISTEN_IDLE_S = 12  # a tapped listen with no words for this long ends with idle (the app's own safety net is 12 s too)
-EOS_IDLE_S = 4      # after end_of_speech, a final should come within this; if not, idle
-WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (DECISIONS #31)
+EOS_IDLE_S = 4  # after end_of_speech, a final should come within this; if not, idle
+WINDOW_MS = 6000  # after Maga asks her something, how long the mic stays open for an answer (docs/decisions.md #31)
 TAP_ONLY = os.environ.get("MAGA_TAP_ONLY", "") == "1"  # demo: the mic opens only on a tap, never by itself after a question
-MEDIA_TOOLS = {"play_youtube", "open_app", "media_control", "open_maps"}  # never re-open the mic after these: the room/video would be heard as her
+MEDIA_TOOLS = {
+    "play_youtube",
+    "open_app",
+    "media_control",
+    "open_maps",
+}  # never re-open the mic after these: the room/video would be heard as her
 TOOK = re.compile(r"ले ली|ले लिया|ले ली है|खा ली|खा लिया|\b(le li|le liya|kha li|kha liya|took (it|my|the)|taken|have taken)\b")
 YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|han|ji)\b|हाँ|हां|जी|ठीक|" + TOOK.pattern)
 NO = re.compile(r"\b(no|nope|don'?t|do not|cancel|stop|nahi|nahin|mat)\b|नहीं|नही|मत|रुको")
 FARE = re.compile(r"\b(how much|fare|price|cost|kitna|kitne|kiraya|rupees?)\b|कितना|कितने|किराया|पैसे|रुपये|₹")
-VEHICLE = re.compile(r"\b(auto|autos|rickshaw|cab|cabs|car|taxi|sedan|suv|uber go|moto|bike|uber xl|premier|ola mini)\b|"
-                     r"ऑटो|कैब|कार|गाड़ी|गाडी|टैक्सी|बाइक|मोटो|सेडान|रिक्शा")
+VEHICLE = re.compile(
+    r"\b(auto|autos|rickshaw|cab|cabs|car|taxi|sedan|suv|uber go|moto|bike|uber xl|premier|ola mini)\b|"
+    r"ऑटो|कैब|कार|गाड़ी|गाडी|टैक्सी|बाइक|मोटो|सेडान|रिक्शा"
+)
 LOUD = 800  # peak amplitude that counts as her voice (for ttfa's start point)
 WARM_EVERY_S = 60  # while a session is open, keep OpenAI's connection + prompt cache and Sarvam's TLS warm
 EPISODE_IDLE_S = 90  # a conversation ends after this much quiet (or on disconnect); then it becomes an episode
 
 # ponytail: canned per-language lines, addressed to "amma"; move into the persona pack if a second tenant needs them
 SCAM_WARNING = {
-    "hi-IN": "{a}, अभी जो मैसेज आया है वो धोखा लग रहा है। किसी को OTP, PIN या पैसे मत दीजिए, "
-             "और उस नंबर पर फ़ोन मत कीजिए। मैंने घरवालों को बता दिया है।",
+    "hi-IN": "{a}, अभी जो मैसेज आया है वो धोखा लग रहा है। किसी को OTP, PIN या पैसे मत दीजिए, और उस नंबर पर फ़ोन मत कीजिए। मैंने घरवालों को बता दिया है।",
     "en-IN": "{a}, the message that just came looks like a scam. Please don't share any OTP, PIN or money, "
-             "and don't call that number. I have told the family.",
+    "and don't call that number. I have told the family.",
 }
 SORRY = {"hi-IN": "माफ़ कीजिए {a}, एक बार फिर से बोलिए।", "en-IN": "Sorry {a}, could you say that again?"}
 
@@ -67,6 +90,7 @@ NAME_SCRIPT = {"Maga": ["मगा", "मागा", "हे मगा", "नम
 def assistant_name(tenant: str) -> str:
     try:
         from brain.brain import persona  # the persona pack names the assistant
+
         return persona(tenant).get("name") or "Maga"
     except Exception:
         return "Maga"
@@ -141,15 +165,29 @@ def peak(pcm: bytes) -> int:
     return max(max(a), -min(a)) if a else 0
 
 
-# --- situation: what Maga knows about right now (contracts.md 'Situation', DECISIONS #32) -------------
+# --- situation: what Maga knows about right now (docs/contracts.md 'Situation', docs/decisions.md #32) -------------
 
 # Guardian only reads notifications that can carry a scam: messaging, SMS, calls, mail. Everything else (media,
 # system, launcher, YouTube, our own app) is skipped before the guard runs.
 CHECKED_APPS = {
-    "sms", "com.google.android.apps.messaging", "com.android.mms", "com.android.messaging", "com.samsung.android.messaging",
-    "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.telegram.messenger.web", "org.thoughtcrime.securesms",
-    "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.android.server.telecom",
-    "com.truecaller", "com.google.android.gm", "com.microsoft.office.outlook", "com.facebook.orca",
+    "sms",
+    "com.google.android.apps.messaging",
+    "com.android.mms",
+    "com.android.messaging",
+    "com.samsung.android.messaging",
+    "com.whatsapp",
+    "com.whatsapp.w4b",
+    "org.telegram.messenger",
+    "org.telegram.messenger.web",
+    "org.thoughtcrime.securesms",
+    "com.google.android.dialer",
+    "com.android.dialer",
+    "com.samsung.android.dialer",
+    "com.android.server.telecom",
+    "com.truecaller",
+    "com.google.android.gm",
+    "com.microsoft.office.outlook",
+    "com.facebook.orca",
 }
 WARN_GAP_S = 120  # at most one spoken scam warning per app per this many seconds
 
@@ -179,18 +217,23 @@ def did(call: ToolCall, r: ToolResult) -> str:
 
 
 def ref_of(call: ToolCall, r: ToolResult, tenant: str, user: str) -> dict:
-    """The concrete thing an action touched (DECISIONS 46a), so 'that video again' / 'the temple route' resolve exactly."""
+    """The concrete thing an action touched (docs/decisions.md #46a), so 'that video again' / 'the temple route' resolve exactly."""
     a, d = call.args or {}, r.data or {}
     if call.name in ("play_youtube", "media_control"):
         vid = d.get("video_id") or a.get("video_id")
-        ref = {"video_id": vid, "title": d.get("title") or a.get("query"), "app": d.get("app"),
-               "url": d.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else None)}
+        ref = {
+            "video_id": vid,
+            "title": d.get("title") or a.get("query"),
+            "app": d.get("app"),
+            "url": d.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else None),
+        }
     elif call.name == "open_maps":
         ref = {"query": a.get("query"), "mode": a.get("mode", "search"), "place": d.get("place")}
     elif call.name == "call_contact":
         who = a.get("name") or "", a.get("number") or d.get("number") or ""
-        p = store.one("select id, name, phone from people where tenant=? and user=? and (name=? or (phone!='' and phone=?))",
-                      tenant, user, *who)
+        p = store.one(
+            "select id, name, phone from people where tenant=? and user=? and (name=? or (phone!='' and phone=?))", tenant, user, *who
+        )
         ref = {"name": who[0] or (p or {}).get("name"), "number": who[1] or (p or {}).get("phone"), "person_id": (p or {}).get("id")}
     elif call.name in ("open_photos", "open_app"):
         ref = {k: a.get(k) for k in ("person", "album", "package")}
@@ -201,16 +244,17 @@ def ref_of(call: ToolCall, r: ToolResult, tenant: str, user: str) -> dict:
 
 class Situation:
     """Per (tenant, user), so it survives a reconnect: the app in front, media state, last turns and actions."""
+
     def __init__(self):
         self.front: dict = {}
         self.media: dict = {}
-        self.turns: deque = deque(maxlen=6)    # (her words in English, Maga's reply)
+        self.turns: deque = deque(maxlen=6)  # (her words in English, Maga's reply)
         self.actions: deque = deque(maxlen=5)  # {line, tool, args, ok, ref, ts}
-        self.links: deque = deque(maxlen=3)    # {url, sender, app, ts} from her messages
-        self.warned: dict[str, float] = {}     # app -> when Maga last warned her out loud about it
+        self.links: deque = deque(maxlen=3)  # {url, sender, app, ts} from her messages
+        self.warned: dict[str, float] = {}  # app -> when Maga last warned her out loud about it
 
     def items(self) -> list[ContextItem]:
-        while len(text := "\n".join(out := self._lines())) > 800 and len(self.turns) > 1:
+        while len("\n".join(out := self._lines())) > 800 and len(self.turns) > 1:
             self.turns.popleft()  # ~200 tokens: drop the oldest turns first
         return [ContextItem(t, "situation", "situation", 1.0) for t in out]
 
@@ -222,11 +266,12 @@ class Situation:
             title = f"'{short(self.media['title'], 60)}'" if self.media.get("title") else "media"
             out.append(f"Media: {title} in {self.media.get('app', '')} is {self.media.get('state', '')}")
         if self.turns:
-            out.append("Recent turns: " + " | ".join(f"she: {short(h, 70)} / Maga: {short(m, 70) or '(no words)'}"
-                                                     for h, m in self.turns))
+            out.append("Recent turns: " + " | ".join(f"she: {short(h, 70)} / Maga: {short(m, 70) or '(no words)'}" for h, m in self.turns))
         if self.actions:
-            out.append("Recent actions (oldest first): " + "; ".join(
-                a["line"] + (f" {json.dumps(a['ref'], ensure_ascii=False)}" if a.get("ref") else "") for a in self.actions))
+            out.append(
+                "Recent actions (oldest first): "
+                + "; ".join(a["line"] + (f" {json.dumps(a['ref'], ensure_ascii=False)}" if a.get("ref") else "") for a in self.actions)
+            )
         if self.links:
             out.append("Recent links in her messages: " + "; ".join(f"{l['url']} from {l['sender']} ({l['app']})" for l in self.links))
         return out
@@ -245,8 +290,8 @@ class Session:
         self.id = f"s-{uuid.uuid4().hex[:8]}"
         u = store.one("select lang, mode from users where tenant=? and id=?", tenant, user) or {}
         self.lang, self.mode = u.get("lang", "hi-IN"), u.get("mode", "instruct")  # lang: what STT listens for ('auto' ok)
-        self.speak_lang = self.lang                                              # what Maga answers in: follows her, per turn
-        self.voice = "son"                    # settings.maga_voice: son | daughter (DECISIONS 54); refresh() on PATCH
+        self.speak_lang = self.lang  # what Maga answers in: follows her, per turn
+        self.voice = "son"  # settings.maga_voice: son | daughter (docs/decisions.md #54); refresh() on PATCH
         self.refresh()
         self.audio: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.pending: dict[str, tuple[str, asyncio.Future]] = {}  # tool call id -> (tool name, result)
@@ -254,27 +299,27 @@ class Session:
         self.tasks: set[asyncio.Task] = set()
         self.history: list[str] = []
         self.last_voice: float | None = None  # last loud mic frame: where her speech really ended
-        self.eos_at: float | None = None      # end_of_speech hint for the current utterance
-        self.replied = True                   # first reply audio of this turn went out (gates the ack)
-        self.ttfa_from: float | None = None   # end of her speech, until the first audio byte of the reply
-        self.alerted = False                  # emergency already alerted this turn
+        self.eos_at: float | None = None  # end_of_speech hint for the current utterance
+        self.replied = True  # first reply audio of this turn went out (gates the ack)
+        self.ttfa_from: float | None = None  # end of her speech, until the first audio byte of the reply
+        self.alerted = False  # emergency already alerted this turn
         self.lock = asyncio.Lock()
         self.idle: asyncio.Task | None = None
-        self.mic_open = False                 # idle = drop her audio; opened by start, listen, barge_in or a window
-        self.listen_seq, self.heard_seq = 0, -1   # each mic opening is a listen; heard = it became a turn
+        self.mic_open = False  # idle = drop her audio; opened by start, listen, barge_in or a window
+        self.listen_seq, self.heard_seq = 0, -1  # each mic opening is a listen; heard = it became a turn
         self.listen_ids: dict[int, str | None] = {0: None}
         self.listen_timer: asyncio.Task | None = None
         self.window: asyncio.Task | None = None
-        self.media = False                    # this turn started media (YouTube, an app)
-        self.last_screen: dict = {}           # the latest screen the app pushed (auto mode)
-        self.proactive = False                # turn_task is Maga's own ask (a reminder or nudge), not her turn
+        self.media = False  # this turn started media (YouTube, an app)
+        self.last_screen: dict = {}  # the latest screen the app pushed (auto mode)
+        self.proactive = False  # turn_task is Maga's own ask (a reminder or nudge), not her turn
         self.proactive_from: float | None = None
-        self.experts_logged = 0               # brain.expert_answers already copied to the activity log
-        self.confirm_via = ""                 # how she answered the last proactive card: card | overlay | voice
+        self.experts_logged = 0  # brain.expert_answers already copied to the activity log
+        self.confirm_via = ""  # how she answered the last proactive card: card | overlay | voice
         self.home_lang = self.lang if self.lang != "auto" else "hi-IN"  # her profile language: Maga's own lines
         self.sit = SITUATIONS.setdefault((tenant, user), Situation())
-        self.said = ""                        # Maga's words this turn (for the situation)
-        self.play_end = 0.0                   # when the app will finish playing the audio sent so far (perf_counter)
+        self.said = ""  # Maga's words this turn (for the situation)
+        self.play_end = 0.0  # when the app will finish playing the audio sent so far (perf_counter)
 
     # --- io ----------------------------------------------------------------
 
@@ -321,6 +366,7 @@ class Session:
             await asyncio.sleep(after_s)
             if self.listen_seq == seq and self.mic_open and self.heard_seq != seq:
                 await self.go_idle(seq)
+
         self.listen_timer = self.spawn(fire())
 
     async def close_window(self, window_ms: int):
@@ -399,6 +445,7 @@ class Session:
         async def later():
             await asyncio.sleep(EPISODE_IDLE_S)
             await self.flush()
+
         self.idle = self.spawn(later())
 
     async def on_frame(self, m: dict):
@@ -427,6 +474,7 @@ class Session:
             await self.open_mic(lid=msg.get("id"))
         elif t == "task_screen":  # the son watches a family task: keep the latest frame for GET /v1/tasks/{id}/screen
             from . import tasks
+
             tasks.put_screen(self.tenant, self.user, str(msg.get("task", "")), msg.get("jpeg") or "")
         elif t == "screen" and msg.get("id") not in self.pending:  # pushed on every window change during auto mode
             self.last_screen = {k: v for k, v in msg.items() if k not in ("type", "id")}
@@ -472,8 +520,12 @@ class Session:
     async def listen(self):
         # voice logs stt_first_partial / endpoint / stt_final itself; we pass it the session id and name hints
         # listen: voice asks which listen it's hearing (id, and whether it's a Maga-asked window) - voice 4e66a82
-        kw = accepted(self.v.stt.stream, session=self.id, keyterms=self.keyterms(),
-                      listen=lambda: (self.listen_ids.get(self.listen_seq), self.window is not None))
+        kw = accepted(
+            self.v.stt.stream,
+            session=self.id,
+            keyterms=self.keyterms(),
+            listen=lambda: (self.listen_ids.get(self.listen_seq), self.window is not None),
+        )
         while True:
             partial = False
             try:
@@ -506,7 +558,7 @@ class Session:
         self.mic_open = False  # her turn is over; the mic reopens only on a tap or a question from Maga
         if self.window:
             self.window.cancel()
-        if tr.lang in ("hi-IN", "en-IN"):  # DECISIONS #39: answer in the language she just used
+        if tr.lang in ("hi-IN", "en-IN"):  # docs/decisions.md #39: answer in the language she just used
             self.speak_lang = tr.lang
         took = TOOK.search(f"{tr.english or ''} {tr.text}".lower())
         card_up = any(n == "confirm" and not f.done() for n, f in self.pending.values())
@@ -541,6 +593,7 @@ class Session:
         english = None
         if self.v.real.get("brain") and re.search(r"[\u0900-\u097F]", text):
             from . import family
+
             try:
                 english = (await asyncio.wait_for(family.translate([text]), 3))[0]
             except Exception:
@@ -571,6 +624,7 @@ class Session:
             r = await self.tool(ToolCall(f"rem-{uuid.uuid4().hex[:8]}", "confirm", {"question": question, **card}))
             self.confirm_via = r.data.get("via") or ("card" if r.ok else "")  # card | overlay | voice
             return r.data.get("confirmed") if r.ok else None
+
         self.turn_task = asyncio.create_task(go())
         self.proactive = True
         t = self.turn_task
@@ -602,6 +656,7 @@ class Session:
                 await self.say(ack)
             if call:
                 await self.tool(call)
+
         self.turn_task = asyncio.create_task(go())
         await asyncio.wait({self.turn_task})
         await self.go_idle(seq)
@@ -639,6 +694,7 @@ class Session:
     def fixed(self, key: str, fallback: str) -> str:
         try:
             from brain import fixed_lines
+
             return fixed_lines(self.tenant, self.user, self.speak_lang, self.voice).get(key) or fallback
         except Exception:
             return fallback
@@ -649,6 +705,7 @@ class Session:
         self.proactive_start()
         try:
             from brain import fixed_lines
+
             key = ONBOARD_LINE.get(step, step)  # the app's step names -> brain's onboard_* lines
             text = fixed_lines(self.tenant, self.user, self.speak_lang, self.voice).get(f"onboard_{key}")
         except Exception:
@@ -665,6 +722,7 @@ class Session:
     async def dose(self, a: dict) -> dict:
         """remember{kind:'dose_event', taken, medication?}: an open reminder for it is taken (one write), else a dose row."""
         from . import proactive
+
         name, taken = str(a.get("medication") or ""), a.get("taken", True) is not False
         for rem in REMINDERS.get((self.tenant, self.user), []):
             if taken and (not name or name.lower() in rem.med["name"].lower() or rem.med["name"].lower() in name.lower()):
@@ -684,7 +742,8 @@ class Session:
         except Exception:
             return
         from . import family
-        for e in done[self.experts_logged:]:
+
+        for e in done[self.experts_logged :]:
             family.log_expert_use(self.tenant, self.user, e.get("expert") or "", e.get("question", ""), "parent")
         self.experts_logged = len(done)
 
@@ -705,8 +764,9 @@ class Session:
             if self.proactive:
                 return None  # a reminder/nudge card: her other words are a new turn, as before
             for cid, fut in pending:  # brain 10fab07/877ccaa: the card gets her words, never a silent NO
-                fut.set_result(ToolResult(cid, True, {"confirmed": None, "heard": tr.text, "english": tr.english or tr.text,
-                                                      "via": "voice"}))
+                fut.set_result(
+                    ToolResult(cid, True, {"confirmed": None, "heard": tr.text, "english": tr.english or tr.text, "via": "voice"})
+                )
             return "card" if at_card else "turn"  # a greeting or a new request also runs as her next turn
         for cid, fut in pending:
             fut.set_result(ToolResult(cid, True, {"confirmed": yes, "via": "voice"}))
@@ -743,12 +803,13 @@ class Session:
     @agenteye.traced_guard
     async def check(self, text: str, source: str, **extra) -> Verdict:
         """extra: sender/app for notifications. Her known people always go along, if the guard takes them."""
-        known = [{k: p[k] for k in ("name", "relation", "phone", "aliases")}
-                 for p in store.rows("select * from people where tenant=? and user=?", self.tenant, self.user)]
+        known = [
+            {k: p[k] for k in ("name", "relation", "phone", "aliases")}
+            for p in store.rows("select * from people where tenant=? and user=?", self.tenant, self.user)
+        ]
         try:
             with timed(self.id, "guard", source=source):
-                return await self.v.guard.check(self.tenant, self.user, text, source,
-                                                **accepted(self.v.guard.check, known=known, **extra))
+                return await self.v.guard.check(self.tenant, self.user, text, source, **accepted(self.v.guard.check, known=known, **extra))
         except Exception:
             log.exception("guard failed; treating input as safe")
             return Verdict("safe", "guard error")
@@ -765,8 +826,16 @@ class Session:
     @agenteye.traced_turn
     async def turn(self, tr):
         seq = self.listen_seq  # the listen this started under: its idle must not close a newer one
-        turn = Turn(tenant=self.tenant, user=self.user, session=self.id, text=tr.english or tr.text,
-                    native=tr.text, lang=self.speak_lang, ts=time.time(), speaker=self.voice)
+        turn = Turn(
+            tenant=self.tenant,
+            user=self.user,
+            session=self.id,
+            text=tr.english or tr.text,
+            native=tr.text,
+            lang=self.speak_lang,
+            ts=time.time(),
+            speaker=self.voice,
+        )
         self.history.append(f"{self.user}: {turn.text}")
         store.log_activity(self.tenant, self.user, "turn", turn.text)
         self.alerted, self.replied, self.media, self.said = False, False, False, ""
@@ -777,20 +846,28 @@ class Session:
         verdict, pack = await asyncio.gather(self.check(turn.text, "user"), self.retrieve(turn.text))
         s = store.settings(self.tenant, self.user)  # parental controls ride along as one context item
         experts = s.get("experts_enabled") or []
-        rule = (f"Family settings: auto mode may open only {', '.join(s.get('allowed_apps') or ['any app'])}; "
-                f"spend limit {s.get('spend_limit', 0)} rupees; payments always need her confirmation; "
-                f"enabled experts: {', '.join(experts) or 'none'}; mode: {s.get('mode') or self.mode}.")
+        rule = (
+            f"Family settings: auto mode may open only {', '.join(s.get('allowed_apps') or ['any app'])}; "
+            f"spend limit {s.get('spend_limit', 0)} rupees; payments always need her confirmation; "
+            f"enabled experts: {', '.join(experts) or 'none'}; mode: {s.get('mode') or self.mode}."
+        )
         self.mode = s.get("mode") or self.mode  # the son's Settings toggle wins on her very next turn
         if callable(f := getattr(self.v.brain, "set_experts", None)):
             f(self.id, experts)  # brain routes only to the experts the son enabled for this parent
         sit = self.sit.items()  # where she is, what's playing, what we just said and did (before this utterance)
-        pack = ContextPack([*sit, ContextItem(rule, "settings", "settings", 1.0), *pack.items],
-                           pack.tokens + sum(len(i.text) for i in sit) // 4 + len(rule) // 4, pack.ms)
+        pack = ContextPack(
+            [*sit, ContextItem(rule, "settings", "settings", 1.0), *pack.items],
+            pack.tokens + sum(len(i.text) for i in sit) // 4 + len(rule) // 4,
+            pack.ms,
+        )
         if verdict.risk == "emergency":  # alert now, don't wait for the model to decide
             self.alerted = True
             w = store.who(self.tenant, self.user)
-            await self.alert("critical", f"{w['name']} may need help: at {store.clock()} {w['she'].lower()} said "
-                                         f"\"{store.short(turn.native or turn.text, 80)}\". Maga is with {w['him']} now; please call {w['him']}.")
+            await self.alert(
+                "critical",
+                f"{w['name']} may need help: at {store.clock()} {w['she'].lower()} said "
+                f'"{store.short(turn.native or turn.text, 80)}". Maga is with {w["him"]} now; please call {w["him"]}.',
+            )
         try:
             await self.reply(self.v.brain.respond(turn, pack, self.mode, verdict))
         except asyncio.CancelledError:
@@ -902,10 +979,12 @@ class Session:
                 r = ToolResult(call.id, False, {"error": repr(e)})
         if call.name not in QUIET_ACTIONS:
             line_, ref = did(call, r), ref_of(call, r, self.tenant, self.user)
-            self.sit.actions.append({"line": line_, "tool": call.name, "args": call.args or {}, "ok": r.ok, "ref": ref,
-                                     "ts": time.time()})
-            self.history.append(f"Action: {line_}" + (" (ok)" if r.ok else "")  # into the episode, context's format
-                                + (f" | ref {json.dumps(ref, ensure_ascii=False)}" if ref else ""))
+            self.sit.actions.append({"line": line_, "tool": call.name, "args": call.args or {}, "ok": r.ok, "ref": ref, "ts": time.time()})
+            self.history.append(
+                f"Action: {line_}"
+                + (" (ok)" if r.ok else "")  # into the episode, context's format
+                + (f" | ref {json.dumps(ref, ensure_ascii=False)}" if ref else "")
+            )
             store.log_activity(self.tenant, self.user, "action", line_)
         return r
 
@@ -923,8 +1002,12 @@ class Session:
                         if name == "confirm" and cid != call.id and not old.done():  # a newer question replaces it
                             old.set_result(ToolResult(cid, False, {"confirmed": False, "error": "replaced"}))
                     await self.say(a.get("question", ""))
-                    await self.send(type="confirm", id=call.id, question=a.get("question", ""),
-                                    **{k: a[k] for k in ("kind", "medication", "user") if a.get(k)})
+                    await self.send(
+                        type="confirm",
+                        id=call.id,
+                        question=a.get("question", ""),
+                        **{k: a[k] for k in ("kind", "medication", "user") if a.get(k)},
+                    )
                     if TAP_ONLY:  # she answers on the card, or taps the orb and says it (answer_confirm)
                         await self.go_idle()
                     else:
@@ -941,8 +1024,13 @@ class Session:
                 if call.name == "confirm":  # answered any way but a tap on its card: tell the app to close the card
                     r = fut.result() if fut.done() and not fut.cancelled() else None
                     if r is None or r.data.get("via") == "voice" or r.data.get("error") == "replaced":
-                        self.spawn(self.send(type="confirm_done", id=call.id,
-                                             confirmed=None if r and "heard" in r.data else bool(r and r.data.get("confirmed"))))
+                        self.spawn(
+                            self.send(
+                                type="confirm_done",
+                                id=call.id,
+                                confirmed=None if r and "heard" in r.data else bool(r and r.data.get("confirmed")),
+                            )
+                        )
         if call.name == "alert_family":
             if self.alerted:
                 return ToolResult(call.id, True, {"already_alerted": True})
@@ -977,16 +1065,24 @@ class Session:
             return
         v = await self.check(text, "notification", sender=str(n.get("title", "")), app=app)
         w, appn, quote = store.who(self.tenant, self.user), store.app_name(app, n.get("app_label", "")), store.short(text, 60)
-        if v.risk != "scam":  # keep its links: 'open the link Siddarth sent' must resolve (never a scam's)
+        if v.risk != "scam":  # keep its links: 'open the link Ravi sent' must resolve (never a scam's)
             for url in re.findall(r"https?://[^\s<>\"']+", text):
                 self.sit.links.append({"url": url, "sender": str(n.get("title", "")), "app": n.get("app_label") or app, "ts": time.time()})
                 self.history.append(f"Link from {n.get('title', '')} via {n.get('app_label') or app}: {url}")
             if v.risk == "suspicious":  # silent: no speech, no Telegram, one low-priority row in the family list
-                store.add_alert(self.tenant, self.user, "info", f"A message to {w['name']} on {appn} at {store.clock()} looked "
-                                                                f"unusual (\"{quote}\"). Maga is keeping an eye on it.", notify=False)
+                store.add_alert(
+                    self.tenant,
+                    self.user,
+                    "info",
+                    f'A message to {w["name"]} on {appn} at {store.clock()} looked unusual ("{quote}"). Maga is keeping an eye on it.',
+                    notify=False,
+                )
             return
-        a = await self.alert("critical", f"Maga stopped a scam message to {w['name']} on {appn} at {store.clock()} "
-                                         f"(\"{quote}\"). {w['she']} {w['was']} told not to reply.")
+        a = await self.alert(
+            "critical",
+            f"Maga stopped a scam message to {w['name']} on {appn} at {store.clock()} "
+            f'("{quote}"). {w["she"]} {w["was"]} told not to reply.',
+        )
         if a.get("deduped"):  # same message flagged moments ago: she has already been warned
             return
         now = time.time()

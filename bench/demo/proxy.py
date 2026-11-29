@@ -6,6 +6,7 @@ so the log holds what Maga said, the tools she ran, the confirms and the screens
     server/.venv/bin/python bench/demo/proxy.py /path/to/frames.jsonl
     adb -s <pixel> reverse tcp:8700 tcp:8702      # undo: adb -s <pixel> reverse tcp:8700 tcp:8700
 """
+
 import asyncio
 import json
 import re
@@ -46,6 +47,7 @@ async def ws_proxy(ws: WebSocket):
             labels.update({str(n.get("id")): f"{n.get('text') or ''} {n.get('desc') or ''}".strip() for n in nodes})
 
     async with websockets.connect(f"ws://{UP}/v1/session?{ws.url.query}", max_size=None) as up:
+
         async def a2s():
             while True:
                 m = await ws.receive()
@@ -75,11 +77,23 @@ async def ws_proxy(ws: WebSocket):
                     else:
                         log("down", j)
                     a = j.get("args") or {}
-                    if j.get("type") == "tool" and j.get("name") == "ui_action" and a.get("action") in ("tap", "type") \
-                            and DANGER.search(labels.get(str(a.get("node_id")), "")):
+                    if (
+                        j.get("type") == "tool"
+                        and j.get("name") == "ui_action"
+                        and a.get("action") in ("tap", "type")
+                        and DANGER.search(labels.get(str(a.get("node_id")), ""))
+                    ):
                         log("BLOCKED", j, label=labels.get(str(a.get("node_id"))))
-                        await up.send(json.dumps({"type": "tool_result", "id": j.get("id"), "ok": False,
-                                                  "data": {"error": "blocked by the Pixel tester (Book/Confirm tap)"}}))
+                        await up.send(
+                            json.dumps(
+                                {
+                                    "type": "tool_result",
+                                    "id": j.get("id"),
+                                    "ok": False,
+                                    "data": {"error": "blocked by the Pixel tester (Book/Confirm tap)"},
+                                }
+                            )
+                        )
                         continue
                     await ws.send_text(m)
 
@@ -96,13 +110,19 @@ async def ws_proxy(ws: WebSocket):
 
 async def http_proxy(req: Request):
     async with httpx.AsyncClient(timeout=60) as c:
-        r = await c.request(req.method, f"http://{UP}{req.url.path}", params=req.query_params,
-                            content=await req.body(), headers={"content-type": req.headers.get("content-type", "")})
+        r = await c.request(
+            req.method,
+            f"http://{UP}{req.url.path}",
+            params=req.query_params,
+            content=await req.body(),
+            headers={"content-type": req.headers.get("content-type", "")},
+        )
     return Response(r.content, r.status_code, media_type=r.headers.get("content-type"))
 
 
-app = Starlette(routes=[WebSocketRoute("/v1/session", ws_proxy),
-                        Route("/{p:path}", http_proxy, methods=["GET", "POST", "PUT", "DELETE", "PATCH"])])
+app = Starlette(
+    routes=[WebSocketRoute("/v1/session", ws_proxy), Route("/{p:path}", http_proxy, methods=["GET", "POST", "PUT", "DELETE", "PATCH"])]
+)
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

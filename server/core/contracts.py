@@ -1,12 +1,14 @@
-"""Interfaces between the verticals. Owned by lead; see context/contracts.md.
+"""Interfaces between the verticals; see docs/contracts.md.
 
 Each layer is a Protocol so providers swap by config (.env), never by editing callers.
 Everything is scoped by (tenant, user): the engine is multi-tenant, Maga is one tenant.
 """
+
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import AsyncIterator, Literal, Protocol
+from typing import Literal, Protocol
 
 Mode = Literal["instruct", "auto"]
 Lang = str  # BCP-47, e.g. "hi-IN", "kn-IN", "en-IN"
@@ -16,6 +18,7 @@ Lang = str  # BCP-47, e.g. "hi-IN", "kn-IN", "en-IN"
 class Turn:
     """One user utterance after STT. `text` is the English pivot (what brain and context see);
     `native` is what she actually said (captions, logs). The reply is generated in `lang`."""
+
     tenant: str
     user: str
     session: str
@@ -28,9 +31,10 @@ class Turn:
 
 # --- voice -------------------------------------------------------------------
 
+
 @dataclass
 class Transcript:
-    text: str                 # in her language (captions)
+    text: str  # in her language (captions)
     final: bool
     lang: Lang
     english: str | None = None  # English pivot; set on finals (Sarvam speech-to-English)
@@ -50,11 +54,12 @@ class TTS(Protocol):
 
 # --- context -----------------------------------------------------------------
 
+
 @dataclass
 class ContextItem:
     text: str
-    kind: str          # "person" | "routine" | "preference" | "episode" | "fact" | ...
-    source: str        # id of the node/edge/chunk it came from
+    kind: str  # "person" | "routine" | "preference" | "episode" | "fact" | ...
+    source: str  # id of the node/edge/chunk it came from
     score: float
 
 
@@ -83,7 +88,7 @@ Source = Literal["user", "notification", "screen"]
 class Verdict:
     risk: Risk
     reason: str = ""
-    confidence: float = 1.0   # guard's confidence in `risk`; unsure scams are downgraded to silent 'suspicious'
+    confidence: float = 1.0  # guard's confidence in `risk`; unsure scams are downgraded to silent 'suspicious'
 
 
 class Guard(Protocol):
@@ -94,10 +99,11 @@ class Guard(Protocol):
 
 # --- brain -------------------------------------------------------------------
 
+
 @dataclass
 class ToolCall:
     id: str
-    name: str          # see the tool table in context/contracts.md
+    name: str  # see the tool table in docs/contracts.md
     args: dict
 
 

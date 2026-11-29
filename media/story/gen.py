@@ -1,11 +1,12 @@
 """Every sound the story needs from ElevenLabs, cached so a re-run spends no credits:
-  narration  Hank reads the whole script in ONE take (consistent tone), cut into lines by the returned character timings
-  dialogue   Amma (Kahani) and Maga (Manav) as text-to-dialogue conversations, cut per line by its voice segments
-  music      one composed track, section by section to the picture (composition plan); `music 2` makes a second take
-  sfx        produced accents and ambience beds
-  captions   vox/lines.js: each line's text, translation and word times (for the one caption bar in story.html)
-    ../../server/.venv/bin/python -I gen.py [narration|dialogue|music|sfx|captions ...]   -> vox/<name>.wav, music*.wav, sfx/<name>.wav (48 kHz)
+narration  Hank reads the whole script in ONE take (consistent tone), cut into lines by the returned character timings
+dialogue   Amma (Kahani) and Maga (Manav) as text-to-dialogue conversations, cut per line by its voice segments
+music      one composed track, section by section to the picture (composition plan); `music 2` makes a second take
+sfx        produced accents and ambience beds
+captions   vox/lines.js: each line's text, translation and word times (for the one caption bar in story.html)
+  ../../server/.venv/bin/python -I gen.py [narration|dialogue|music|sfx|captions ...]   -> vox/<name>.wav, music*.wav, sfx/<name>.wav (48 kHz)
 """
+
 import base64
 import hashlib
 import json
@@ -22,7 +23,12 @@ HERE = Path(__file__).parent
 ENV = dict(l.split("=", 1) for l in (HERE.parents[1] / ".env").read_text().splitlines() if "=" in l and not l.startswith("#"))
 KEY = ENV["ELEVENLABS_API_KEY"].strip().strip('"')
 CACHE = HERE / "cache"
-HANK, KAHANI, MANAV, SON = "6F5Zhi321D3Oq7v1oNT4", "ZthnDvLLxYzM9qeFVSJe", "6MoEUz34rbRrmmyxgRm4", "alWugLlPyj1LlYQixkjj"  # SON: Hemang (v4)
+HANK, KAHANI, MANAV, SON = (
+    "6F5Zhi321D3Oq7v1oNT4",
+    "ZthnDvLLxYzM9qeFVSJe",
+    "6MoEUz34rbRrmmyxgRm4",
+    "alWugLlPyj1LlYQixkjj",
+)  # SON: Hemang (v4)
 
 NARRATION = [  # v4: one take, a punchy trailer read; blank lines between give natural pauses
     ("n_rewind", "How did her phone learn to say that?"),
@@ -83,7 +89,10 @@ EN = {  # what the caption bar shows under her Hindi
     "a_call": "oh beta, today i went to the temple on my own... and i chased off a fraudster too!",
     "s_laugh": "wow, maa!",
 }
-SHOWN = {"m_ride": "माँ, मंदिर के लिए ऑटो, लगभग ₹93। बुक कर दूँ?", "n_maga": "Maga is that someone."}  # caption text where it reads better than the spoken text
+SHOWN = {
+    "m_ride": "माँ, मंदिर के लिए ऑटो, लगभग ₹93। बुक कर दूँ?",
+    "n_maga": "Maga is that someone.",
+}  # caption text where it reads better than the spoken text
 MUSIC = json.loads((HERE / "music-plan.json").read_text()) if (HERE / "music-plan.json").exists() else None
 SFX = {  # name: (prompt, seconds)
     "boom": ("Deep cinematic boom impact with a sub-bass drop, trailer hit, clean", 2.5),
@@ -105,7 +114,10 @@ SFX = {  # name: (prompt, seconds)
     "swell": ("Reverse cymbal swell rising into a hit, cinematic, ends abruptly with no impact", 2.0),
     "stopwatch": ("Digital stopwatch running with fast soft ticks, then one crisp click as it stops", 1.5),
     "zoom": ("Deep airy cinematic whoosh as the camera flies forward through a window, fast, smooth", 1.2),
-    "dawn": ("Early morning inside an Indian home, birds chirping outside the window, very distant temple bell, calm room tone, no music", 6.0),
+    "dawn": (
+        "Early morning inside an Indian home, birds chirping outside the window, very distant temple bell, calm room tone, no music",
+        6.0,
+    ),
     "office": ("Quiet modern office, soft keyboard typing, air conditioning hum, faint distant chatter, no music", 5.0),
     "street": ("Indian city street at sunset heard from inside a home, distant auto rickshaw horns, soft traffic hum, no music", 6.0),
     "data": ("Soft futuristic data hum, gentle computer processing shimmer, subtle and calm, no music", 5.0),
@@ -131,7 +143,9 @@ def call(path, body, binary=True, tag=""):
     CACHE.mkdir(exist_ok=True)
     f = CACHE / (hashlib.sha1((path + json.dumps(body, sort_keys=True) + tag).encode()).hexdigest()[:16] + (".bin" if binary else ".json"))
     if not f.exists():
-        req = urllib.request.Request("https://api.elevenlabs.io" + path, json.dumps(body).encode(), {"content-type": "application/json", "xi-api-key": KEY})
+        req = urllib.request.Request(
+            "https://api.elevenlabs.io" + path, json.dumps(body).encode(), {"content-type": "application/json", "xi-api-key": KEY}
+        )
         with urllib.request.urlopen(req, timeout=600) as r:
             f.write_bytes(r.read())
         print("  generated", path.split("?")[0], f.stat().st_size, "bytes")
@@ -141,17 +155,29 @@ def call(path, body, binary=True, tag=""):
 def to_wav(src_bytes, out, start=None, end=None, mono=True):
     """Decode (and optionally cut) to 48 kHz wav; cuts get 15 ms fades so they never click."""
     out.parent.mkdir(exist_ok=True)
-    af = (f"atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.015,afade=t=out:st={max(0, end - start - 0.04):.3f}:d=0.04"
-          if start is not None else "anull")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "pipe:0", "-af", af, "-ar", "48000", *(["-ac", "1"] if mono else ["-ac", "2"]), str(out)],
-                   input=src_bytes, check=True)
+    af = (
+        f"atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.015,afade=t=out:st={max(0, end - start - 0.04):.3f}:d=0.04"
+        if start is not None
+        else "anull"
+    )
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-i", "pipe:0", "-af", af, "-ar", "48000", *(["-ac", "1"] if mono else ["-ac", "2"]), str(out)],
+        input=src_bytes,
+        check=True,
+    )
 
 
 def narration(lines=NARRATION):
     text = "\n\n".join(t for _, t in lines)
-    r = call(f"/v1/text-to-speech/{HANK}/with-timestamps?output_format=mp3_44100_128",
-             {"text": text, "model_id": "eleven_multilingual_v2",
-              "voice_settings": {"stability": 0.42, "similarity_boost": 0.85, "style": 0.45, "use_speaker_boost": True, "speed": 1.06}}, binary=False)
+    r = call(
+        f"/v1/text-to-speech/{HANK}/with-timestamps?output_format=mp3_44100_128",
+        {
+            "text": text,
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {"stability": 0.42, "similarity_boost": 0.85, "style": 0.45, "use_speaker_boost": True, "speed": 1.06},
+        },
+        binary=False,
+    )
     audio, al = base64.b64decode(r["audio_base64"]), r["alignment"]
     starts, ends, pos = al["character_start_times_seconds"], al["character_end_times_seconds"], 0
     spans = []
@@ -171,15 +197,28 @@ def narration2():
 
 def converse(lines):
     """One text-to-dialogue take, cut per line; the segment times can be off by ~0.5 s, so each edge snaps to the nearest real silence."""
-    r = call("/v1/text-to-dialogue/with-timestamps?output_format=mp3_44100_128",
-             {"inputs": [{"text": t, "voice_id": v} for _, v, t in lines], "model_id": "eleven_v3"}, binary=False)
+    r = call(
+        "/v1/text-to-dialogue/with-timestamps?output_format=mp3_44100_128",
+        {"inputs": [{"text": t, "voice_id": v} for _, v, t in lines], "model_id": "eleven_v3"},
+        binary=False,
+    )
     audio = base64.b64decode(r["audio_base64"])
     by = {}
     for s in r["voice_segments"]:  # a line may come back as several segments: take its whole span
         a, b = by.get(s["dialogue_input_index"], (1e9, 0))
         by[s["dialogue_input_index"]] = (min(a, s["start_time_seconds"]), max(b, s["end_time_seconds"]))
-    x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "48000", "-"],
-                                     input=audio, capture_output=True, check=True).stdout, "<i2") / 32768
+    x = (
+        np.frombuffer(
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "48000", "-"],
+                input=audio,
+                capture_output=True,
+                check=True,
+            ).stdout,
+            "<i2",
+        )
+        / 32768
+    )
     hop = 480
     quiet = 20 * np.log10(np.sqrt(np.mean(x[: len(x) // hop * hop].reshape(-1, hop) ** 2, axis=1)) + 1e-9) < -45
     runs, j = [], 0
@@ -210,16 +249,30 @@ def dialogue():
 def music(take="1", name="music"):
     """music-plan.json -> music[N].wav (the tension cue: take B1), music-plan-theme.json -> music-theme[N].wav (the main theme, from the drop)"""
     plan = json.loads((HERE / f"{name}-plan.json".replace("music-music", "music")).read_text()) if name != "music" else MUSIC
-    audio = call("/v1/music?output_format=mp3_44100_128", {"composition_plan": plan, "respect_sections_durations": True}, tag="" if take == "1" else f"take{take}")
+    audio = call(
+        "/v1/music?output_format=mp3_44100_128",
+        {"composition_plan": plan, "respect_sections_durations": True},
+        tag="" if take == "1" else f"take{take}",
+    )
     out = HERE / f"{name}{'' if take == '1' else take}.wav"
     to_wav(audio, out, mono=False)
-    print("music:", out.name, subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.strip(), "s")
+    print(
+        "music:",
+        out.name,
+        subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)], capture_output=True, text=True
+        ).stdout.strip(),
+        "s",
+    )
 
 
 def sfx():
     for name, (prompt, secs) in SFX.items():
-        to_wav(call("/v1/sound-generation?output_format=mp3_44100_128", {"text": prompt, "duration_seconds": secs, "prompt_influence": 0.5}),
-               HERE / "sfx" / f"{name}.wav", mono=False)
+        to_wav(
+            call("/v1/sound-generation?output_format=mp3_44100_128", {"text": prompt, "duration_seconds": secs, "prompt_influence": 0.5}),
+            HERE / "sfx" / f"{name}.wav",
+            mono=False,
+        )
     print("sfx:", ", ".join(SFX))
 
 
@@ -239,8 +292,13 @@ def captions():
         shown = SHOWN.get(name, re.sub(r"\[[^\]]*\]\s*", "", text[name]))
         words = shown.split()
         cum = np.cumsum([0] + [len(wd) + 1 for wd in words])
-        out[name] = {"d": round(len(x) / 48000, 3), "a": round(a, 3), "b": round(b, 3), "en": EN.get(name, ""),
-                     "words": [[wd, round(a + (b - a) * cum[i] / cum[-1], 3)] for i, wd in enumerate(words)]}
+        out[name] = {
+            "d": round(len(x) / 48000, 3),
+            "a": round(a, 3),
+            "b": round(b, 3),
+            "en": EN.get(name, ""),
+            "words": [[wd, round(a + (b - a) * cum[i] / cum[-1], 3)] for i, wd in enumerate(words)],
+        }
     (HERE / "vox" / "lines.js").write_text("window.LINES = " + json.dumps(out, ensure_ascii=False, indent=0) + ";\n")
     print("captions:", ", ".join(f"{n} {v['d']:.2f}s" for n, v in out.items()))
 

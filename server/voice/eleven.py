@@ -1,15 +1,16 @@
-"""ElevenLabs as a live TTS provider (TTS_PROVIDER=elevenlabs; DECISIONS 39).
+"""ElevenLabs as a live TTS provider (TTS_PROVIDER=elevenlabs; docs/decisions.md #39).
 
 Streams raw 16 kHz s16le (`output_format=pcm_16000`) clause by clause through the shared ClauseTTS (cache,
 normalize_for_tts, per-clause failover to Sarvam, barge-in closes the HTTP stream).
 Switch: TTS_PROVIDER=elevenlabs (or sarvam). tts.stream(..., voice='son'|'daughter') speaks with
-ELEVENLABS_VOICE_SON (default george) or ELEVENLABS_VOICE_DAUGHTER (default alice) (DECISIONS 54); each is a preset
+ELEVENLABS_VOICE_SON (default george) or ELEVENLABS_VOICE_DAUGHTER (default alice) (docs/decisions.md #54); each is a preset
 name (george, eric, alice, sarah, raju, amit_gupta: voice + model + settings) or a raw voice id. Single knobs that
 override every voice: ELEVENLABS_MODEL, ELEVENLABS_STABILITY, ELEVENLABS_SIMILARITY, ELEVENLABS_SPEED.
 Keys: ELEVENLABS_API_KEYS (comma-separated) and/or ELEVENLABS_API_KEY. A key that answers 401/402 or a quota error is
 dead for the rest of the process; a 429 rests it for 60 s; the clause moves to the next key, and when every key is
 gone Sarvam speaks (ClauseTTS fallback), so she never hears silence. Keys are never logged, only their position.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +19,8 @@ import logging
 import os
 import re
 import time
+from collections.abc import AsyncIterator
 from contextlib import aclosing
-from typing import AsyncIterator
 
 import httpx
 
@@ -28,7 +29,7 @@ from core.latency import mark
 from .common import DEFAULT_TONE, ClauseTTS, NoCache
 
 GEORGE, ALICE = "JBFqnCBsd6RMkjVDRZzb", "Xb7hH8MSUJpSbSDYk0k2"
-# Round 6 shortlist (context/research/voice-lab.md): tuned by side-by-side judging; ELEVENLABS_VOICE_ID=<name> picks one
+# Round 6 shortlist (docs/research/voice-lab.md): tuned by side-by-side judging; ELEVENLABS_VOICE_ID=<name> picks one
 PRESETS = {
     # Sid's pick (son/daughter) now speaks on eleven_v3 with situational audio tags; FLASH below is the fallback
     "george": {"voice": GEORGE, "model": "eleven_v3", "stability": 0.5, "similarity_boost": 0.9},
@@ -37,11 +38,25 @@ PRESETS = {
     "sarah": {"voice": "EXAVITQu4vr4xnSDxMaL", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
 }
 # Indian library voices (need a paid plan); `python -m voice.lab el-indian` tunes them and prints the winning env
-PRESETS.update({
-    # tuned by `voice.lab el-indian` (side by side): multilingual_v2 won for both; TTFA p50 ~428 ms from our server
-    "amit_gupta": {"voice": "Sxk6njaoa7XLsAFT7WcN", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
-    "raju": {"voice": "zT03pEAEi0VHKciJODfn", "model": "eleven_multilingual_v2", "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9},
-})
+PRESETS.update(
+    {
+        # tuned by `voice.lab el-indian` (side by side): multilingual_v2 won for both; TTFA p50 ~428 ms from our server
+        "amit_gupta": {
+            "voice": "Sxk6njaoa7XLsAFT7WcN",
+            "model": "eleven_multilingual_v2",
+            "stability": 0.7,
+            "similarity_boost": 0.75,
+            "speed": 0.9,
+        },
+        "raju": {
+            "voice": "zT03pEAEi0VHKciJODfn",
+            "model": "eleven_multilingual_v2",
+            "stability": 0.7,
+            "similarity_boost": 0.75,
+            "speed": 0.9,
+        },
+    }
+)
 LANG_CODE_MODELS = {"eleven_flash_v2_5", "eleven_turbo_v2_5"}  # models that take language_code (forces Hindi)
 V3, FLASH = "eleven_v3", "eleven_flash_v2_5"
 # flash settings per voice (round 6 tuning), used when v3 errors or is slow, or when ELEVENLABS_MODEL forces flash
@@ -83,7 +98,7 @@ class ElevenTTS(ClauseTTS):
         self.keys = api_keys()
         if not self.keys:
             raise RuntimeError("TTS_PROVIDER=elevenlabs needs ELEVENLABS_API_KEYS or ELEVENLABS_API_KEY")
-        self.resting: dict[int, float] = {}   # key index -> usable again at (monotonic); inf = dead
+        self.resting: dict[int, float] = {}  # key index -> usable again at (monotonic); inf = dead
         # ELEVENLABS_VOICE_ID (round 6) still names the son voice if ELEVENLABS_VOICE_SON isn't set
         self.son = os.environ.get("ELEVENLABS_VOICE_SON") or os.environ.get("ELEVENLABS_VOICE_ID") or "george"
         self.daughter = os.environ.get("ELEVENLABS_VOICE_DAUGHTER") or "alice"
@@ -91,6 +106,7 @@ class ElevenTTS(ClauseTTS):
         self.model = self._cfg(self.son)[0]
         if os.environ.get("TTS_FALLBACK", "sarvam") != "none":  # a failed clause is spoken by Sarvam instead
             from .sarvam import SarvamTTS
+
             self.fallback = SarvamTTS()
 
     def resolve(self, voice: str | None) -> str:
@@ -106,19 +122,20 @@ class ElevenTTS(ClauseTTS):
     def _cfg(self, voice: str, model: str | None = None) -> tuple[str, str, dict]:
         """(model, voice id, voice_settings) for a resolved voice. ELEVENLABS_MODEL forces the model (eleven_v3 or
         eleven_flash_v2_5); ELEVENLABS_STABILITY/_SIMILARITY/_SPEED override the flash knobs."""
-        p = PRESETS.get(voice.lower(), {"voice": voice, "model": FLASH, "stability": 0.7, "similarity_boost": 0.75,
-                                        "speed": 0.9})
+        p = PRESETS.get(voice.lower(), {"voice": voice, "model": FLASH, "stability": 0.7, "similarity_boost": 0.75, "speed": 0.9})
         model = model or os.environ.get("ELEVENLABS_MODEL") or p["model"]
         if model.startswith("eleven_v3"):  # v3: stability 0.5 ('Natural') + similarity, and never `speed`
             return model, p["voice"], {"stability": 0.5, "similarity_boost": 0.9}
-        st, sim, sp = FLASH_SETTINGS.get(voice.lower(), (p.get("stability", 0.7), p.get("similarity_boost", 0.75),
-                                                         p.get("speed", 0.9)))
+        st, sim, sp = FLASH_SETTINGS.get(voice.lower(), (p.get("stability", 0.7), p.get("similarity_boost", 0.75), p.get("speed", 0.9)))
         if p["model"] != V3 and voice.lower() not in FLASH_SETTINGS:
             st, sim, sp = p["stability"], p["similarity_boost"], p.get("speed", 0.9)
-        settings = {"stability": float(os.environ.get("ELEVENLABS_STABILITY", st)),
-                    "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", sim)),
-                    "style": 0.0, "use_speaker_boost": True,
-                    "speed": float(os.environ.get("ELEVENLABS_SPEED", sp))}  # ~0.9 for elders
+        settings = {
+            "stability": float(os.environ.get("ELEVENLABS_STABILITY", st)),
+            "similarity_boost": float(os.environ.get("ELEVENLABS_SIMILARITY", sim)),
+            "style": 0.0,
+            "use_speaker_boost": True,
+            "speed": float(os.environ.get("ELEVENLABS_SPEED", sp)),
+        }  # ~0.9 for elders
         return model, p["voice"], settings
 
     def cache_key(self, voice: str) -> str:
@@ -143,7 +160,7 @@ class ElevenTTS(ClauseTTS):
             first = await asyncio.wait_for(anext(gen), V3_FIRST_BYTE_S)
         except (KeyDead, StopAsyncIteration):
             raise
-        except Exception as e:      # an error or a slow first byte (TimeoutError): flash speaks this clause
+        except Exception as e:  # an error or a slow first byte (TimeoutError): flash speaks this clause
             await gen.aclose()
             why = "slow" if isinstance(e, TimeoutError) else f"{type(e).__name__}: {e}"[-120:]
             log.warning("eleven_v3 %s after %.0f ms; flash speaks this clause", why, (time.perf_counter() - t0) * 1000)
@@ -164,17 +181,25 @@ class ElevenTTS(ClauseTTS):
             if self.resting.get(i, 0) > time.monotonic():
                 continue
             carry = b""
-            async with self.http.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream",
-                                        params={"output_format": "pcm_16000"}, json=body,
-                                        headers={"xi-api-key": key}) as r:
+            async with self.http.stream(
+                "POST",
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream",
+                params={"output_format": "pcm_16000"},
+                json=body,
+                headers={"xi-api-key": key},
+            ) as r:
                 if r.status_code != 200:
                     err = await r.aread()
                     why = _dead_reason(r.status_code, err)
-                    if why is None:      # a real error for this request (bad voice id, bad text): not the key's fault
+                    if why is None:  # a real error for this request (bad voice id, bad text): not the key's fault
                         raise RuntimeError(f"elevenlabs {r.status_code}: {err[:200]!r}")
                     self.resting[i] = float("inf") if why == "dead" else time.monotonic() + REST_S
-                    log.warning("elevenlabs key #%d %s (%s); trying the next key", i + 1,
-                                "is dead for this session" if why == "dead" else f"rests {REST_S} s", r.status_code)
+                    log.warning(
+                        "elevenlabs key #%d %s (%s); trying the next key",
+                        i + 1,
+                        "is dead for this session" if why == "dead" else f"rests {REST_S} s",
+                        r.status_code,
+                    )
                     continue
                 async for b in r.aiter_bytes():
                     b = carry + b
@@ -184,8 +209,7 @@ class ElevenTTS(ClauseTTS):
                 return
         raise KeyDead("no usable ElevenLabs key left")  # ClauseTTS hands the clause to Sarvam
 
-    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None,
-                   voices: tuple = ("son", "daughter")) -> None:
+    async def warm(self, lang: str = "hi-IN", phrases: list[str] | None = None, voices: tuple = ("son", "daughter")) -> None:
         await self.http.get("https://api.elevenlabs.io/v1/models", headers={"xi-api-key": self.keys[0]})  # TLS, no chars
         await super().warm(lang, phrases, voices)
         if self.fallback:  # so a failover doesn't also pay Sarvam's cold TLS (measured 1.4 s cold)

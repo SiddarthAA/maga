@@ -4,6 +4,7 @@
 
 Without a clip it sends 1 s of silence (fine for the stub STT). A WAV must be 16 kHz mono s16le.
 """
+
 import asyncio
 import json
 import sys
@@ -22,7 +23,7 @@ async def main(base: str, clip: str | None):
     async with websockets.connect(f"{base}/v1/session?tenant=maga&user=amma", max_size=None) as ws:
         await ws.send(json.dumps({"type": "start", "mode": "instruct", "lang": "hi-IN"}))
         for i in range(0, len(pcm), 640):  # 20 ms frames, real time
-            await ws.send(pcm[i:i + 640])
+            await ws.send(pcm[i : i + 640])
             await asyncio.sleep(0.02)
         await ws.send(json.dumps({"type": "end_of_speech"}))
         eos, first, audio, busy = time.perf_counter(), None, 0, False

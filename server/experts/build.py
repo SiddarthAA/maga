@@ -5,6 +5,7 @@ Each chunk is written with src `doc:<url>#c<i>` and text `[<title>] <section>: <
 carries its own citation. The chunk list is also saved to bench/experts/<name>/corpus.jsonl (gitignored;
 the eval generator reads it). user_files are not ingested here: they are personal and read at ask time.
 """
+
 from __future__ import annotations
 
 import json
@@ -14,7 +15,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
-from pathlib import Path
 
 import httpx
 
@@ -22,9 +22,12 @@ from .runtime import KB_USER, load_card, out_dir
 
 UA = {"User-Agent": "maga-experts/0.1 (hackathon research bot)"}
 CHUNK = 900  # chars, ~225 tokens
-SKIP = re.compile(r"references|external links|see also|further reading|notes|bibliography|sources|history|"
-                  r"etymology|society and culture|chemistry|synthesis|research|veterinary|names|cost|economics|"
-                  r"legal status|brand names|manufacturing|marketing|footnotes|citations", re.I)
+SKIP = re.compile(
+    r"references|external links|see also|further reading|notes|bibliography|sources|history|"
+    r"etymology|society and culture|chemistry|synthesis|research|veterinary|names|cost|economics|"
+    r"legal status|brand names|manufacturing|marketing|footnotes|citations",
+    re.I,
+)
 
 
 _WIKI = threading.Lock()  # the API answers 429 to parallel bursts, so pages go one at a time
@@ -33,8 +36,12 @@ _WIKI = threading.Lock()  # the API answers 429 to parallel bursts, so pages go 
 def wikipedia(title: str, tries: int = 4) -> tuple[str, str, str]:
     for i in range(tries):
         with _WIKI:
-            r = httpx.get("https://en.wikipedia.org/w/api.php", headers=UA, timeout=30, params=dict(
-                action="query", prop="extracts", explaintext=1, redirects=1, titles=title, format="json"))
+            r = httpx.get(
+                "https://en.wikipedia.org/w/api.php",
+                headers=UA,
+                timeout=30,
+                params=dict(action="query", prop="extracts", explaintext=1, redirects=1, titles=title, format="json"),
+            )
             if r.status_code == 200:
                 break
             time.sleep(float(r.headers.get("retry-after") or 2 * (i + 1)))
@@ -46,6 +53,7 @@ def wikipedia(title: str, tries: int = 4) -> tuple[str, str, str]:
 
 class _Text(HTMLParser):
     """Visible text of <main> (or the whole page), one block per line; headings become '== h =='."""
+
     BLOCK = {"p", "li", "div", "section", "br", "tr", "dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6"}
     DROP = {"script", "style", "nav", "header", "footer", "noscript", "svg", "form", "button", "aside"}
 
@@ -79,7 +87,7 @@ class _Text(HTMLParser):
             self.out.append(data)
 
     def text(self) -> str:
-        out = self.out[self.main[0]:self.main[1]] if len(self.main) >= 2 else self.out
+        out = self.out[self.main[0] : self.main[1]] if len(self.main) >= 2 else self.out
         return re.sub(r"[ \t\r\f\v]+", " ", "".join(out))
 
 
@@ -93,6 +101,7 @@ def web(url: str) -> tuple[str, str, str]:
 
 def youtube(vid: str) -> tuple[str, str, str]:
     from youtube_transcript_api import YouTubeTranscriptApi
+
     url = f"https://www.youtube.com/watch?v={vid}"
     try:
         title = httpx.get("https://www.youtube.com/oembed", params={"url": url, "format": "json"}, timeout=15).json()["title"]
@@ -109,8 +118,9 @@ def chunk(url: str, title: str, text: str) -> list[dict]:
     def flush():
         nonlocal buf
         if len(buf.strip()) > 80:
-            out.append({"id": f"{url}#c{len(out)}", "url": url, "title": title,
-                        "text": f"[{title}] {head + ': ' if head else ''}{buf.strip()}"})
+            out.append(
+                {"id": f"{url}#c{len(out)}", "url": url, "title": title, "text": f"[{title}] {head + ': ' if head else ''}{buf.strip()}"}
+            )
         buf = ""
 
     for para in re.split(r"\n+", text):
@@ -137,8 +147,11 @@ def fetch_all(card: dict, cap: int | None = None, on_source=None) -> list[dict]:
     """All sources in parallel. cap = max passages per source (the first ones: a page's lead and main sections).
     on_source(kind, title, n_chunks, error) after each source."""
     src = card.get("sources") or {}
-    jobs = ([(wikipedia, t) for t in src.get("wikipedia") or []] + [(web, u) for u in src.get("web") or []]
-            + [(youtube, v) for v in src.get("youtube") or []])
+    jobs = (
+        [(wikipedia, t) for t in src.get("wikipedia") or []]
+        + [(web, u) for u in src.get("web") or []]
+        + [(youtube, v) for v in src.get("youtube") or []]
+    )
 
     def run(job):
         fn, arg = job
@@ -171,6 +184,7 @@ def ingest(card_ref: str | dict, engine=None, cap: int | None = None, on_source=
     (out / "corpus.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in chunks))
 
     from context import make_engine
+
     engine = engine or make_engine()
     # fresh namespace each build. ponytail: a running backend keeps the old file open; restart it after a rebuild
     with engine.lock:
@@ -183,5 +197,3 @@ def ingest(card_ref: str | dict, engine=None, cap: int | None = None, on_source=
         engine.write_sync(tenant, KB_USER, c["text"], "doc", {"id": c["id"]})  # src = doc:<url>#c<i>
     print(f"wrote {len(chunks)} chunks to {engine.root / tenant / (KB_USER + '.db')}", file=sys.stderr)
     return chunks
-
-

@@ -11,8 +11,11 @@ def test_brief_rules_llm_cache_and_fallback(client, monkeypatch):
 
     async def fake(name, today, pronouns=""):
         calls.append((name, today, pronouns))
-        return {"brief": "Calm morning: news at today at 7:05 AM, her BP tablet at 8, and a fake KYC SMS that Maga stopped.",
-                "nudges": [{"text": "an LLM nudge", "why": "ignored now"}]}
+        return {
+            "brief": "Calm morning: news at today at 7:05 AM, her BP tablet at 8, and a fake KYC SMS that Maga stopped.",
+            "nudges": [{"text": "an LLM nudge", "why": "ignored now"}],
+        }
+
     monkeypatch.setattr(family, "llm_brief", fake)
     monkeypatch.setitem(client.app.state.v.real, "brain", True)
     store.insert("doses", tenant="maga", user="amma", medication="Amlodipine", status="taken", slot="morning", ts=time.time())
@@ -30,7 +33,9 @@ def test_brief_rules_llm_cache_and_fallback(client, monkeypatch):
 
     async def slow(name, today, pronouns=""):
         import asyncio
+
         await asyncio.sleep(10)
+
     monkeypatch.setattr(family, "llm_brief", slow)
     monkeypatch.setattr(family, "LLM_TIMEOUT_S", 0.1)
     store.insert("doses", tenant="maga", user="amma", medication="Metformin", status="missed", slot="night", ts=time.time())
@@ -65,6 +70,7 @@ def test_translate_batches_and_caches(client, monkeypatch):
     async def fake(texts):
         batches.append(list(texts))
         return [EN[t] for t in texts]
+
     monkeypatch.setattr(family, "llm_translate", fake)
     texts = ["रवि को फ़ोन लगाओ", "Call Ravi", "भजन लगा दो", "रवि को फ़ोन लगाओ", "bhajan laga do"]
     r = client.post("/v1/translate", json={"texts": texts, "to": "en"}).json()["texts"]
@@ -79,6 +85,7 @@ def test_translate_batches_and_caches(client, monkeypatch):
 def test_translate_never_caches_a_non_english_answer(client, monkeypatch):
     async def echo(texts):
         return list(texts)  # the model echoed the Hindi
+
     monkeypatch.setattr(family, "llm_translate", echo)
     assert client.post("/v1/translate", json={"texts": ["रवि को फ़ोन लगाओ"]}).json()["texts"] == ["रवि को फ़ोन लगाओ"]
     assert store.one("select en from translations where src=?", "रवि को फ़ोन लगाओ") is None
@@ -86,6 +93,7 @@ def test_translate_never_caches_a_non_english_answer(client, monkeypatch):
 
 def test_brief_days_are_human():
     import datetime as dt
+
     now = dt.datetime.now(family.TZ)
     yday = (now - dt.timedelta(days=1)).replace(hour=11, minute=40).timestamp()
     old = (now - dt.timedelta(days=3)).replace(hour=8, minute=0).timestamp()

@@ -9,6 +9,7 @@
 Accents (from the picture's cues): an opening swell, an airy whoosh into the orb and under the pull back, a shimmer as maga
 appears, a warm chime when the ride is booked, a softer one when her family sees it, and a low soft hit on the end card.
 """
+
 import json
 import sys
 import wave
@@ -36,9 +37,9 @@ def place(sig, t0, gain=1.0, pan=0.0, rev=0.0):
     a, b = max(0, -i0), min(sig.shape[1], N - i0)
     if b <= a:
         return
-    dry[:, i0 + a:i0 + b] += gain * sig[:, a:b]
+    dry[:, i0 + a : i0 + b] += gain * sig[:, a:b]
     if rev:
-        wet[:, i0 + a:i0 + b] += gain * rev * sig[:, a:b]
+        wet[:, i0 + a : i0 + b] += gain * rev * sig[:, a:b]
 
 
 def fftfilter(x, gain):
@@ -56,12 +57,12 @@ def sweep(x, f0, f1, width=1.2):
     freqs = np.fft.rfftfreq(size, 1 / RATE)
     for i in range(0, len(x), hop):
         seg = np.zeros(size)
-        chunk = x[i:i + size]
-        seg[:len(chunk)] = chunk
+        chunk = x[i : i + size]
+        seg[: len(chunk)] = chunk
         c = f0 * (f1 / f0) ** min(1.0, i / max(1, len(x)))
         g = np.exp(-0.5 * (np.log2(np.maximum(freqs, 1) / c) / width) ** 2)
-        out_[i:i + size] += np.fft.irfft(np.fft.rfft(seg * win) * g, size) * win
-    return out_[:len(x)] / 1.5
+        out_[i : i + size] += np.fft.irfft(np.fft.rfft(seg * win) * g, size) * win
+    return out_[: len(x)] / 1.5
 
 
 def piano(m, dur, vel):
@@ -75,9 +76,11 @@ def piano(m, dur, vel):
         fk = f * k * np.sqrt(1 + 0.00035 * k * k)
         if fk > 9000:
             break
-        amp = vel ** (0.5 + 0.18 * k) / k ** 1.25
+        amp = vel ** (0.5 + 0.18 * k) / k**1.25
         for cents in (-0.35, 0.35):
-            s += amp * np.sin(2 * np.pi * fk * 2 ** (cents / 1200) * t + rng.uniform(0, 2 * np.pi)) * np.exp(-t * (1 + 0.5 * (k - 1)) / tau0)
+            s += (
+                amp * np.sin(2 * np.pi * fk * 2 ** (cents / 1200) * t + rng.uniform(0, 2 * np.pi)) * np.exp(-t * (1 + 0.5 * (k - 1)) / tau0)
+            )
     s *= 0.62 + 0.38 * np.exp(-t / 0.18)
     h = int(0.015 * RATE)
     s[:h] += 0.12 * vel * fftfilter(rng.uniform(-1, 1, h), lambda fr: 1 / (1 + (fr / 1800) ** 2)) * np.exp(-np.arange(h) / RATE / 0.004)
@@ -100,7 +103,7 @@ def pad(notes, dur, attack=1.1, release=1.6):
                 for h in range(1, 16):
                     if f * h > 2200:
                         break
-                    st[ch] += np.sin(2 * np.pi * f * h * t + ph * h) / h ** 1.7
+                    st[ch] += np.sin(2 * np.pi * f * h * t + ph * h) / h**1.7
     env = np.minimum(1, t / attack) ** 2
     g = int(dur * RATE)
     env[g:] *= np.linspace(1, 0, n - g) ** 2
@@ -128,17 +131,17 @@ VOICE = {"Bm": [59, 62, 66], "G": [55, 59, 62], "A": [57, 61, 64], "D": [62, 66,
 ROOT = {"Bm": 47, "G": 43, "A": 45, "D": 50}
 THIRD = {"Bm": 62, "G": 59, "A": 61, "D": 66}
 MELODY = [
-    [(0.5, 71, 1.5), (2, 74, 1), (3, 78, 1)],                 # 1 Bm  amma doesn't use apps
-    [(0, 79, 2), (2, 78, 1), (3, 74, 1)],                     # 2 G   the apps fade
-    [(0, 76, 1), (1, 74, 1), (2, 73, 1.5), (3.5, 76, 0.5)],   # 3 A   she talks; into the orb
-    [(0, 78, 1.5), (1.5, 76, 0.5), (2, 74, 1), (3, 81, 1)],   # 4 D   inside maga: the motif
-    [(0, 76, 1.5), (1.5, 74, 0.5), (2, 73, 1), (3, 69, 1)],   # 5 A   it remembers
-    [(0, 74, 1.5), (1.5, 73, 0.5), (2, 71, 1), (3, 78, 1)],   # 6 Bm  an expert plans
-    [(0, 79, 1.5), (1.5, 78, 0.5), (2, 76, 2)],               # 7 G   her yes (held)
-    [(0, 78, 1), (1, 81, 1), (2, 86, 2)],                     # 8 D   her family sees it
-    [(0, 83, 1.5), (1.5, 81, 0.5), (2, 79, 1), (3, 78, 1)],   # 9 G   the pull back
-    [(0, 76, 1.5), (1.5, 78, 0.5), (2, 79, 1), (3, 81, 1)],   # 10 A  the numbers
-    [(0, 86, 4.5), (0, 78, 4.5), (2, 81, 2.5)],               # 11 D  the end card
+    [(0.5, 71, 1.5), (2, 74, 1), (3, 78, 1)],  # 1 Bm  amma doesn't use apps
+    [(0, 79, 2), (2, 78, 1), (3, 74, 1)],  # 2 G   the apps fade
+    [(0, 76, 1), (1, 74, 1), (2, 73, 1.5), (3.5, 76, 0.5)],  # 3 A   she talks; into the orb
+    [(0, 78, 1.5), (1.5, 76, 0.5), (2, 74, 1), (3, 81, 1)],  # 4 D   inside maga: the motif
+    [(0, 76, 1.5), (1.5, 74, 0.5), (2, 73, 1), (3, 69, 1)],  # 5 A   it remembers
+    [(0, 74, 1.5), (1.5, 73, 0.5), (2, 71, 1), (3, 78, 1)],  # 6 Bm  an expert plans
+    [(0, 79, 1.5), (1.5, 78, 0.5), (2, 76, 2)],  # 7 G   her yes (held)
+    [(0, 78, 1), (1, 81, 1), (2, 86, 2)],  # 8 D   her family sees it
+    [(0, 83, 1.5), (1.5, 81, 0.5), (2, 79, 1), (3, 78, 1)],  # 9 G   the pull back
+    [(0, 76, 1.5), (1.5, 78, 0.5), (2, 79, 1), (3, 81, 1)],  # 10 A  the numbers
+    [(0, 86, 4.5), (0, 78, 4.5), (2, 81, 2.5)],  # 11 D  the end card
 ]
 for bar, ch in enumerate(CHORDS):
     t0 = bar * 4 * B
@@ -161,7 +164,12 @@ for bar, ch in enumerate(CHORDS):
             place(piano(m, 4.5 * B, 0.32), t0 + j * B / 3, 0.85, -0.2, rev=0.45)
     # pad: quiet in act 1, a little warmer inside maga, swelling on the pull back, long on the end
     pg = 0.05 if act1 else 0.11 if act3 else 0.075 if bar < 10 else 0.08
-    place(pad(VOICE[ch] + [r], 4 * B + (1.5 * B if bar == 10 else 0), attack=1.0 if bar else 2.2, release=1.6 if bar < 10 else 2.2), t0, pg, rev=0.5)
+    place(
+        pad(VOICE[ch] + [r], 4 * B + (1.5 * B if bar == 10 else 0), attack=1.0 if bar else 2.2, release=1.6 if bar < 10 else 2.2),
+        t0,
+        pg,
+        rev=0.5,
+    )
     # sub: a soft sine root from the arrival on
     if bar >= 3:
         n = int((4 * B + 0.4) * RATE)
@@ -189,7 +197,12 @@ for t, kind, d in cues:
         env = np.sin(np.pi * tt / tt[-1]) ** 1.5
         s = sweep(rng.uniform(-1, 1, n), 300, 3200 if d < 2 else 1800, 1.0) * env
         pan = np.linspace(-0.4, 0.4, n)
-        place(np.vstack([s * np.cos((pan + 1) * np.pi / 4), s * np.sin((pan + 1) * np.pi / 4)]) * np.sqrt(2), t, 0.55 if d < 2 else 0.4, rev=0.3)
+        place(
+            np.vstack([s * np.cos((pan + 1) * np.pi / 4), s * np.sin((pan + 1) * np.pi / 4)]) * np.sqrt(2),
+            t,
+            0.55 if d < 2 else 0.4,
+            rev=0.3,
+        )
     elif kind in ("bloom", "chime", "chime2", "hit"):
         n = int(3.0 * RATE)
         tt = np.arange(n) / RATE
@@ -199,7 +212,10 @@ for t, kind, d in cues:
             place(s, t, 0.12, rev=0.7)
         elif kind in ("chime", "chime2"):  # a warm bell (inharmonic partials) over its octave
             f = midi(86 if kind == "chime" else 90)
-            s = sum(a * np.sin(2 * np.pi * f * r * tt) * np.exp(-tt / (2.2 / r ** 0.7)) for r, a in ((1, 1), (2.0, 0.35), (2.76, 0.28), (5.4, 0.12), (0.5, 0.4)))
+            s = sum(
+                a * np.sin(2 * np.pi * f * r * tt) * np.exp(-tt / (2.2 / r**0.7))
+                for r, a in ((1, 1), (2.0, 0.35), (2.76, 0.28), (5.4, 0.12), (0.5, 0.4))
+            )
             s *= np.minimum(1, tt / 0.003)
             place(s, t, 0.11 if kind == "chime" else 0.07, 0.1, rev=0.55)
         else:  # the end card: a low soft boom and a shimmer
@@ -217,11 +233,13 @@ dark = fftfilter(ir, lambda f: 1 / (1 + (f / 2200) ** 2))
 early = np.exp(-tt / 0.18)
 ir = early * ir * 0.5 + (1 - early) * dark
 ir = np.hstack([np.zeros((2, int(0.025 * RATE))), ir])
-ir /= np.sqrt((ir ** 2).sum(axis=1, keepdims=True))
+ir /= np.sqrt((ir**2).sum(axis=1, keepdims=True))
 size = 1 << int(np.ceil(np.log2(N + ir.shape[1])))
 rev = np.fft.irfft(np.fft.rfft(wet, size) * np.fft.rfft(ir, size), size)[:, :N]
 mixed = dry + 0.55 * rev
-mixed = fftfilter(mixed, lambda f: np.clip((f - 25) / 25, 0, 1) * (0.62 + 0.38 * np.clip((f - 70) / 110, 0, 1)))  # clean lows: high-pass ~35 Hz, -4 dB shelf under ~120 Hz
+mixed = fftfilter(
+    mixed, lambda f: np.clip((f - 25) / 25, 0, 1) * (0.62 + 0.38 * np.clip((f - 70) / 110, 0, 1))
+)  # clean lows: high-pass ~35 Hz, -4 dB shelf under ~120 Hz
 
 # ---------- master: gentle glue, peak to -1 dBFS, fades ----------
 peak = np.abs(mixed).max()

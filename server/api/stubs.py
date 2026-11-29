@@ -5,6 +5,7 @@ MAGA_STUBS=all (or a comma list like "stt,brain") forces stubs, e.g. in tests.
 A vertical whose provider key is missing from the environment is stubbed too (mock mode for keyless review);
 MAGA_STUBS=none turns that off.
 """
+
 from __future__ import annotations
 
 import array
@@ -23,6 +24,7 @@ RATE = 16000
 
 class StubSTT:
     """Emits one partial, then a fixed final when the utterance ends (end_of_speech) or after 2 s of audio."""
+
     native, english = "नमस्ते मागा", "Hello Maga"
 
     async def stream(self, audio, lang):
@@ -43,6 +45,7 @@ _TONE = array.array("h", (int(6000 * math.sin(2 * math.pi * 440 * i / RATE)) for
 
 class StubTTS:
     """100 ms of a 440 Hz tone per text chunk."""
+
     async def stream(self, text, lang, voice):
         async for _ in text:
             yield _TONE
@@ -50,6 +53,7 @@ class StubTTS:
 
 class StubBrain:
     """Says "namaste amma". If the turn mentions calling, it calls Ravi (exercises the tool path)."""
+
     def __init__(self):
         self.results: dict[str, ToolResult] = {}
 
@@ -102,10 +106,13 @@ FACTORIES = {  # name -> (module, factory, stub)
 def keyless() -> set[str]:
     """The verticals whose selected provider has no key in the environment (aws uses ~/.aws, so never counted)."""
     e = os.environ.get
-    key = {"openai": e("OPENAI_API_KEY"), "sarvam": e("SARVAM_API_KEY"),
-           "elevenlabs": e("ELEVENLABS_API_KEY") or e("ELEVENLABS_API_KEYS")}
-    pick = {"brain": e("LLM_PROVIDER", "openai"), "guard": e("LLM_PROVIDER", "openai"),
-            "stt": e("STT_PROVIDER", "sarvam"), "tts": e("TTS_PROVIDER", "sarvam")}
+    key = {"openai": e("OPENAI_API_KEY"), "sarvam": e("SARVAM_API_KEY"), "elevenlabs": e("ELEVENLABS_API_KEY") or e("ELEVENLABS_API_KEYS")}
+    pick = {
+        "brain": e("LLM_PROVIDER", "openai"),
+        "guard": e("LLM_PROVIDER", "openai"),
+        "stt": e("STT_PROVIDER", "sarvam"),
+        "tts": e("TTS_PROVIDER", "sarvam"),
+    }
     return {v for v, p in pick.items() if p in key and not key[p]}
 
 

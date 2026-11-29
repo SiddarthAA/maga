@@ -40,7 +40,7 @@ Actions:
   रोक दो / pause means media_control pause. If she asks what you were doing, answer from those notes.
 """
 
-# Maga speaks as the family's son or daughter (Turn.speaker, settings.maga_voice; DECISIONS 54). Only Maga's own
+# Maga speaks as the family's son or daughter (Turn.speaker, settings.maga_voice; docs/decisions.md #54). Only Maga's own
 # first-person Hindi changes; how Maga addresses her does not.
 [voices.son]
 note = "YOU SPEAK AS their son: in Hindi always use masculine forms for yourself (मैं कर रहा हूँ, बताता हूँ, देख सकता हूँ, लगाऊँगा)."

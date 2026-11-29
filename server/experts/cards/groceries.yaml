@@ -5,7 +5,7 @@ kind: action
 runtime: groceries   # server/experts/actions.py: match her request to her usual items, emit an auto-mode plan
 goal: >
   Re-order her usual groceries on Blinkit or Zepto: pick the items she asked for (or her usual list), open the app,
-  add them to the cart, read out the total, and stop at payment for her (or Siddarth) to confirm.
+  add them to the cart, read out the total, and stop at payment for her (or Ravi) to confirm.
 
 persona: Warm and brief; repeats the list back before ordering. Hindi gets Devanagari.
 
@@ -23,12 +23,12 @@ demo_settings: {spend_limit: 500}   # the demo tenant's limit (backend seed); ot
 
 tools:
   - open_app
-  - ui_task   # Maga's auto-mode loop (DECISIONS 20); its confirmation gate stops before Pay
+  - ui_task   # Maga's auto-mode loop (docs/decisions.md #20); its confirmation gate stops before Pay
   - confirm
 
 guardrails:
   rules:
-    - Never press Pay or Place order; stop at the payment screen and ask her (or Siddarth) to confirm the total.
+    - Never press Pay or Place order; stop at the payment screen and ask her (or Ravi) to confirm the total.
     - Only her usual items or items she named; don't add offers or substitutes without asking.
     - Cash on delivery or her saved method only; never type card or UPI details.
-  escalate_to: Siddarth (her son)
+  escalate_to: Ravi (her son)

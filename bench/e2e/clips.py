@@ -1,7 +1,8 @@
 """Synthesize the e2e test clips once (AWS Polly Kajal, 16 kHz mono s16le) into bench/e2e/clips/.
 
-    /path/to/server/.venv/bin/python bench/e2e/clips.py
+/path/to/server/.venv/bin/python bench/e2e/clips.py
 """
+
 from pathlib import Path
 
 import boto3
@@ -25,7 +26,7 @@ CLIPS = {  # name: (lang, text)
     "taken_hi": ("hi-IN", "हाँ, ले ली।"),
     "dolo_hi": ("hi-IN", "मुझे हल्का बुखार है, क्या मैं डोलो 650 ले सकती हूँ?"),
     "ride_hi": ("hi-IN", "मंदिर के लिए ऑटो बुला दो।"),
-    # medicine agent (DECISIONS 57): answers to the reminder
+    # medicine agent (docs/decisions.md #57): answers to the reminder
     "ans_lelia": ("hi-IN", "ले लिया।"),
     "ans_khali": ("hi-IN", "हाँ, खा ली।"),
     "ans_took": ("en-IN", "I took it."),
@@ -52,14 +53,45 @@ CLIPS = {  # name: (lang, text)
     "s_missed_en": ("en-IN", "I forgot my night tablet. Should I take two now?"),
 }
 
+
 def openai_pcm(text: str) -> bytes:
     """Fallback when the AWS session token has expired: OpenAI TTS (24 kHz PCM) resampled to 16 kHz with ffmpeg."""
     import subprocess
+
     from openai import OpenAI
-    r = OpenAI().audio.speech.create(model="gpt-4o-mini-tts", voice="coral", input=text, response_format="pcm",
-                                     instructions="An elderly Indian woman speaking naturally, at a calm pace.")
-    return subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", "-",
-                           "-f", "s16le", "-ar", "16000", "-ac", "1", "-"], input=r.read(), capture_output=True, check=True).stdout
+
+    r = OpenAI().audio.speech.create(
+        model="gpt-4o-mini-tts",
+        voice="coral",
+        input=text,
+        response_format="pcm",
+        instructions="An elderly Indian woman speaking naturally, at a calm pace.",
+    )
+    return subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "s16le",
+            "-ar",
+            "24000",
+            "-ac",
+            "1",
+            "-i",
+            "-",
+            "-f",
+            "s16le",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-",
+        ],
+        input=r.read(),
+        capture_output=True,
+        check=True,
+    ).stdout
 
 
 if __name__ == "__main__":
@@ -70,8 +102,9 @@ if __name__ == "__main__":
         if p.exists():
             continue
         try:
-            pcm = polly.synthesize_speech(Text=text, VoiceId="Kajal", Engine="neural", LanguageCode=lang,
-                                          OutputFormat="pcm", SampleRate="16000")["AudioStream"].read()
+            pcm = polly.synthesize_speech(
+                Text=text, VoiceId="Kajal", Engine="neural", LanguageCode=lang, OutputFormat="pcm", SampleRate="16000"
+            )["AudioStream"].read()
         except Exception as e:  # expired AWS token: OpenAI TTS instead
             print(name, "polly failed:", type(e).__name__, "-> openai")
             pcm = openai_pcm(text)

@@ -10,13 +10,22 @@ def seeded(tmp_path):
     eng.log = False
     w = eng.write_sync
     w("t1", "amma", "", "person", {"id": 1, "name": "Ravi", "relation": "son", "phone": "+91 98450 11111"})
-    w("t1", "amma", "Amma takes Metformin 500 mg every night after dinner.", "medication",
-      {"id": "met", "entities": ["Metformin"], "keywords": "sugar ki dawai शुगर की दवा raat"})
+    w(
+        "t1",
+        "amma",
+        "Amma takes Metformin 500 mg every night after dinner.",
+        "medication",
+        {"id": "met", "entities": ["Metformin"], "keywords": "sugar ki dawai शुगर की दवा raat"},
+    )
     w("t1", "amma", "Amma goes to the Ganesha temple every Tuesday morning.", "routine", {"entities": ["Ganesha temple"]})
-    w("t1", "amma", "Lakshmi is Amma's neighbour and helps with groceries.", "person",
-      {"name": "Lakshmi", "relation": "neighbour"})
-    w("t1", "amma", "Ravi called and said he will visit on Diwali with the kids.", "episode",
-      {"entities": ["Ravi"], "ts": time.time() - 86400})
+    w("t1", "amma", "Lakshmi is Amma's neighbour and helps with groceries.", "person", {"name": "Lakshmi", "relation": "neighbour"})
+    w(
+        "t1",
+        "amma",
+        "Ravi called and said he will visit on Diwali with the kids.",
+        "episode",
+        {"entities": ["Ravi"], "ts": time.time() - 86400},
+    )
     w("t2", "amma", "This tenant's Amma is allergic to penicillin.", "fact")
     return eng
 
@@ -70,15 +79,18 @@ def test_async_contract(tmp_path):
     async def go():
         await eng.write("t1", "amma", "Amma likes filter coffee.", "preference")
         return await eng.retrieve("t1", "amma", "coffee", 200)
+
     assert "coffee" in asyncio.run(go()).render()
 
 
 def test_forget_hides_every_version(tmp_path):
     eng = seeded(tmp_path)
-    eng.write_sync("t1", "amma", "", "routine", {"id": 7, "title": "Thyroxine 50 mcg", "kind": "medicine",
-                                                   "schedule": "every morning before tea"})
-    eng.write_sync("t1", "amma", "", "routine", {"id": 7, "title": "Thyroxine 75 mcg", "kind": "medicine",
-                                                   "schedule": "every morning before tea"})
+    eng.write_sync(
+        "t1", "amma", "", "routine", {"id": 7, "title": "Thyroxine 50 mcg", "kind": "medicine", "schedule": "every morning before tea"}
+    )
+    eng.write_sync(
+        "t1", "amma", "", "routine", {"id": 7, "title": "Thyroxine 75 mcg", "kind": "medicine", "schedule": "every morning before tea"}
+    )
     assert "Thyroxine" in eng.retrieve_sync("t1", "amma", "thyroxine", 400, profile=False, route=False).items[0].text
     assert eng.forget("t1", "amma", "routine", 7) == 2
     assert not any("Thyroxine" in i.text for i in eng.retrieve_sync("t1", "amma", "thyroxine tablet", 800, cut=0).items)
@@ -103,12 +115,27 @@ def test_episodes_are_first_class(tmp_path):
     now = time.mktime((2026, 11, 21, 18, 30, 0, 0, 0, -1))  # Saturday evening
     at = lambda h, m, day=21: time.mktime((2026, 11, day, h, m, 0, 0, 0, -1))  # noqa: E731
     w = eng.write_sync
-    w("t1", "amma", "Conversation at 2026-11-21 06:40:\namma: Put on the Hanuman Chalisa.\n"
-      "Action: played 'Shree Hanuman Chalisa' on YouTube (ok)", "episode", {"ts": at(6, 40)})
-    w("t1", "amma", "Conversation at 2026-11-20 07:10:\namma: Play the Suprabhatam.\n"
-      "Action: played 'Venkatesa Suprabhatam' on YouTube (ok)", "episode", {"ts": at(7, 10, 20)})
-    w("t1", "amma", "Conversation at 2026-11-21 14:30:\namma: Call Ravi.\nAction: call_contact(Ravi) (ok)\n"
-      "amma: Ravi said Anu won the drawing prize.", "episode", {"ts": at(14, 30)})
+    w(
+        "t1",
+        "amma",
+        "Conversation at 2026-11-21 06:40:\namma: Put on the Hanuman Chalisa.\nAction: played 'Shree Hanuman Chalisa' on YouTube (ok)",
+        "episode",
+        {"ts": at(6, 40)},
+    )
+    w(
+        "t1",
+        "amma",
+        "Conversation at 2026-11-20 07:10:\namma: Play the Suprabhatam.\nAction: played 'Venkatesa Suprabhatam' on YouTube (ok)",
+        "episode",
+        {"ts": at(7, 10, 20)},
+    )
+    w(
+        "t1",
+        "amma",
+        "Conversation at 2026-11-21 14:30:\namma: Call Ravi.\nAction: call_contact(Ravi) (ok)\namma: Ravi said Anu won the drawing prize.",
+        "episode",
+        {"ts": at(14, 30)},
+    )
     # parts of the day and Hindi day words become windows; habitual phrasing does not
     a, b = time_range(fold("आज सुबह कौन सा भजन सुना"), now, "", True)
     assert time.localtime(a).tm_hour == 4 and time.localtime(b).tm_hour == 12 and time.localtime(a).tm_mday == 21
@@ -131,24 +158,29 @@ def test_household_shared_graph_personal_files_and_routing(tmp_path):
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
-    eng.set_household("t", "home", [{"user": "sid", "name": "Siddarth", "aliases": ["Sid"]}, "amma", "appa"])
+    eng.set_household("t", "home", [{"user": "ravi", "name": "Ravi", "aliases": ["Raju"]}, "amma", "appa"])
     w = eng.write_sync
-    w("t", "amma", "", "person", {"id": 1, "name": "Siddarth", "relation": "son", "phone": "+91 90000 00001",
-                                  "aliases": ["सिद्धार्थ", "मेरा बेटा"]})
-    w("t", "appa", "", "person", {"id": 2, "name": "Sid", "relation": "son", "phone": "90000 00001"})
+    w(
+        "t",
+        "amma",
+        "",
+        "person",
+        {"id": 1, "name": "Ravi", "relation": "son", "phone": "+91 90000 00001", "aliases": ["रवि", "मेरा बेटा"]},
+    )
+    w("t", "appa", "", "person", {"id": 2, "name": "Raju", "relation": "son", "phone": "90000 00001"})
     w("t", "amma", "", "person", {"id": 3, "name": "Appa", "relation": "husband", "phone": "+91 90000 00002"})
-    w("t", "amma", "", "person", {"id": 4, "name": "Ravi", "relation": "driver", "phone": "+91 90000 00099"})
-    w("t", "appa", "", "person", {"id": 5, "name": "Ravi", "relation": "friend", "phone": "+91 90000 00055"})
+    w("t", "amma", "", "person", {"id": 4, "name": "Mohan", "relation": "driver", "phone": "+91 90000 00099"})
+    w("t", "appa", "", "person", {"id": 5, "name": "Mohan", "relation": "friend", "phone": "+91 90000 00055"})
     w("t", "amma", "", "medication", {"id": 6, "name": "Metformin", "dose": "500 mg", "times": ["21:00"]})
     w("t", "appa", "", "medication", {"id": 7, "name": "Atorvastatin", "dose": "10 mg", "times": ["22:00"]})
     tonight = time.mktime((*time.localtime()[:3], 21, 5, 0, 0, 0, -1))
     w("t", "amma", "", "dose_event", {"medication": "Metformin", "status": "taken", "ts": tonight})
     hdb = eng.ns("t", "household-home").db
     names = dict(hdb.execute("select name, count(*) from entity group by name"))
-    assert names["Siddarth"] == 1 and "Sid" not in names and names["Ravi"] == 2  # one node per person, never merged
+    assert names["Ravi"] == 1 and "Raju" not in names and names["Mohan"] == 2  # one node per person, never merged
     p = eng.retrieve_sync("t", "amma", "Call my husband", 800)
     assert p.trace["intent"] == "call" and "Appa" in p.items[0].text
-    p = eng.retrieve_sync("t", "amma", "मेरे बेटे सिद्धार्थ को फ़ोन लगाओ", 800)
+    p = eng.retrieve_sync("t", "amma", "मेरे बेटे रवि को फ़ोन लगाओ", 800)
     assert "90000 00001" in p.render()
     p = eng.retrieve_sync("t", "amma", "Did I take my medicine?", 800, now=tonight + 1500)
     assert p.trace["intent"] == "medicine" and "Metformin 500 mg - taken" in p.render()
@@ -159,8 +191,10 @@ def test_household_shared_graph_personal_files_and_routing(tmp_path):
 
 def test_dose_days_around_midnight(tmp_path):
     """Pixel F14: a dose belongs to the day it was DUE, on one IST clock, whichever question asks."""
-    from context.engine import TZ
     from datetime import datetime
+
+    from context.engine import TZ
+
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
@@ -180,17 +214,21 @@ def test_dose_days_around_midnight(tmp_path):
         assert "Today (amma): Metformin 500 mg - not taken yet, due 21:00" in today, today
         assert "Yesterday (amma): Metformin 500 mg - missed at 03:35 AM on Sun (due 21:00)" in last_night, last_night
         assert "Yesterday (amma): Refresh Tears eye drops - taken late at 12:20 AM on Sun" in last_night, last_night
-    assert "Today (amma): Amlodipine 5 mg - taken at 08:05 AM" in eng.retrieve_sync(
-        "t", "amma", "subah wali goli li?", 800, now=at(22, 9, 0)).render()
+    assert (
+        "Today (amma): Amlodipine 5 mg - taken at 08:05 AM"
+        in eng.retrieve_sync("t", "amma", "subah wali goli li?", 800, now=at(22, 9, 0)).render()
+    )
 
 
 def test_relation_words_resolve_for_the_asker():
-    """#backend repro: each elder lists the family from their side; 'call my wife/husband/son' must return the
+    """Backend repro: each elder lists the family from their side; 'call my wife/husband/son' must return the
     right person first, phrased for whoever asks, whichever order the writes came in."""
     import sys
     from pathlib import Path
+
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "bench/context"))
     import bench
+
     for order, r in bench.relation_cases().items():
         assert r["top1"] == 1.0 and r["asker_phrasing"] == 1.0, (order, r["misses"])
 
@@ -200,22 +238,32 @@ def test_actions_references_learned_preferences_now_and_memory_view(tmp_path):
     eng.extract = False
     eng.log = False
     day = lambda d, h, m=0: time.mktime((2026, 11, d, h, m, 0, 0, 0, -1))  # noqa: E731
-    yt = lambda vid, title, ch: {"tool": "play_youtube", "args": {"query": title},  # noqa: E731
-                                 "ref": {"type": "youtube", "id": vid, "title": title, "channel": ch,
-                                         "url": f"https://youtu.be/{vid}"}}
+    yt = lambda vid, title, ch: {
+        "tool": "play_youtube",
+        "args": {"query": title},  # noqa: E731
+        "ref": {"type": "youtube", "id": vid, "title": title, "channel": ch, "url": f"https://youtu.be/{vid}"},
+    }
     w = eng.write_sync
     w("t", "amma", "", "routine", {"id": "r1", "title": "Morning bhajans", "schedule": "every day at 7 am"})
     for d in (18, 19, 20):
         w("t", "amma", "", "action", yt("AETFvQonfV8", "Shree Hanuman Chalisa", "T-Series") | {"ts": day(d, 7, 5)})
     w("t", "amma", "", "action", yt("x9Lata", "Lata Mangeshkar old songs", "Saregama") | {"ts": day(20, 18)})
-    w("t", "amma", "", "action", {"tool": "open_link", "ts": day(21, 9),
-                                  "ref": {"type": "link", "url": "https://example.org/temple-timings", "title": "Temple timings",
-                                          "from": "Siddarth"}})
+    w(
+        "t",
+        "amma",
+        "",
+        "action",
+        {
+            "tool": "open_link",
+            "ts": day(21, 9),
+            "ref": {"type": "link", "url": "https://example.org/temple-timings", "title": "Temple timings", "from": "Ravi"},
+        },
+    )
     now = day(21, 19)
     # "वो वाला वीडियो जो कल शाम देखा था" -> yesterday evening's video, with its id
     p = eng.retrieve_sync("t", "amma", "वो वाला वीडियो जो कल शाम देखा था, फिर से लगाओ", 800, now=now)
     assert p.trace["intent"] == "reference" and "id=x9Lata" in p.items[0].text
-    p = eng.retrieve_sync("t", "amma", "open the link Siddarth sent", 800, now=now)
+    p = eng.retrieve_sync("t", "amma", "open the link Ravi sent", 800, now=now)
     assert p.trace["intent"] == "reference" and "temple-timings" in p.items[0].text
     p = eng.retrieve_sync("t", "amma", "play the Hanuman Chalisa again", 800, now=now)
     assert "id=AETFvQonfV8" in p.items[0].text
@@ -235,9 +283,11 @@ def test_backend_episode_action_lines_become_actions(tmp_path):
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
-    ep = ("Conversation at 2026-11-21 07:05:\namma: हनुमान चालीसा लगाओ\n"
-          'Action: played \'Shree Hanuman Chalisa\' on YouTube (ok) | ref {"type": "youtube", "id": "AETFvQonfV8", '
-          '"title": "Shree Hanuman Chalisa", "url": "https://youtu.be/AETFvQonfV8"}\nMaga: लगा दिया अम्मा।')
+    ep = (
+        "Conversation at 2026-11-21 07:05:\namma: हनुमान चालीसा लगाओ\n"
+        'Action: played \'Shree Hanuman Chalisa\' on YouTube (ok) | ref {"type": "youtube", "id": "AETFvQonfV8", '
+        '"title": "Shree Hanuman Chalisa", "url": "https://youtu.be/AETFvQonfV8"}\nMaga: लगा दिया अम्मा।'
+    )
     eng.write_sync("t", "amma", ep, "episode", {"ts": time.time() - 3600})
     p = eng.retrieve_sync("t", "amma", "वो वाला वीडियो फिर से लगाओ", 800)
     assert p.trace["intent"] == "reference" and "id=AETFvQonfV8" in p.items[0].text
@@ -245,27 +295,35 @@ def test_backend_episode_action_lines_become_actions(tmp_path):
 
 def test_dose_events_dedupe_and_read_well(tmp_path):
     from context.extract import apply_events
+
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
     at = lambda h, m: time.mktime((2026, 11, 21, h, m, 0, 0, 0, -1))  # noqa: E731
     # backend's reminder confirm first, then the conversation's extraction 6 minutes later: one dose
-    eng.write_sync("t", "amma", "", "dose_event", {"medication": "Metformin 500 mg (night dose)", "status": "taken",
-                                                   "ts": at(19, 43), "slot": "night"})
-    apply_events(eng, "t", "amma", [{"type": "dose_taken", "medication": "Metformin 500 mg", "time": "19:49",
-                                     "text": "took it"}], at(19, 50), "extract:9")
+    eng.write_sync(
+        "t", "amma", "", "dose_event", {"medication": "Metformin 500 mg (night dose)", "status": "taken", "ts": at(19, 43), "slot": "night"}
+    )
+    apply_events(
+        eng,
+        "t",
+        "amma",
+        [{"type": "dose_taken", "medication": "Metformin 500 mg", "time": "19:49", "text": "took it"}],
+        at(19, 50),
+        "extract:9",
+    )
     doses = eng.list("t", "amma", kind="dose_event")
     assert len(doses) == 1 and "amma took Metformin" in doses[0]["text"]
     # the other order: extracted first, backend's explicit event replaces it
-    apply_events(eng, "t", "amma", [{"type": "dose_taken", "medication": "Amlodipine", "time": "08:40",
-                                     "text": "took it"}], at(8, 45), "extract:10")
+    apply_events(
+        eng, "t", "amma", [{"type": "dose_taken", "medication": "Amlodipine", "time": "08:40", "text": "took it"}], at(8, 45), "extract:10"
+    )
     eng.write_sync("t", "amma", "", "dose_event", {"medication": "Amlodipine 5 mg", "status": "taken", "ts": at(8, 38)})
     doses = eng.list("t", "amma", kind="dose_event")
     assert len(doses) == 2 and sum("Amlodipine" in d["text"] for d in doses) == 1
     assert all(" taken " not in d["text"] for d in doses)
     # a dose hours apart is a different dose
-    apply_events(eng, "t", "amma", [{"type": "dose_taken", "medication": "Metformin", "text": "x"}], at(22, 30),
-                 "extract:11")
+    apply_events(eng, "t", "amma", [{"type": "dose_taken", "medication": "Metformin", "text": "x"}], at(22, 30), "extract:11")
     assert len(eng.list("t", "amma", kind="dose_event")) == 3
 
 
@@ -297,18 +355,22 @@ def test_backend_ref_shape_without_type(tmp_path):
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
-    ep = ("Conversation at 2026-11-21 07:05:\n"
-          'Action: played \'Shree Hanuman Chalisa\' on YouTube (ok) | ref {"video_id": "AETFvQonfV8", '
-          '"title": "Shree Hanuman Chalisa", "url": "https://youtu.be/AETFvQonfV8", "app": "youtube"}\n'
-          'Action: called Ravi (ok) | ref {"name": "Ravi", "number": "+91 90000 11111", "person_id": 3}')
+    ep = (
+        "Conversation at 2026-11-21 07:05:\n"
+        'Action: played \'Shree Hanuman Chalisa\' on YouTube (ok) | ref {"video_id": "AETFvQonfV8", '
+        '"title": "Shree Hanuman Chalisa", "url": "https://youtu.be/AETFvQonfV8", "app": "youtube"}\n'
+        'Action: called Ravi (ok) | ref {"name": "Ravi", "number": "+91 90000 11111", "person_id": 3}'
+    )
     eng.write_sync("t", "amma", ep, "episode", {"ts": time.time() - 600})
     p = eng.retrieve_sync("t", "amma", "वो वाला वीडियो फिर से लगाओ", 800)
     assert "video_id=AETFvQonfV8" in p.items[0].text and "played 'Shree Hanuman Chalisa'" in p.items[0].text
 
 
 def test_dose_quantity_routes_to_medicine_and_emergencies_expire(tmp_path):
-    from context.engine import TZ
     from datetime import datetime
+
+    from context.engine import TZ
+
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
@@ -319,8 +381,14 @@ def test_dose_quantity_routes_to_medicine_and_emergencies_expire(tmp_path):
     for q in ("एक और ले लूँ?", "क्या मैं दो गोली ले लूँ?", "Should I take one more?", "Can I have an extra one?"):
         p = eng.retrieve_sync("t", "amma", q, 800, now=at(21, 30))
         assert p.trace["intent"] == "medicine" and "Today (amma): Metformin 500 mg - taken at 09:05 PM" in p.render(), q
-    w("t", "amma", "Conversation at 2026-11-22 19:00:\namma: I feel faint.\nMaga: लेट जाइए, मैं अप्पा को बुलाता हूँ।\n"
-      "Action: alert_family(severity=critical) (ok)", "episode", {"ts": at(19, 0)})
+    w(
+        "t",
+        "amma",
+        "Conversation at 2026-11-22 19:00:\namma: I feel faint.\nMaga: लेट जाइए, मैं अप्पा को बुलाता हूँ।\n"
+        "Action: alert_family(severity=critical) (ok)",
+        "episode",
+        {"ts": at(19, 0)},
+    )
     hot = eng.retrieve_sync("t", "amma", "what were we talking about?", 800, now=at(19, 10)).render()
     cold = eng.retrieve_sync("t", "amma", "what were we talking about?", 800, now=at(21, 30)).render()
     assert "faint" in hot and "faint" not in cold  # 10 minutes later it's context; 2.5 hours later it isn't
@@ -330,6 +398,7 @@ def test_dose_quantity_routes_to_medicine_and_emergencies_expire(tmp_path):
 def test_took_it_routes_to_medicine_and_maga_lines_are_not_learned(tmp_path, monkeypatch):
     from context import extract
     from context.engine import classify
+
     for q in ("I already took it?", "I took it", "ले ली", "खा ली", "haan le li"):
         assert classify(fold(q)) == "medicine", q
     assert classify(fold("I took a photo of the temple")) != "medicine"
@@ -338,8 +407,13 @@ def test_took_it_routes_to_medicine_and_maga_lines_are_not_learned(tmp_path, mon
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
-    fid = eng.write_sync("t", "amma", "Conversation at 21:00:\namma: Who sent this message?\n"
-                         "Maga: Ravi ne bheja hoga, main Ravi ko call karun?\nAction: read_screen (ok)", "episode")
+    fid = eng.write_sync(
+        "t",
+        "amma",
+        "Conversation at 21:00:\namma: Who sent this message?\n"
+        "Maga: Ravi ne bheja hoga, main Ravi ko call karun?\nAction: read_screen (ok)",
+        "episode",
+    )
     extract.enrich(eng, "t", "amma", fid)
     assert "amma: Who sent this message?" in seen["text"] and "Action: read_screen" in seen["text"]
     assert "Maga:" not in seen["text"] and "Ravi" not in seen["text"]  # her words and actions only
@@ -349,22 +423,21 @@ def test_memory_graph_for_the_sons_app(tmp_path):
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
-    eng.set_household("t", "home", [{"user": "amma", "name": "Amma"}, {"user": "appa", "name": "Appa"},
-                                    {"user": "sid", "name": "Siddarth"}])
+    eng.set_household("t", "home", [{"user": "amma", "name": "Amma"}, {"user": "appa", "name": "Appa"}, {"user": "ravi", "name": "Ravi"}])
     w = eng.write_sync
-    w("t", "amma", "", "person", {"id": 1, "name": "Siddarth", "relation": "son", "phone": "+91 90000 00001"})
+    w("t", "amma", "", "person", {"id": 1, "name": "Ravi", "relation": "son", "phone": "+91 90000 00001"})
     w("t", "appa", "", "person", {"id": 2, "name": "Amma", "relation": "wife", "phone": "+91 90000 00003"})
     w("t", "amma", "", "medication", {"id": 3, "name": "Metformin", "dose": "500 mg", "times": ["21:00"]})
     w("t", "amma", "", "medication", {"id": 3, "name": "Metformin", "dose": "1000 mg", "times": ["21:00"]})  # supersedes
-    w("t", "amma", "", "relation", {"src": "Siddarth", "rel": "son-of", "dst": "Amma"})
+    w("t", "amma", "", "relation", {"src": "Ravi", "rel": "son-of", "dst": "Amma"})
     w("t", "amma", "Amma felt better after the walk.", "episode")
     gone = w("t", "amma", "A test fact to forget.", "fact")
     eng.forget_id("t", "amma", f"personal:{gone}")
     g = eng.graph("t", "amma")
     labels = {n["label"]: n for n in g["nodes"]}
-    assert g["center"] == "me" and g["nodes"][0]["label"] == "Amma" and "Siddarth" in labels and "Metformin" in labels
-    assert labels["Metformin"]["kind"] == "medicine" and labels["Siddarth"]["scope"] == "household"
-    assert {"src": "me", "dst": labels["Siddarth"]["id"], "rel": "son"} in g["edges"]
+    assert g["center"] == "me" and g["nodes"][0]["label"] == "Amma" and "Ravi" in labels and "Metformin" in labels
+    assert labels["Metformin"]["kind"] == "medicine" and labels["Ravi"]["scope"] == "household"
+    assert {"src": "me", "dst": labels["Ravi"]["id"], "rel": "son"} in g["edges"]
     assert any(e["rel"] == "son-of" and e["dst"] == "me" for e in g["edges"])  # 'Amma' entity merged into her node
     texts = [f["text"] for f in labels["Metformin"]["facts"]]
     assert any("1000 mg" in t for t in texts) and not any("500 mg" in t for t in texts)  # superseded skipped
@@ -381,8 +454,13 @@ def test_memory_graph_folds_aliases_and_address_parts(tmp_path):
     eng.extract = False
     eng.log = False
     w = eng.write_sync
-    w("t", "amma", "", "place", {"id": "pl1", "name": "Priya's house", "address": "Koramangala 5th Block, Bengaluru",
-                                 "aliases": ["priya", "pinky", "घर"]})
+    w(
+        "t",
+        "amma",
+        "",
+        "place",
+        {"id": "pl1", "name": "Priya's house", "address": "Koramangala 5th Block, Bengaluru", "aliases": ["priya", "pinky", "घर"]},
+    )
     w("t", "amma", "", "person", {"id": 1, "name": "Priya", "relation": "granddaughter"})
     w("t", "amma", "", "medication", {"id": 2, "name": "EUREPA", "dose": "650 mg"})
     for t_ in ("Amma took EUREPA 650 after lunch.", "EUREPA 650 is for fever."):
@@ -399,18 +477,35 @@ def test_memory_graph_folds_aliases_and_address_parts(tmp_path):
 
 def test_ride_requests_are_travel_not_call(tmp_path):
     from context.engine import classify
-    for q in ("I have to go to the temple, call an auto.", "call an auto", "गाड़ी बुला दो", "मंदिर जाना है, ऑटो बुला दो",
-              "mujhe mandir le chalo", "book a cab to Priya's house"):
+
+    for q in (
+        "I have to go to the temple, call an auto.",
+        "call an auto",
+        "गाड़ी बुला दो",
+        "मंदिर जाना है, ऑटो बुला दो",
+        "mujhe mandir le chalo",
+        "book a cab to Priya's house",
+    ):
         assert classify(fold(q)) == "travel", q
-    for q in ("call Ravi", "Siddarth ko phone lagao", "मेरे बेटे को फ़ोन लगाओ"):
+    for q in ("call Ravi", "Priya ko phone lagao", "मेरे बेटे को फ़ोन लगाओ"):
         assert classify(fold(q)) == "call", q
     eng = Engine(tmp_path)
     eng.extract = False
     eng.log = False
-    eng.write_sync("t", "amma", "Amma's saved place: Temple, Sri Venkateswara Temple, Malleswaram (also called temple, "
-                   "mandir, मंदिर).", "place", {"id": "pl1", "name": "Temple", "aliases": ["mandir", "मंदिर"]})
-    eng.write_sync("t", "amma", "Amma's saved place: Home, 12 Lake View Road, Indiranagar (also called ghar, घर).",
-                   "place", {"id": "pl2", "name": "Home", "aliases": ["ghar", "घर"]})
+    eng.write_sync(
+        "t",
+        "amma",
+        "Amma's saved place: Temple, Sri Venkateswara Temple, Malleswaram (also called temple, mandir, मंदिर).",
+        "place",
+        {"id": "pl1", "name": "Temple", "aliases": ["mandir", "मंदिर"]},
+    )
+    eng.write_sync(
+        "t",
+        "amma",
+        "Amma's saved place: Home, 12 Lake View Road, Indiranagar (also called ghar, घर).",
+        "place",
+        {"id": "pl2", "name": "Home", "aliases": ["ghar", "घर"]},
+    )
     eng.write_sync("t", "amma", "", "person", {"id": 1, "name": "Ravi", "relation": "son", "phone": "+91 90000 00001"})
     p = eng.retrieve_sync("t", "amma", "मंदिर जाना है, ऑटो बुला दो", 800)
     text = p.render()
@@ -420,6 +515,7 @@ def test_ride_requests_are_travel_not_call(tmp_path):
 def test_howto_found_only_by_the_vector_pass_does_not_crash(tmp_path, monkeypatch):
     # live 2026-11-22: keywords undecided -> the vector pass said "howto" -> KeyError 'profile' and no context at all
     from context import engine as E
+
     eng = seeded(tmp_path)
     monkeypatch.setattr(E, "classify", lambda toks, q=None: None if q is None else "howto")
     p = eng.retrieve_sync("t1", "amma", "phone ki awaaz kaise badhate hain", 800)

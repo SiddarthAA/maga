@@ -9,6 +9,7 @@ video 1 (../context-engine/sfx.py), plus: two quick notes for a page that loads,
 a stamp, a screen tap, and the safety gate's slam. A small stereo echo glues it together.
 Present mode plays the same cues live with WebAudio.
 """
+
 import json
 import math
 import random
@@ -97,8 +98,11 @@ for t, kind, i in cues:
         for k in range(n):
             x = k / RATE
             env = min(1.0, k / fade, (n - k) / fade) * (0.75 + 0.25 * math.sin(2 * math.pi * 0.25 * x))
-            mix[k] += 0.03 * env * (math.sin(2 * math.pi * 110 * x) + 0.6 * math.sin(2 * math.pi * 164.81 * x)
-                                    + 0.4 * math.sin(2 * math.pi * 220.5 * x))
+            mix[k] += (
+                0.03
+                * env
+                * (math.sin(2 * math.pi * 110 * x) + 0.6 * math.sin(2 * math.pi * 164.81 * x) + 0.4 * math.sin(2 * math.pi * 220.5 * x))
+            )
 
 # stereo echo (a little wider on the right), then normalise and soft-clip
 left, right = mix[:], mix[:]
@@ -110,5 +114,6 @@ with wave.open(out, "wb") as w:
     w.setnchannels(2)
     w.setsampwidth(2)
     w.setframerate(RATE)
-    w.writeframes(b"".join(struct.pack("<hh", *(int(30000 * math.tanh(1.2 * s / peak) / math.tanh(1.2)) for s in pair))
-                           for pair in zip(left, right)))
+    w.writeframes(
+        b"".join(struct.pack("<hh", *(int(30000 * math.tanh(1.2 * s / peak) / math.tanh(1.2)) for s in pair)) for pair in zip(left, right))
+    )

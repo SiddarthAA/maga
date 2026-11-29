@@ -4,8 +4,15 @@ from api import store, stubs
 from api.tests.test_session import frames, idle, speak
 
 B = "/v1/tenants/maga"
-TRIP = {"vehicle": "Uber Auto", "place": "Temple", "fare": "₹142", "driver": "Ramesh Kumar", "plate": "KA 01 AB 1234",
-        "otp": "4271", "eta": "4 min"}
+TRIP = {
+    "vehicle": "Uber Auto",
+    "place": "Temple",
+    "fare": "₹142",
+    "driver": "Ramesh Kumar",
+    "plate": "KA 01 AB 1234",
+    "otp": "4271",
+    "eta": "4 min",
+}
 
 
 def until(cond, s=3.0):
@@ -24,7 +31,7 @@ def test_family_ride_books_with_trip_and_otp_then_cancel_ride(client, monkeypatc
 
     async def run_task(self, turn, task, on_step, ask_family):
         seen.append(dict(task))
-        yield "माँ, सिद्धार्थ ने आपके लिए मंदिर की गाड़ी बुक करने को कहा है।"
+        yield "माँ, रवि ने आपके लिए मंदिर की गाड़ी बुक करने को कहा है।"
         task["result"] = {"ok": True, "state": "booked", "reason": "Booked Uber Auto to Temple", "trip": TRIP}
 
     async def cancel_ride(self, turn, task, on_step, ask_family):
@@ -33,6 +40,7 @@ def test_family_ride_books_with_trip_and_otp_then_cancel_ride(client, monkeypatc
         on_step("Tapped Cancel ride")
         task["result"] = {"ok": True, "state": "ride_cancelled", "reason": "Cancelled Amma's Uber Auto to Temple."}
         yield "माँ, गाड़ी कैंसल कर दी है।"
+
     monkeypatch.setattr(stubs.StubBrain, "cancel_ride", cancel_ride, raising=False)
     monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -67,6 +75,7 @@ def test_a_failed_cancel_leaves_the_ride_booked(client, monkeypatch):
         else:
             task["result"] = {"ok": True, "state": "booked", "reason": "Kept the ride: you said no to the ₹25 fee."}
         yield "..."
+
     monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
     monkeypatch.setattr(stubs.StubBrain, "cancel_ride", cancel_ride, raising=False)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -90,6 +99,7 @@ def test_a_failed_cancel_leaves_the_ride_booked(client, monkeypatch):
 def test_her_voice_ride_is_a_task(client, monkeypatch):
     """brain.task_hooks: start makes the row (asker = her) and returns on_step; end applies the result, maybe twice."""
     from api import tasks
+
     sent = []
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
@@ -113,6 +123,7 @@ def test_her_voice_ride_is_a_task(client, monkeypatch):
         await h["end"](turn, task)
         await h["end"](turn, task)  # a repeat end: no second Telegram
         yield "गाड़ी बुक हो गई।"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
@@ -125,8 +136,12 @@ def test_her_voice_ride_is_a_task(client, monkeypatch):
         frames(ws, lambda k, m: k == "say")
         frames(ws, idle)
     t = client.get(f"{B}/users/amma/tasks").json()
-    assert len(t) == 1 and (t[0]["asker"], t[0]["expert"], t[0]["request"], t[0]["state"]) == \
-        ("amma", "ride", "मंदिर के लिए गाड़ी बुला दो", "booked")
+    assert len(t) == 1 and (t[0]["asker"], t[0]["expert"], t[0]["request"], t[0]["state"]) == (
+        "amma",
+        "ride",
+        "मंदिर के लिए गाड़ी बुला दो",
+        "booked",
+    )
     assert t[0]["result"]["trip"]["otp"] == "4271" and "Opened Uber" in [s["text"] for s in t[0]["steps"]]
     assert [k for k, m in out].count("task") >= 1  # the banner: the app knows the id, so task_screen reaches the son
     assert sum("OTP 4271" in m for m in sent) == 1
@@ -141,6 +156,7 @@ def test_settings_mode_reaches_brain_even_when_the_app_starts_in_auto(client, mo
     async def respond(self, turn, context, mode, verdict):
         modes.append((mode, next(i.text for i in context.items if i.kind == "settings").endswith(f"mode: {mode}.")))
         yield "ok"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=e2e&user=amma_e2e") as ws:
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
@@ -154,6 +170,7 @@ def test_stop_on_her_voice_ride_stops_the_phone_too(client, monkeypatch):
     """Pixel t-de4944d9db: the son pressed Stop at the Book question; the task said stopped but the phone kept tapping
     and the 'बुक कर दूँ?' card stayed up. Now: her turn is cancelled, the card closes, she hears it, and it stays cancelled."""
     from api import tasks
+
     client.app.state.v.brain.task_hooks = tasks.hooks()
     ride = {}
 
@@ -171,6 +188,7 @@ def test_stop_on_her_voice_ride_stops_the_phone_too(client, monkeypatch):
             task["result"] = {"ok": False, "state": "cancelled", "reason": "Stopped: she spoke over it. Nothing was booked."}
             await h["end"](turn, task)
             raise
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
@@ -192,6 +210,7 @@ def test_stop_on_a_family_task_closes_her_card(client, monkeypatch):
     async def run_task(self, turn, task, on_step, ask_family):
         yield stubs.ToolCall(id="fc", name="confirm", args={"question": "बुक कर दूँ?"})
         yield stubs.ToolCall(id="tap", name="ui_action", args={"action": "tap", "node_id": 3})
+
     monkeypatch.setattr(stubs.StubBrain, "run_task", run_task, raising=False)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})

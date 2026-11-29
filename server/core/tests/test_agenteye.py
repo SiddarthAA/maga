@@ -1,4 +1,5 @@
 """The AgentEye emitter against a local stub server (no network)."""
+
 import asyncio
 import json
 import threading
@@ -45,9 +46,15 @@ def stub(monkeypatch):
 
 def test_batches_required_fields_and_trimming(stub):
     for i in range(120):
-        agenteye.emit("s1", "maga", "tool_use", tool_name="read_screen", tool_call_id=str(i),
-                      input={"big": "word " * 3000, "api_key": "x", "note": f"key {KEY}"},
-                      output={"app": "com.ubercab", "nodes": [{"text": f"n{j}"} for j in range(30)]})
+        agenteye.emit(
+            "s1",
+            "maga",
+            "tool_use",
+            tool_name="read_screen",
+            tool_call_id=str(i),
+            input={"big": "word " * 3000, "api_key": "x", "note": f"key {KEY}"},
+            output={"app": "com.ubercab", "nodes": [{"text": f"n{j}"} for j in range(30)]},
+        )
     assert agenteye.flush(10)
     events = [e for batch in stub for e in batch]
     assert len(events) == 120 and len(stub) >= 3 and max(map(len, stub)) <= agenteye.BATCH

@@ -11,6 +11,7 @@ the CLI answers each with ok:false "no phone attached (CLI)", or ok:true {simula
 A `confirm` card is answered by your next line ("haan" / "nahi" / anything else), the same way she
 would answer it out loud.
 """
+
 import argparse
 import asyncio
 import json
@@ -53,7 +54,7 @@ async def main():
                 t = m.get("type")
                 if t == "say":
                     s = m.get("text", "")
-                    new = s[len(said):].strip() if said and s.startswith(said) else s
+                    new = s[len(said) :].strip() if said and s.startswith(said) else s
                     said = s
                     if new:
                         show("Maga:", new)

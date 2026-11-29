@@ -1,6 +1,6 @@
 import asyncio
-import time
 import json
+import time
 
 from api import stubs
 
@@ -67,8 +67,15 @@ def test_device_tool_roundtrip(client, monkeypatch):
 def test_scam_notification_warns_and_alerts(client):
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
-        ws.send_json({"type": "notification", "app": "com.google.android.apps.messaging",
-                      "title": "VM-SBIBNK", "text": "Your KYC is pending, share OTP to avoid block", "ts": 1})
+        ws.send_json(
+            {
+                "type": "notification",
+                "app": "com.google.android.apps.messaging",
+                "title": "VM-SBIBNK",
+                "text": "Your KYC is pending, share OTP to avoid block",
+                "ts": 1,
+            }
+        )
         out = frames(ws, done)
     alert = next(m for k, m in out if k == "alert")
     assert alert["severity"] == "critical" and "KYC" in alert["text"]
@@ -81,8 +88,7 @@ def test_test_message_trigger_runs_the_guard(client):
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
         frames(ws, lambda k, m: k == "state")
-        r = client.post("/v1/tenants/maga/users/amma/test-message",
-                        json={"text": "Your SBI KYC has expired, share OTP to avoid block"})
+        r = client.post("/v1/tenants/maga/users/amma/test-message", json={"text": "Your SBI KYC has expired, share OTP to avoid block"})
         assert r.json() == {"ok": True, "app": "SMS"}
         out = frames(ws, done)
     assert next(m for k, m in out if k == "alert")["severity"] == "critical"
@@ -95,6 +101,7 @@ def test_barge_in_cancels_speech(client, monkeypatch):
             for _ in range(200):
                 await asyncio.sleep(0.005)  # a real TTS streams at network pace
                 yield stubs._TONE
+
     monkeypatch.setattr(stubs.StubTTS, "stream", slow)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
@@ -113,6 +120,7 @@ def test_open_app_respects_allowed_apps(client, monkeypatch):
         yield stubs.ToolCall(id="t1", name="open_app", args={"package": "com.evil.loans"})
         seen["result"] = self.results.pop("t1")
         yield "theek hai"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
@@ -126,6 +134,7 @@ def test_idle_conversation_becomes_episode(client, monkeypatch):
     import time
 
     from api import session
+
     monkeypatch.setattr(session, "EPISODE_IDLE_S", 0.05)
     engine = client.app.state.v.engine
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -149,6 +158,7 @@ def test_slow_reply_gets_an_ack_first(client, monkeypatch):
     async def respond(self, turn, context, mode, verdict):
         await asyncio.sleep(0.2)
         yield "namaste amma"
+
     monkeypatch.setattr(session, "ACK_AFTER_S", 0.02)
     monkeypatch.setattr(stubs.StubTTS, "ack", ack, raising=False)
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
@@ -159,7 +169,7 @@ def test_slow_reply_gets_an_ack_first(client, monkeypatch):
         out += frames(ws, done)
     kinds = [(k, m) if k == "bytes" else k for k, m in out]
     i = kinds.index("audio_start")
-    assert kinds[i:i + 3] == ["audio_start", ("bytes", 20), "audio_end"] and kinds.index("say") > i
+    assert kinds[i : i + 3] == ["audio_start", ("bytes", 20), "audio_end"] and kinds.index("say") > i
 
 
 def test_ui_event_tap_settles_highlight(client, monkeypatch):
@@ -169,6 +179,7 @@ def test_ui_event_tap_settles_highlight(client, monkeypatch):
         yield stubs.ToolCall(id="h1", name="highlight", args={"node_id": 3, "hint": "green button"})
         seen["result"] = self.results.pop("h1", None)
         yield "shabaash"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
@@ -184,13 +195,19 @@ def test_guardian_feedback_loop_gives_one_alert(client, monkeypatch):
     import time
 
     from api import store
+
     sent = []
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
     monkeypatch.setattr(store, "TG_LAST", {})
     monkeypatch.setattr(store.httpx, "post", lambda url, json, timeout: sent.append(json["text"]) or type("R", (), {"status_code": 200}))
-    scam = {"type": "notification", "app": "com.google.android.apps.messaging", "title": "VM-SBIBNK",
-            "text": "Your KYC is pending, share OTP to avoid block", "ts": 1}
+    scam = {
+        "type": "notification",
+        "app": "com.google.android.apps.messaging",
+        "title": "VM-SBIBNK",
+        "text": "Your KYC is pending, share OTP to avoid block",
+        "ts": 1,
+    }
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
         ws.send_json(scam)
@@ -217,19 +234,21 @@ def test_guardian_feedback_loop_gives_one_alert(client, monkeypatch):
 
 def test_alert_dedupe_and_telegram_rate_limit(client, monkeypatch):
     from api import store
+
     sent = []
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
     monkeypatch.setattr(store, "TG_LAST", {})
     monkeypatch.setattr(store, "telegram", lambda sev, text: sent.append(text))
     a = store.add_alert("maga", "amma", "attention", "x")
-    assert store.add_alert("maga", "amma", "attention", "x")["deduped"]      # same alert within 120 s
+    assert store.add_alert("maga", "amma", "attention", "x")["deduped"]  # same alert within 120 s
     assert not store.add_alert("maga", "amma", "critical", "y").get("deduped")  # stored...
-    assert sent == ["x"] and a["id"]                                          # ...but Telegram capped at 1 per 10 s
+    assert sent == ["x"] and a["id"]  # ...but Telegram capped at 1 per 10 s
 
 
 def test_keyterms_lead_with_the_assistant_name(client):
     from api.session import Session
+
     terms = Session(None, client.app.state.v, "maga", "amma").keyterms()
     assert terms[:4] == ["Maga", "Hey Maga", "Hi Maga", "मगा"] and "Ravi" in terms and len(terms) <= 50
 
@@ -243,13 +262,14 @@ def test_audio_while_idle_makes_no_turn(client, monkeypatch):
             n += len(chunk)
         heard.append(n)
         yield stubs.Transcript(text="namaste", final=True, lang=lang, english="hello")
+
     monkeypatch.setattr(stubs.StubSTT, "stream", stream)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
-        frames(ws, idle)        # connected: idle
+        frames(ws, idle)  # connected: idle
         speak(ws)
-        frames(ws, idle)        # turn over: the server says idle
-        speak(ws, 50)           # the room / YouTube while idle: dropped, no turn
+        frames(ws, idle)  # turn over: the server says idle
+        speak(ws, 50)  # the room / YouTube while idle: dropped, no turn
         ws.send_json({"type": "listen"})  # she taps
         frames(ws, lambda k, m: k == "state" and m["status"] == "listening")
         speak(ws)
@@ -260,6 +280,7 @@ def test_audio_while_idle_makes_no_turn(client, monkeypatch):
 
 def test_listening_window_after_a_question_closes(client, monkeypatch):
     from api import session
+
     monkeypatch.setattr(session, "WINDOW_MS", 100)
     monkeypatch.setattr(stubs.StubBrain, "expects_reply", lambda self, s: True, raising=False)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -277,6 +298,7 @@ def test_no_listening_after_media(client, monkeypatch):
     async def respond(self, turn, context, mode, verdict):
         yield "bhajan laga rahi hoon"
         yield stubs.ToolCall(id="y1", name="play_youtube", args={"query": "bhajan"})
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
@@ -294,6 +316,7 @@ def test_confirm_answered_by_voice(client, monkeypatch):
         yield stubs.ToolCall(id="c1", name="confirm", args={"question": "Book the cab for 250 rupees?"})
         seen["r"] = self.results.pop("c1")
         yield "theek hai"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
@@ -308,6 +331,7 @@ def test_confirm_answered_by_voice(client, monkeypatch):
 
 def test_tap_only_no_listen_window_but_a_tapped_yes_answers_the_card(client, monkeypatch):
     from api import session
+
     monkeypatch.setattr(session, "TAP_ONLY", True)
     seen = {}
     monkeypatch.setattr(stubs.StubSTT, "english", "Yes, book it")
@@ -316,6 +340,7 @@ def test_tap_only_no_listen_window_but_a_tapped_yes_answers_the_card(client, mon
         yield stubs.ToolCall(id="c1", name="confirm", args={"question": "Book the cab for 250 rupees?"})
         seen["r"] = self.results.pop("c1")
         yield "theek hai"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
@@ -333,6 +358,7 @@ def test_tap_only_no_listen_window_but_a_tapped_yes_answers_the_card(client, mon
 
 def test_situation_reaches_the_pack_and_media_frames_update_it(client, monkeypatch):
     from api import session
+
     session.SITUATIONS.clear()
     packs = []
 
@@ -343,6 +369,7 @@ def test_situation_reaches_the_pack_and_media_frames_update_it(client, monkeypat
             yield stubs.ToolCall(id="y1", name="play_youtube", args={"query": "Hanuman Chalisa"})
         else:
             yield "chala rahi hoon"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
@@ -368,24 +395,31 @@ def test_guardian_policy_only_scam_speaks(client, monkeypatch):
     """Sid's Pixel: real chats were flagged. Only 'scam' speaks + alerts; 'suspicious' is a silent info row;
     non-messaging apps aren't checked; one spoken warning per app per 2 min; known people reach the guard."""
     from api import session
+
     session.SITUATIONS.clear()
     seen = []
 
     async def check(self, tenant, user, text, source, known=None, sender=None, app=None):
         seen.append((text, sender, app, [p["name"] for p in known or []]))
-        return stubs.Verdict("scam", "otp ask") if "OTP" in text else stubs.Verdict("suspicious", "pushy") if "hurry" in text \
+        return (
+            stubs.Verdict("scam", "otp ask")
+            if "OTP" in text
+            else stubs.Verdict("suspicious", "pushy")
+            if "hurry" in text
             else stubs.Verdict("safe")
+        )
+
     monkeypatch.setattr(stubs.StubGuard, "check", check)
     n = lambda app, title, text: {"type": "notification", "app": app, "title": title, "text": text, "ts": 1}
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
         frames(ws, idle)
-        ws.send_json(n("com.whatsapp", "Ravi", "hurry, call me when you can"))     # suspicious: silent
+        ws.send_json(n("com.whatsapp", "Ravi", "hurry, call me when you can"))  # suspicious: silent
         ws.send_json(n("com.google.android.youtube", "New video", "share OTP now"))  # not a scam channel: unchecked
-        ws.send_json(n("sms", "VM-ABCBNK", "share OTP 1234 to unblock"))              # scam: alert + warning
+        ws.send_json(n("sms", "VM-ABCBNK", "share OTP 1234 to unblock"))  # scam: alert + warning
         out = frames(ws, idle)
-        ws.send_json(n("sms", "VM-XYZBNK", "send OTP for KYC today"))                 # scam again, same app: alert, no speech
-        ws.send_json(n("com.whatsapp", "Unknown", "your OTP please"))                 # scam on another app: alert + speech
+        ws.send_json(n("sms", "VM-XYZBNK", "send OTP for KYC today"))  # scam again, same app: alert, no speech
+        ws.send_json(n("com.whatsapp", "Unknown", "your OTP please"))  # scam on another app: alert + speech
         out2 = frames(ws, idle)
     assert [k for k, _ in out].count("alert") == 1 and [k for k, _ in out].count("audio_start") == 1
     assert [k for k, _ in out2].count("alert") == 2 and [k for k, _ in out2].count("audio_start") == 1
@@ -402,6 +436,7 @@ def test_confirm_done_on_timeout_and_when_a_new_turn_replaces_it(client, monkeyp
         if "book" in turn.text.lower():
             yield stubs.ToolCall(id=f"c{len(self.results)}-{turn.ts}", name="confirm", args={"question": "Book it?"})
         yield "ok"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     monkeypatch.setattr(stubs.StubSTT, "english", "book a cab")
     monkeypatch.setitem(session.TIMEOUT_S, "confirm", 0.2)
@@ -426,12 +461,14 @@ def test_confirm_done_on_timeout_and_when_a_new_turn_replaces_it(client, monkeyp
 def test_keyterms_say_maga_whatever_the_tenant_is_called(client):
     from api import store
     from api.session import Session
+
     store.update("tenants", {"id": "maga"}, name="E2E test (bench/e2e)")
     assert Session(None, client.app.state.v, "maga", "amma").keyterms()[:4] == ["Maga", "Hey Maga", "Hi Maga", "मगा"]
 
 
 def test_telegram_only_for_listed_tenants(client, monkeypatch):
     from api import store
+
     sent = []
     monkeypatch.setattr(store, "TG_LAST", {})
     monkeypatch.setattr(store, "telegram", lambda sev, text, raw=False: sent.append(text))
@@ -458,6 +495,7 @@ def test_a_request_made_while_maga_answers_is_not_lost(client, monkeypatch):
     async def respond(self, turn, context, mode, verdict):
         await asyncio.sleep(0.3)
         yield "ok"
+
     monkeypatch.setattr(stubs.StubSTT, "stream", stream)
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -483,6 +521,7 @@ def test_a_silent_listen_still_ends_with_idle(client, monkeypatch):
             pass
         if False:
             yield  # silence: no transcript at all
+
     monkeypatch.setattr(stubs.StubSTT, "stream", stream)
     monkeypatch.setattr(session, "EOS_IDLE_S", 0.1)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -500,6 +539,7 @@ def test_home_button_is_a_text_turn(client, monkeypatch):
     async def respond(self, turn, context, mode, verdict):
         seen.update(text=turn.text, native=turn.native, lang=turn.lang)
         yield "भजन लगा रहा हूँ।"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})
@@ -522,6 +562,7 @@ def test_other_words_at_the_book_card_reach_the_brain(client, monkeypatch):
         yield stubs.ToolCall(id="book1", name="confirm", args={"question": "Uber Auto बुक कर दूँ?"})
         seen["r"] = self.results.pop("book1")
         yield "लगभग 142 रुपये।"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "auto", "lang": "hi-IN"})
@@ -544,6 +585,7 @@ def test_vehicle_switch_at_the_book_card_is_not_a_no(client, monkeypatch):
         yield stubs.ToolCall(id=f"b{len(results)}", name="confirm", args={"question": "Uber Auto बुक कर दूँ?"})
         results.append(self.results.pop(f"b{len(results)}"))
         yield "ठीक है।"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     for native, english in (("ऑटो नहीं, कैब", "Auto नहीं, cab."), ("नहीं, रहने दो", "No, leave it")):
         with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -561,6 +603,7 @@ def test_vehicle_switch_at_the_book_card_is_not_a_no(client, monkeypatch):
 
 def test_vehicle_words_dont_swallow_yes():
     from api.session import NO, VEHICLE, YES
+
     said = "yes, go ahead हाँ"
     assert not VEHICLE.search(said) and YES.search(said) and not NO.search(said)
     assert VEHICLE.search("auto नहीं, cab.") and VEHICLE.search("uber go कर दो")
@@ -577,6 +620,7 @@ def test_stt_gets_her_places_and_the_listen(client, monkeypatch):
             break
         if False:
             yield
+
     monkeypatch.setattr(stubs.StubSTT, "stream", stream)
     client.post("/v1/tenants/maga/users/amma/profile/places", json={"name": "Temple", "aliases": ["मंदिर", "पेद्दम्मा मंदिर"]})
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
@@ -596,16 +640,17 @@ def test_stt_gets_her_places_and_the_listen(client, monkeypatch):
 
 
 def test_a_greeting_at_a_pending_offer_is_answered_as_a_new_turn(client, monkeypatch):
-    """brain 877ccaa (b): at the red-flag 'call Siddarth?' offer she said hello; it was a silent NO and never answered."""
+    """brain 877ccaa (b): at the red-flag 'call Ravi?' offer she said hello; it was a silent NO and never answered."""
     turns, results = [], []
 
     async def respond(self, turn, context, mode, verdict):
         turns.append(turn.text)
         if len(turns) == 1:
-            yield stubs.ToolCall(id="offer", name="confirm", args={"question": "सिद्धार्थ को फ़ोन लगा दूँ?"})
+            yield stubs.ToolCall(id="offer", name="confirm", args={"question": "रवि को फ़ोन लगा दूँ?"})
             results.append(self.results.pop("offer"))
             return
         yield "नमस्ते माँ!"
+
     monkeypatch.setattr(stubs.StubBrain, "respond", respond)
     with client.websocket_connect("/v1/session?tenant=maga&user=amma") as ws:
         ws.send_json({"type": "start", "mode": "instruct", "lang": "hi-IN"})

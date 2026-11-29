@@ -1,4 +1,4 @@
-"""AgentEye telemetry: fire-and-forget NDJSON events to $AGENTEYE_URL/events (context/research/agenteye.md).
+"""AgentEye telemetry: fire-and-forget NDJSON events to $AGENTEYE_URL/events (docs/research/agenteye.md).
 
     from core import agenteye
     agenteye.emit(session_id, agent_id, "tool_use", tool_name="x", tool_call_id="1", input={...})
@@ -10,6 +10,7 @@ on a 500). Big fields are trimmed to ~4 KB, screens become {screen, nodes, label
 The run a piece of code belongs to rides in the RUN ContextVar ({sid, agent, failed}): the turn/task hooks set it,
 model/tool/guard/context events read it via here(). Outside any run: session bg-<date>, agent 'background'.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -29,7 +30,7 @@ import urllib.error
 import urllib.request
 import uuid
 from contextlib import aclosing, contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 log = logging.getLogger("core.agenteye")
 
@@ -43,8 +44,10 @@ _lock = threading.Lock()
 _thread: threading.Thread | None = None
 _bg: set[str] = set()
 SECRET = re.compile(r"sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+|Bearer\s+\S+|\b[0-9a-fA-F]{32,}\b")
-SECRET_KEY = re.compile(r"(?i)(^|_)(api_?key|access_?key|secret(_key)?|password|authorization|cookie|headers|env|"
-                        r"(access_|refresh_|auth_|api_)?token)$")
+SECRET_KEY = re.compile(
+    r"(?i)(^|_)(api_?key|access_?key|secret(_key)?|password|authorization|cookie|headers|env|"
+    r"(access_|refresh_|auth_|api_)?token)$"
+)
 
 
 def enabled() -> bool:
@@ -52,10 +55,11 @@ def enabled() -> bool:
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 # --- trimming and redaction ------------------------------------------------------------------------------------
+
 
 @functools.cache
 def _secret_values() -> tuple[str, ...]:
@@ -78,8 +82,12 @@ def _screen(d: dict) -> dict:
     """A screen (read_screen data, the auto loop's view): app, node count, the first labels."""
     nodes = [n for n in d.get("nodes") or [] if isinstance(n, dict)]
     labels = [lb for n in nodes if (lb := str(n.get("text") or n.get("desc") or n.get("label") or "").strip())]
-    return {"screen": d.get("app") or d.get("package"), "nodes": len(nodes), "labels": [_str(lb[:40]) for lb in labels[:12]],
-            **{k: clean(d[k]) for k in ("ok", "error", "via") if k in d}}
+    return {
+        "screen": d.get("app") or d.get("package"),
+        "nodes": len(nodes),
+        "labels": [_str(lb[:40]) for lb in labels[:12]],
+        **{k: clean(d[k]) for k in ("ok", "error", "via") if k in d},
+    }
 
 
 def clean(v, depth: int = 0):
@@ -126,13 +134,19 @@ def messages(msgs) -> list[dict]:
 
 # --- the emitter -----------------------------------------------------------------------------------------------
 
+
 def emit(session_id: str, agent_id: str, type: str, **fields) -> None:  # noqa: A002 (AgentEye's field name)
     if not enabled():
         return
     try:
         ev = {k: clean(v) for k, v in fields.items() if v is not None}
-        ev |= {"session_id": str(session_id)[:512], "agent_id": str(agent_id), "type": type, "timestamp": now(),
-               "environment": (os.environ.get("AGENTEYE_ENV") or "dev").replace(",", "-")}
+        ev |= {
+            "session_id": str(session_id)[:512],
+            "agent_id": str(agent_id),
+            "type": type,
+            "timestamp": now(),
+            "environment": (os.environ.get("AGENTEYE_ENV") or "dev").replace(",", "-"),
+        }
         _ensure_thread()
         _q.put_nowait(ev)
     except queue.Full:
@@ -154,8 +168,10 @@ def _ensure_thread():
 def _line(ev: dict) -> str:
     s = json.dumps(ev, ensure_ascii=False, default=str)
     if len(s) > MAX_EVENT:  # one huge event would 422 the whole batch
-        s = json.dumps({k: ev[k] for k in ("session_id", "agent_id", "type", "timestamp", "environment")} |
-                       {"truncated": True, "note": f"event was {len(s)} chars"})
+        s = json.dumps(
+            {k: ev[k] for k in ("session_id", "agent_id", "type", "timestamp", "environment")}
+            | {"truncated": True, "note": f"event was {len(s)} chars"}
+        )
     return s
 
 
@@ -177,17 +193,24 @@ def _worker():
 
 def _post(batch: list[dict]) -> dict | None:
     body = "\n".join(_line(e) for e in batch).encode()
-    req = urllib.request.Request(os.environ.get("AGENTEYE_URL", "").rstrip("/") + "/events", data=body, method="POST",
-                                 headers={"Authorization": f"Bearer {os.environ.get('AGENTEYE_KEY', '')}",
-                                          "Content-Type": "application/x-ndjson"})
+    req = urllib.request.Request(
+        os.environ.get("AGENTEYE_URL", "").rstrip("/") + "/events",
+        data=body,
+        method="POST",
+        headers={"Authorization": f"Bearer {os.environ.get('AGENTEYE_KEY', '')}", "Content-Type": "application/x-ndjson"},
+    )
     for attempt in (1, 2):
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
                 res = json.load(r)
             LAST.clear()
             LAST.update(res)
-            log.debug("agenteye accepted=%s skipped=%s%s", res.get("accepted"), res.get("skipped"),
-                      "" if not res.get("skipped") else "  <- skipped != 0: a line lacks a required field")
+            log.debug(
+                "agenteye accepted=%s skipped=%s%s",
+                res.get("accepted"),
+                res.get("skipped"),
+                "" if not res.get("skipped") else "  <- skipped != 0: a line lacks a required field",
+            )
             return res
         except urllib.error.HTTPError as e:
             if e.code >= 500 and attempt == 1:
@@ -210,6 +233,7 @@ atexit.register(flush, 2.0)
 
 
 # --- runs and pairs --------------------------------------------------------------------------------------------
+
 
 def here() -> tuple[str, str]:
     """(session_id, agent_id) of the run this code is in; outside any: bg-<date> / 'background'."""
@@ -246,8 +270,14 @@ def error(e: BaseException | None = None, **fields):
     e = e or sys.exc_info()[1]
     if r := RUN.get():
         r["failed"] = True
-    emit(*here(), "error", error_type=type(e).__name__ if e else "Error", message=str(e)[:1000] if e else "",
-         traceback="".join(traceback.format_exception(e))[-MAX_CHARS:] if e else None, **fields)
+    emit(
+        *here(),
+        "error",
+        error_type=type(e).__name__ if e else "Error",
+        message=str(e)[:1000] if e else "",
+        traceback="".join(traceback.format_exception(e))[-MAX_CHARS:] if e else None,
+        **fields,
+    )
 
 
 @contextmanager
@@ -270,14 +300,22 @@ def pair(open_type: str, close_type: str, id_key: str, **fields):
 
 # --- hooks (one line each at the boundaries) -------------------------------------------------------------------
 
+
 async def model_stream(model: str, system: str, msgs: list, tools: list | None, gen):
     """llm.stream's wrapper: model_request now, model_response when the stream ends or is dropped. Swallows the
     provider's last {input_tokens, output_tokens, stop_reason} dict (always, so callers never see it)."""
     on = enabled()
     sid, agent = here() if on else ("", "")
     if on:
-        emit(sid, agent, "model_request", model=model, system=system, messages=messages(msgs),
-             tools=[t.get("name") for t in tools or []] or None)
+        emit(
+            sid,
+            agent,
+            "model_request",
+            model=model,
+            system=system,
+            messages=messages(msgs),
+            tools=[t.get("name") for t in tools or []] or None,
+        )
     text, calls, meta, err, t0 = [], [], {}, None, time.perf_counter()
     try:
         async for ev in gen:
@@ -296,14 +334,25 @@ async def model_stream(model: str, system: str, msgs: list, tools: list | None, 
         raise
     finally:
         if on:
-            emit(sid, agent, "model_response", model=model, role="assistant", content="".join(text), tool_calls=calls or None,
-                 input_tokens=meta.get("input_tokens"), output_tokens=meta.get("output_tokens"),
-                 stop_reason=meta.get("stop_reason") or ("error" if err else None), error=err,
-                 duration_ms=round((time.perf_counter() - t0) * 1000, 1))
+            emit(
+                sid,
+                agent,
+                "model_response",
+                model=model,
+                role="assistant",
+                content="".join(text),
+                tool_calls=calls or None,
+                input_tokens=meta.get("input_tokens"),
+                output_tokens=meta.get("output_tokens"),
+                stop_reason=meta.get("stop_reason") or ("error" if err else None),
+                error=err,
+                duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+            )
 
 
 def traced_turn(fn):
     """Session.turn(tr): one AgentEye session per turn, agent 'maga': her words in, Maga's spoken reply out."""
+
     @functools.wraps(fn)
     async def wrap(s, tr, *a, **k):
         if not enabled():
@@ -313,8 +362,14 @@ def traced_turn(fn):
         run = {"sid": sid, "agent": "maga", "failed": False}
         tok = RUN.set(run)
         en = getattr(tr, "english", None)
-        start(sid, "maga", tr.text if not en or en == tr.text else f"{tr.text} (English: {en})", user=s.user,
-              lang=getattr(tr, "lang", None) or getattr(s, "speak_lang", None), mode=getattr(s, "mode", None))
+        start(
+            sid,
+            "maga",
+            tr.text if not en or en == tr.text else f"{tr.text} (English: {en})",
+            user=s.user,
+            lang=getattr(tr, "lang", None) or getattr(s, "speak_lang", None),
+            mode=getattr(s, "mode", None),
+        )
         outcome = "failure"
         try:
             r = await fn(s, tr, *a, **k)
@@ -329,27 +384,32 @@ def traced_turn(fn):
         finally:
             end(sid, "maga", outcome, getattr(s, "said", "") or "")
             RUN.reset(tok)
+
     return wrap
 
 
 def traced_tool(fn):
     """Session.tool(call): tool_use/tool_result; a 'confirm' is human_wait/human_input."""
+
     @functools.wraps(fn)
     async def wrap(s, call, *a, **k):
         if not enabled():
             return await fn(s, call, *a, **k)
         if call.name == "confirm":
-            with pair("human_wait", "human_input", "input_id", input_id=call.id, prompt=(call.args or {}).get("question"),
-                      options=["yes", "no"]) as out:
+            with pair(
+                "human_wait", "human_input", "input_id", input_id=call.id, prompt=(call.args or {}).get("question"), options=["yes", "no"]
+            ) as out:
                 r = await fn(s, call, *a, **k)
                 d = r.data or {}
-                out.update(response=d["heard"] if "heard" in d else ("yes" if d.get("confirmed") else "no"),
-                           via=d.get("via"), error=d.get("error"))
+                out.update(
+                    response=d["heard"] if "heard" in d else ("yes" if d.get("confirmed") else "no"), via=d.get("via"), error=d.get("error")
+                )
                 return r
         with pair("tool_use", "tool_result", "tool_call_id", tool_call_id=call.id, tool_name=call.name, input=call.args) as out:
             r = await fn(s, call, *a, **k)
             out.update(output=r.data, ok=r.ok, error=None if r.ok else (r.data or {}).get("error") or "failed")
             return r
+
     return wrap
 
 
@@ -358,20 +418,25 @@ GUARD_OUTCOME = {"safe": "allow", "suspicious": "modify", "emergency": "modify"}
 
 def traced_guard(fn):
     """Session.check(text, source): hook_triggered/hook_completed, hook 'guard', outcome allow|modify|deny."""
+
     @functools.wraps(fn)
     async def wrap(s, text, source, *a, **k):
         if not enabled():
             return await fn(s, text, source, *a, **k)
         with pair("hook_triggered", "hook_completed", "hook_id", hook_name="guard", trigger_event=source, input=text) as out:
             v = await fn(s, text, source, *a, **k)
-            out.update(outcome=GUARD_OUTCOME.get(v.risk, "deny"),
-                       verdict={"risk": v.risk, "reason": v.reason, "confidence": getattr(v, "confidence", None)})
+            out.update(
+                outcome=GUARD_OUTCOME.get(v.risk, "deny"),
+                verdict={"risk": v.risk, "reason": v.reason, "confidence": getattr(v, "confidence", None)},
+            )
             return v
+
     return wrap
 
 
 def traced_retrieve(budget: int | None = None):
     """Session.retrieve(query): one tool 'context.retrieve', output read from the pack's trace dict."""
+
     def deco(fn):
         @functools.wraps(fn)
         async def wrap(s, query, *a, **k):
@@ -380,17 +445,27 @@ def traced_retrieve(budget: int | None = None):
             with pair("tool_use", "tool_result", "tool_call_id", tool_name="context.retrieve", input=query) as out:
                 pack = await fn(s, query, *a, **k)
                 tr = getattr(pack, "trace", None) or {}
-                out["output"] = {"intent": tr.get("intent"), "items": len(pack.items), "used_tokens": pack.tokens,
-                                 "budget": budget, "latency_ms": round(pack.ms, 1), "memo": tr.get("memo"),
-                                 "entities": tr.get("entities"), "known_facts": getattr(pack, "known_facts", None),
-                                 "top": [f"{i.kind}: {i.text[:120]}" for i in pack.items[:5]]}
+                out["output"] = {
+                    "intent": tr.get("intent"),
+                    "items": len(pack.items),
+                    "used_tokens": pack.tokens,
+                    "budget": budget,
+                    "latency_ms": round(pack.ms, 1),
+                    "memo": tr.get("memo"),
+                    "entities": tr.get("entities"),
+                    "known_facts": getattr(pack, "known_facts", None),
+                    "top": [f"{i.kind}: {i.text[:120]}" for i in pack.items[:5]],
+                }
                 return pack
+
         return wrap
+
     return deco
 
 
 def traced_expert(fn):
     """experts.ask(name, question, ...): a sub-agent 'expert:<name>' in the caller's session."""
+
     @functools.wraps(fn)
     async def wrap(name, question, *a, **k):
         if not enabled():
@@ -415,16 +490,19 @@ def traced_expert(fn):
         finally:
             end(sid, agent, outcome, summary, risk=risk)
             RUN.reset(tok)
+
     return wrap
 
 
 def traced_auto(fn):
     """Brain._auto(turn, goal, p, out, ...): the screen agent, a sub-agent of the run it's in. Its device steps
     (session.tool) land under 'screen-agent' because this sets RUN in the consumer's context while it iterates."""
+
     @functools.wraps(fn)
     def wrap(self, turn, goal, p, out, *a, **k):
         g = fn(self, turn, goal, p, out, *a, **k)
         return _sub_agent(g, "screen-agent", goal, out) if enabled() else g
+
     return wrap
 
 
@@ -466,8 +544,14 @@ def task_state(t: dict | None):
         ap = t.get("approval")
         ap = json.loads(ap) if isinstance(ap, str) and ap.startswith("{") else ap
         mem["wait"] = uuid.uuid4().hex[:12]
-        emit(sid, "family-task", "human_wait", input_id=mem["wait"], prompt=(ap or {}).get("question") if isinstance(ap, dict) else ap,
-             options=["approve", "decline"])
+        emit(
+            sid,
+            "family-task",
+            "human_wait",
+            input_id=mem["wait"],
+            prompt=(ap or {}).get("question") if isinstance(ap, dict) else ap,
+            options=["approve", "decline"],
+        )
     if st in TASK_END:
         _tasks.pop(t["id"], None)
         end(sid, "family-task", TASK_END[st], t.get("result") or t.get("error") or st)

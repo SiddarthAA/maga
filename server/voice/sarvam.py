@@ -1,4 +1,4 @@
-"""Sarvam voice chain (DECISIONS #10).
+"""Sarvam voice chain (docs/decisions.md #10).
 
 STT: realtime WebSocket `/speech-to-text-realtime/ws`, saaras:v4, mode=translate. Partials stream her own words
 (captions); the final of each utterance is the English pivot. Server VAD endpoints the turn after
@@ -7,6 +7,7 @@ merged with what she says next, so a slow speaker isn't cut off mid-thought.
 
 TTS: bulbul HTTP stream (`/text-to-speech/stream`), raw 16 kHz s16le PCM, one request per clause, cached on disk.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -16,8 +17,8 @@ import logging
 import os
 import re
 import time
+from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, aclosing
-from typing import AsyncIterator
 
 import httpx
 from sarvamai import AsyncSarvamAI
@@ -32,8 +33,8 @@ from .common import LOUD, ClauseTTS, detect_lang, ends_with_filler, peak, stt_la
 
 log = logging.getLogger("voice.sarvam")
 ELEVEN_NAMES = {"george", "eric", "alice", "sarah", "raju", "amit_gupta"}  # ElevenLabs presets a setting may still name
-CHUNK = 3200       # 100 ms at 16 kHz s16le: Sarvam's recommended frame
-PAIR_WAIT = 1.5    # s to wait for the other socket's final; a partial is never used as the final text
+CHUNK = 3200  # 100 ms at 16 kHz s16le: Sarvam's recommended frame
+PAIR_WAIT = 1.5  # s to wait for the other socket's final; a partial is never used as the final text
 CONNECT_TIMEOUT = 3.0  # s for both handshakes; a hung Sarvam fails over to OpenAI instead of stalling 10 s
 
 
@@ -93,7 +94,7 @@ class _Pair:
 
 class SarvamSTT:
     """Two realtime sockets get the same audio: mode=translate gives the English pivot, mode=codemix gives her own
-    words (Hindi in Devanagari, English in Latin, so the turn's language can be read off it; DECISIONS #35).
+    words (Hindi in Devanagari, English in Latin, so the turn's language can be read off it; docs/decisions.md #35).
     Partials are a sliding-window re-decode: once VAD hears the end of speech they drop the first words and repeat the
     last ("को फ़ोन लगाओ लगाओ"), so those late partials are not forwarded and never become the final text.
 
@@ -101,37 +102,43 @@ class SarvamSTT:
     so connecting is never on the critical path and Sarvam's 1800 s session cap never bites. A failure moves only
     that utterance to OpenAI; after 3 failures in a row OpenAI is preferred for 60 s, then Sarvam is tried again."""
 
-    RECYCLE_S = 20 * 60    # replace a spare well before Sarvam's 1800 s session cap
-    OPEN_TIMEOUT = 8.0     # background opens can take their time; the critical path never waits on them
-    BREAKER = (3, 60.0)    # consecutive failures -> prefer OpenAI for this many seconds
+    RECYCLE_S = 20 * 60  # replace a spare well before Sarvam's 1800 s session cap
+    OPEN_TIMEOUT = 8.0  # background opens can take their time; the critical path never waits on them
+    BREAKER = (3, 60.0)  # consecutive failures -> prefer OpenAI for this many seconds
 
     def __init__(self):
         self.client = _client()
-        self.silence_ms = int(os.environ.get("STT_SILENCE_MS", "1000"))   # end-of-turn silence (server VAD)
+        self.silence_ms = int(os.environ.get("STT_SILENCE_MS", "1000"))  # end-of-turn silence (server VAD)
         self.hold_ms = int(os.environ.get("STT_FILLER_HOLD_MS", "1500"))  # extra wait after a trailing filler
         self.stream_type = os.environ.get("STT_STREAM_TYPE", "fast")
         self.fallback = None
         if os.environ.get("STT_FALLBACK", "openai") == "openai" and os.environ.get("OPENAI_API_KEY"):
             from .openai_stt import OpenAISTT
+
             self.fallback = OpenAISTT()
-        self._spares: dict[str, asyncio.Task] = {}   # config key -> task opening (or holding) the next pair
+        self._spares: dict[str, asyncio.Task] = {}  # config key -> task opening (or holding) the next pair
         self._users: dict[str, int] = {}
         self._fails, self._breaker_until = 0, 0.0
 
     # --- socket pool ----------------------------------------------------------------------------------------
 
     def _kw(self, lang, keyterms) -> dict:
-        return dict(language_code=stt_lang(lang), model="saaras:v4", stream_type=self.stream_type, encoding="linear16",
-                    sample_rate="16000", silence_duration_ms=str(self.silence_ms),
-                    keyterms=json.dumps(keyterms[:50], ensure_ascii=False) if keyterms else None)
+        return dict(
+            language_code=stt_lang(lang),
+            model="saaras:v4",
+            stream_type=self.stream_type,
+            encoding="linear16",
+            sample_rate="16000",
+            silence_duration_ms=str(self.silence_ms),
+            keyterms=json.dumps(keyterms[:50], ensure_ascii=False) if keyterms else None,
+        )
 
     async def _open(self, kw: dict, timeout: float) -> _Pair:
         connect = self.client.speech_to_text_realtime_streaming.connect
         stack = AsyncExitStack()
         try:
             async with asyncio.timeout(timeout):  # both handshakes in parallel (~300 ms each)
-                en, hi = await asyncio.gather(*(stack.enter_async_context(connect(mode=m, **kw))
-                                                for m in ("translate", "codemix")))
+                en, hi = await asyncio.gather(*(stack.enter_async_context(connect(mode=m, **kw)) for m in ("translate", "codemix")))
         except BaseException:
             await stack.aclose()
             raise
@@ -150,11 +157,11 @@ class SarvamSTT:
         if pair and (pair.dead or pair.age() > self.RECYCLE_S):
             asyncio.create_task(pair.close())
             pair = None
-        self._spare(key, kw)                      # the next utterance's pair starts opening now
-        if pair is None:                          # no healthy spare: open one on the spot
+        self._spare(key, kw)  # the next utterance's pair starts opening now
+        if pair is None:  # no healthy spare: open one on the spot
             pair = await self._open(kw, CONNECT_TIMEOUT)
         mark(session, "stt_connect", (time.perf_counter() - t0) * 1000, provider="sarvam", spare_age_s=round(pair.age()))
-        pair.pinger.cancel()                      # in use now: the utterance streams audio
+        pair.pinger.cancel()  # in use now: the utterance streams audio
         return pair
 
     async def _maintain(self, key: str, kw: dict):
@@ -172,8 +179,9 @@ class SarvamSTT:
 
     # --- the stream -----------------------------------------------------------------------------------------
 
-    async def stream(self, audio: AsyncIterator[bytes], lang: Lang, session: str = "voice",
-                     keyterms: list[str] | None = None, listen=None) -> AsyncIterator[Transcript]:
+    async def stream(
+        self, audio: AsyncIterator[bytes], lang: Lang, session: str = "voice", keyterms: list[str] | None = None, listen=None
+    ) -> AsyncIterator[Transcript]:
         """16 kHz mono s16le in; partials (her words) and one final per turn (her words + English) out.
         Runs for as long as `audio` yields; ending the iterator finalizes the last turn. `keyterms`: names, places and
         medicines to bias recognition (up to 50). Each utterance gets its own Sarvam session (see the class doc).
@@ -184,21 +192,21 @@ class SarvamSTT:
         terms = list(keyterms or [])
         variants = {False: self._kw(lang, terms), True: self._kw(lang, [t for t in terms if not _name_term(t)])}
         keys = {k: json.dumps(v, sort_keys=True) for k, v in variants.items()}
-        for k in set(keys.values()):     # both variants get a warm spare, so neither window pays a connect
+        for k in set(keys.values()):  # both variants get a warm spare, so neither window pays a connect
             self._users[k] = self._users.get(k, 0) + 1
         for expecting, key in keys.items():
             if key not in self._spares:
                 self._spare(key, variants[expecting])
         upkeep = [asyncio.create_task(self._maintain(keys[e], variants[e])) for e in {keys[True]: True, keys[False]: False}.values()]
         src: asyncio.Queue = asyncio.Queue()
-        turn = bytearray()               # this utterance's audio so far: replayed on reconnect or failover
+        turn = bytearray()  # this utterance's audio so far: replayed on reconnect or failover
         state = {"eof": False, "cut": 0, "lid": None, "reset": False, "carry": None, "q": None}
 
         def now_listen():
             r = listen() if listen else None
             return r if isinstance(r, tuple) else (r, False)
 
-        async def reader():              # the only consumer of `audio`, so a failover never cancels it mid-read
+        async def reader():  # the only consumer of `audio`, so a failover never cancels it mid-read
             try:
                 async for c in audio:
                     await src.put(c)
@@ -212,7 +220,7 @@ class SarvamSTT:
                 if (c := await src.get()) is None:
                     state["eof"] = True
                     break
-                if listen and now_listen()[0] != state["lid"]:   # a new listen began: this utterance is stale
+                if listen and now_listen()[0] != state["lid"]:  # a new listen began: this utterance is stale
                     state["reset"], state["carry"] = True, c
                     if state["q"]:
                         state["q"].put_nowait(("reset", ListenReset()))
@@ -225,7 +233,7 @@ class SarvamSTT:
         try:
             while not state["eof"]:
                 c, pending = (pending, None) if pending is not None else (await src.get(), None)
-                if c is None:            # no socket while she's silent: wait for the next utterance's first voice
+                if c is None:  # no socket while she's silent: wait for the next utterance's first voice
                     break
                 lid, expecting = now_listen()
                 if lid != state["lid"]:  # audio left over from an older listen is not part of this one
@@ -268,12 +276,12 @@ class SarvamSTT:
                                 mark(session, "stt_provider", 0, provider="openai", via=via)
                                 state["cut"] = len(turn)
                                 break
-                if state["reset"]:       # drop the stale utterance; the new listen starts with the chunk that showed it
+                if state["reset"]:  # drop the stale utterance; the new listen starts with the chunk that showed it
                     mark(session, "stt_listen_reset", 0, provider=via.split()[0], dropped_s=round(len(turn) / 32000, 2))
                     turn.clear()
                     pending = state["carry"]
                     continue
-                del turn[:state["cut"] or len(turn)]   # keep only audio that arrived after the final
+                del turn[: state["cut"] or len(turn)]  # keep only audio that arrived after the final
         finally:
             task.cancel()
             for u in upkeep:
@@ -306,7 +314,7 @@ class SarvamSTT:
     async def _utterance(self, pair: _Pair, audio, lang, session, state, turn) -> AsyncIterator[Transcript]:
         t = {"voice": None, "last_voice": None, "end": None, "partial": False, "sent": time.monotonic(), "eos": False}
         q: asyncio.Queue = asyncio.Queue()
-        state["q"] = q                   # chunks() posts a ListenReset here when a new listen starts
+        state["q"] = q  # chunks() posts a ListenReset here when a new listen starts
         en, hi = both = pair.en, pair.hi
 
         async def push(pcm: bytes):
@@ -330,7 +338,7 @@ class SarvamSTT:
                     await push(buf)
                 t["eos"] = True
                 await asyncio.gather(*(ws.send_realtime_end(RealtimeEnd()) for ws in both))
-            except Exception as e:     # socket died under us: fail this utterance (-> reconnect or failover)
+            except Exception as e:  # socket died under us: fail this utterance (-> reconnect or failover)
                 await q.put(("send", e))
 
         async def recv(tag, ws):
@@ -354,10 +362,10 @@ class SarvamSTT:
 
         tasks = [asyncio.create_task(c) for c in (send(), recv("en", en), recv("hi", hi), keepalive())]
         finals: dict[str, dict[int, str]] = {"en": {}, "hi": {}}
-        seen: dict[int, float] = {}            # utterance_idx -> when its first final arrived
-        done: set[int] = set()                 # utterances already emitted (a late final must not re-emit)
-        settled: set[int] = set()              # utterances whose speech ended on the caption socket
-        held, held_until, merging = None, 0.0, False   # a turn that ended on a filler ("aur...")
+        seen: dict[int, float] = {}  # utterance_idx -> when its first final arrived
+        done: set[int] = set()  # utterances already emitted (a late final must not re-emit)
+        settled: set[int] = set()  # utterances whose speech ended on the caption socket
+        held, held_until, merging = None, 0.0, False  # a turn that ended on a filler ("aur...")
         partial, live = "", 2
         try:
             while True:
@@ -372,9 +380,15 @@ class SarvamSTT:
                     raise m
                 if tag and m is None:
                     live -= 1
-                elif ev == "transcript.partial" and tag == "hi" and m.text and not t["eos"] \
-                        and m.utterance_idx not in settled and m.utterance_idx not in done \
-                        and len(m.text) >= len(partial):   # a shorter re-decode would make the caption flicker back
+                elif (
+                    ev == "transcript.partial"
+                    and tag == "hi"
+                    and m.text
+                    and not t["eos"]
+                    and m.utterance_idx not in settled
+                    and m.utterance_idx not in done
+                    and len(m.text) >= len(partial)
+                ):  # a shorter re-decode would make the caption flicker back
                     if not t["partial"] and t["voice"]:
                         mark(session, "stt_first_partial", (time.perf_counter() - t["voice"]) * 1000, provider="sarvam")
                     t["partial"], partial, merging = True, m.text, held is not None
@@ -384,8 +398,7 @@ class SarvamSTT:
                 elif ev == "vad.speech_end" and tag == "en":
                     t["end"] = time.perf_counter()
                     if t["last_voice"]:
-                        mark(session, "endpoint", (t["end"] - t["last_voice"]) * 1000, provider="sarvam",
-                             silence_ms=self.silence_ms)
+                        mark(session, "endpoint", (t["end"] - t["last_voice"]) * 1000, provider="sarvam", silence_ms=self.silence_ms)
                 elif ev == "transcript.final" and m.utterance_idx not in done:
                     finals[tag][m.utterance_idx] = m.text.strip()
                     seen.setdefault(m.utterance_idx, time.perf_counter())
@@ -396,13 +409,13 @@ class SarvamSTT:
                     if m.is_fatal:
                         raise RuntimeError(f"sarvam stt {m.code}: {m.message}")
                 now = time.perf_counter()
-                for idx in sorted(seen):       # a turn is done when both sockets finalized it (or the wait ran out)
+                for idx in sorted(seen):  # a turn is done when both sockets finalized it (or the wait ran out)
                     if not (idx in finals["en"] and idx in finals["hi"]) and now < seen[idx] + PAIR_WAIT and live:
                         continue
                     del seen[idx]
                     done.add(idx)
                     nat, eng = finals["hi"].pop(idx, ""), finals["en"].pop(idx, "")
-                    if not nat:                # no caption final: English beats a garbled partial
+                    if not nat:  # no caption final: English beats a garbled partial
                         log.warning("sarvam stt: no transcribe final for utterance %s", idx)
                     nat, eng = nat or eng, eng or nat
                     nat, eng = _join(held and held[0], nat), _join(held and held[1], eng)
@@ -413,7 +426,7 @@ class SarvamSTT:
                     elif nat or eng:
                         state["cut"] = len(turn)
                         yield self._final(session, lang, nat, eng, t)
-                        return                 # one utterance per session: the pair is closed by the caller
+                        return  # one utterance per session: the pair is closed by the caller
                 if held and not seen and (not live or (not merging and now >= held_until)):
                     state["cut"] = len(turn)
                     yield self._final(session, lang, *held, t, held=True)
@@ -428,8 +441,14 @@ class SarvamSTT:
     def _final(session, lang, native, english, t, held=False) -> Transcript:
         now = time.perf_counter()
         if t["last_voice"]:
-            mark(session, "stt_final", (now - t["last_voice"]) * 1000, provider="sarvam",
-                 finalize_ms=round((now - t["end"]) * 1000, 1) if t["end"] else None, held=held)
+            mark(
+                session,
+                "stt_final",
+                (now - t["last_voice"]) * 1000,
+                provider="sarvam",
+                finalize_ms=round((now - t["end"]) * 1000, 1) if t["end"] else None,
+                held=held,
+            )
         mark(session, "stt_provider", 0, provider="sarvam", via="sarvam")
         t.update(voice=None, last_voice=None, end=None, partial=False)
         return Transcript(text=native, final=True, lang=detect_lang(native, lang), english=english)
@@ -445,24 +464,27 @@ class SarvamTTS(ClauseTTS):
     def __init__(self):
         self.client = _client()
         self.model = os.environ.get("TTS_MODEL", "bulbul:v4-flash")
-        # voice lab (context/research/voice-lab.md): shubh_enhi_companion sounded breathy to Sid; rahul_hi_conversational
+        # voice lab (docs/research/voice-lab.md): shubh_enhi_companion sounded breathy to Sid; rahul_hi_conversational
         # at temperature 0.3 won the side-by-side son final. TTS_VOICE=kavya_hi_conversational TTS_PACE=1.0 for the daughter.
         self.voice = os.environ.get("TTS_VOICE", "rahul_hi_conversational")
         self.pace = float(os.environ.get("TTS_PACE", "0.9"))  # calibration knob: slower can help elderly ears
         self.temperature = float(os.environ.get("TTS_TEMPERATURE", "0.3"))
-        # the daughter voice (DECISIONS 54): kavya_hi_conversational at pace 1.0 led the lab's Sarvam daughters
+        # the daughter voice (docs/decisions.md #54): kavya_hi_conversational at pace 1.0 led the lab's Sarvam daughters
         self.daughter = os.environ.get("TTS_VOICE_DAUGHTER", "kavya_hi_conversational")
-        self.settings = {self.voice: (self.pace, self.temperature),
-                         self.daughter: (float(os.environ.get("TTS_PACE_DAUGHTER", "1.0")), None)}
-        if os.environ.get("TTS_FALLBACK", "aws") == "aws":   # a failed Sarvam clause is spoken by Polly instead
+        self.settings = {
+            self.voice: (self.pace, self.temperature),
+            self.daughter: (float(os.environ.get("TTS_PACE_DAUGHTER", "1.0")), None),
+        }
+        if os.environ.get("TTS_FALLBACK", "aws") == "aws":  # a failed Sarvam clause is spoken by Polly instead
             from .aws import PollyTTS
+
             self.fallback = PollyTTS()
 
     def resolve(self, voice: str | None) -> str:
         if voice == "daughter":
             return self.daughter
         if not voice or voice == "son" or re.fullmatch(r"[A-Za-z0-9]{20}", voice) or voice in ELEVEN_NAMES:
-            return self.voice    # 'son', nothing, or an ElevenLabs voice the user's settings still name
+            return self.voice  # 'son', nothing, or an ElevenLabs voice the user's settings still name
         return voice
 
     def persona(self, voice: str) -> str:
@@ -475,17 +497,24 @@ class SarvamTTS(ClauseTTS):
     async def _api(self, text: str, lang: Lang, voice: str) -> AsyncIterator[bytes]:
         carry = b""
         pace, temp = self.settings.get(voice, (self.pace, self.temperature))
-        async with aclosing(self.client.text_to_speech.convert_stream(
-            text=text, language_code=lang, speaker=voice, model=self.model, pace=pace,
-            **({"temperature": temp} if temp is not None else {}), speech_sample_rate=16000, output_audio_codec="linear16",
-        )) as chunks:
+        async with aclosing(
+            self.client.text_to_speech.convert_stream(
+                text=text,
+                language_code=lang,
+                speaker=voice,
+                model=self.model,
+                pace=pace,
+                **({"temperature": temp} if temp is not None else {}),
+                speech_sample_rate=16000,
+                output_audio_codec="linear16",
+            )
+        ) as chunks:
             async for b in chunks:
                 b, carry = _even(carry + b)
                 if b:
                     yield b
 
-    async def warm(self, lang: Lang = "hi-IN", phrases: list[str] | None = None,
-                   voices: tuple = ("son", "daughter")) -> None:
+    async def warm(self, lang: Lang = "hi-IN", phrases: list[str] | None = None, voices: tuple = ("son", "daughter")) -> None:
         await self.client._client_wrapper.httpx_client.httpx_client.get("https://api.sarvam.ai/")  # 404, warms TLS
         await super().warm(lang, phrases, voices)
 

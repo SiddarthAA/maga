@@ -61,6 +61,7 @@ def test_local_seed_and_telegram(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from api import app as appmod, store
+
     monkeypatch.setattr(store, "PATH", tmp_path / "maga.db")
     (tmp_path / "seed.local.json").write_text(json.dumps({"people": [{"name": "Kavya", "relation": "daughter"}]}))
     sent = []
@@ -93,17 +94,22 @@ def test_households_and_profile_feed_the_engine(client):
     assert client.delete(f"{B}/households/village").status_code == 409  # still has a member
 
     P = f"{B}/users/amma/profile"
-    m = client.post(f"{P}/medications", json={"name": "Metformin", "dose": "500 mg", "times": ["9:00", "21:00"],
-                                              "food": "after dinner", "purpose": "diabetes"}).json()
+    m = client.post(
+        f"{P}/medications",
+        json={"name": "Metformin", "dose": "500 mg", "times": ["9:00", "21:00"], "food": "after dinner", "purpose": "diabetes"},
+    ).json()
     assert m["data"]["times"] == ["09:00", "21:00"]
     t, u, text, kind, meta = engine.written[-1]
     assert kind == "medication" and meta == m["data"] | {"id": m["id"]} and text == ""  # context's shape; it writes the sentence
     assert client.post(f"{P}/medications", json={"name": "X", "times": ["25:00"]}).status_code == 422
     assert client.patch(f"{P}/medications/{m['id']}", json={"dose": "1000 mg"}).json()["data"]["dose"] == "1000 mg"
-    r = client.post(f"{P}/relations", json={"src": "Siddarth", "rel": "son-of", "dst": "Amma"}).json()
-    assert engine.written[-1][3:] == ("relation", {"src": "Siddarth", "rel": "son-of", "dst": "Amma", "id": r["id"]})
-    for section, body in (("conditions", {"name": "diabetes"}), ("doctors", {"name": "Dr. Sharma"}),
-                          ("preferences", {"text": "likes morning bhajans"})):
+    r = client.post(f"{P}/relations", json={"src": "Ravi", "rel": "son-of", "dst": "Amma"}).json()
+    assert engine.written[-1][3:] == ("relation", {"src": "Ravi", "rel": "son-of", "dst": "Amma", "id": r["id"]})
+    for section, body in (
+        ("conditions", {"name": "diabetes"}),
+        ("doctors", {"name": "Dr. Sharma"}),
+        ("preferences", {"text": "likes morning bhajans"}),
+    ):
         assert client.post(f"{P}/{section}", json=body).status_code == 201
     assert [w[3] for w in engine.written[-3:]] == ["condition", "doctor", "preference"]
     assert len(client.get(f"{P}/medications").json()) == 1 and client.get(f"{P}/bogus").status_code == 404

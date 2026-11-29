@@ -40,4 +40,4 @@ guardrails:
   rules:
     - One video, never a playlist of unknown length; skip Shorts (under 60 s) and anything over 1 hour unless asked.
     - Prefer her language (Devanagari or 'Hindi' in the title for a Hindi speaker).
-  escalate_to: Siddarth (her son)
+  escalate_to: Ravi (her son)

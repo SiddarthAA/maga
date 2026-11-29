@@ -7,6 +7,7 @@
 risk=emergency: a red-flag symptom (card rule or the model's own tag); Maga turns it into alert_family.
 risk=caution: the expert declined and escalated (dose change, diagnosis, not in its sources).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -16,7 +17,7 @@ import itertools
 import json
 import re
 import time
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
 
 import yaml
@@ -46,7 +47,7 @@ def spoken(text: str) -> str:
     return _ANY.sub("", text).strip()
 
 
-@lru_cache(maxsize=None)
+@cache
 def load_card(ref: str) -> dict:
     """A card by name ('health') or path ('cards/health.yaml', relative to cwd or to this package)."""
     p = Path(ref)
@@ -71,17 +72,27 @@ def list_experts() -> list[dict]:
     from context import engine as ce
 
     from .actions import RUNTIMES
+
     out, builtin = [], {p.stem for p in CARDS.glob("*.yaml")}
     paths = sorted(CARDS.glob("*.yaml")) + sorted(p for p in USER_CARDS.glob("*.yaml") if p.stem not in builtin)
     for c in (load_card(str(p)) for p in paths):
         src = {k: v for k, v in (c.get("sources") or {}).items() if v}
         rt = c.get("runtime")
-        out.append({"name": c["name"], "title": c.get("title", c["name"]), "goal": (c.get("goal") or "").strip(),
-                    "kind": c.get("kind", "knowledge"),
-                    "built": rt in RUNTIMES if rt else (ce.DATA / f"expert-{c['name']}" / f"{KB_USER}.db").exists(),
-                    "sources": src, "tools": [t if isinstance(t, str) else next(iter(t)) for t in c.get("tools") or []],
-                    "user_made": bool(c.get("user_made")), "users": c.get("users") or [],
-                    "made_by": "family" if c.get("user_made") else "maga", **_made(c)})
+        out.append(
+            {
+                "name": c["name"],
+                "title": c.get("title", c["name"]),
+                "goal": (c.get("goal") or "").strip(),
+                "kind": c.get("kind", "knowledge"),
+                "built": rt in RUNTIMES if rt else (ce.DATA / f"expert-{c['name']}" / f"{KB_USER}.db").exists(),
+                "sources": src,
+                "tools": [t if isinstance(t, str) else next(iter(t)) for t in c.get("tools") or []],
+                "user_made": bool(c.get("user_made")),
+                "users": c.get("users") or [],
+                "made_by": "family" if c.get("user_made") else "maga",
+                **_made(c),
+            }
+        )
     return out
 
 
@@ -99,6 +110,7 @@ def _made(c: dict) -> dict:
             rows = [json.loads(x) for x in (d / "results.jsonl").read_text().splitlines()]
             if rows and "base" in rows[0]:
                 from . import evaluate, quick_eval
+
                 out["eval"] = quick_eval.summarize(rows) if "group" in rows[0] else evaluate.summary(rows)
     except (ValueError, KeyError, OSError):
         pass
@@ -108,6 +120,7 @@ def _made(c: dict) -> dict:
 async def household(tenant: str, user: str, query: str, budget: int = 400):
     """Her household context (profile, places...). Not traced in her X-ray while an eval runs."""
     from context import make_engine
+
     eng = await asyncio.to_thread(make_engine)
     return await asyncio.to_thread(eng.retrieve_sync, tenant, user, query, budget, log=TRACE.get())
 
@@ -119,6 +132,7 @@ def expand(card: dict, question: str) -> str:
     def hit(n: str) -> bool:  # Latin aliases match whole words ('ors' not in 'doctors'); Devanagari by substring
         n = str(n).lower()
         return bool(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", q)) if n.isascii() else n in q
+
     extra = [k for k, names in (card.get("aliases") or {}).items() if any(hit(n) for n in names)]
     return question + (" " + " ".join(extra) if extra else "")
 
@@ -132,7 +146,7 @@ def _row(r) -> str:
     return "; ".join(f"{k}: {v}" for k, v in r.items() if v not in (None, "")) if isinstance(r, dict) else str(r)
 
 
-@lru_cache(maxsize=None)
+@cache
 def user_rows(name: str, user: str) -> tuple[str, ...]:
     """Her rows from the card's user_files: JSON {user: [rows]} or CSV (filtered by a `user` column if any)."""
     rows = []
@@ -151,10 +165,25 @@ async def _kb(card: dict, *queries: str, k: int = 6):
     question steered by her own data) run in parallel and interleave, deduped, up to k items."""
     from context import make_engine
     from core.contracts import ContextPack
+
     eng = await asyncio.to_thread(make_engine)
-    packs = await asyncio.gather(*(asyncio.to_thread(eng.retrieve_sync, f"expert-{card['name']}", KB_USER, q, 1500,
-                                                     channels=("dense", "bm25"), k=k, profile=False, route=False,
-                                                     log=False) for q in queries))
+    packs = await asyncio.gather(
+        *(
+            asyncio.to_thread(
+                eng.retrieve_sync,
+                f"expert-{card['name']}",
+                KB_USER,
+                q,
+                1500,
+                channels=("dense", "bm25"),
+                k=k,
+                profile=False,
+                route=False,
+                log=False,
+            )
+            for q in queries
+        )
+    )
     items, seen = [], set()
     for row in itertools.zip_longest(*(p.items for p in packs)):
         for it in row:
@@ -178,13 +207,15 @@ async def _mine(card: dict, question: str, tenant: str | None, user: str | None)
 
 
 _TRANS: dict[str, str] = {}
-TRANSLIT = ("Transliterate each name into Devanagari script, the way a Hindi speaker would write it. Reply with only a "
-            "JSON list of strings, same order, each written ONLY in Devanagari letters (digits may stay). Example: "
-            '["Phoenix Mall", "Metformin"] -> ["फ़ीनिक्स मॉल", "मेटफॉर्मिन"]')
+TRANSLIT = (
+    "Transliterate each name into Devanagari script, the way a Hindi speaker would write it. Reply with only a "
+    "JSON list of strings, same order, each written ONLY in Devanagari letters (digits may stay). Example: "
+    '["Phoenix Mall", "Metformin"] -> ["फ़ीनिक्स मॉल", "मेटफॉर्मिन"]'
+)
 
 
 async def to_devanagari(names: list[str], card: dict | None = None) -> dict[str, str]:
-    """Names as a Hindi speaker says them, in Devanagari, for Hindi lines (DECISIONS 33): the card's Devanagari
+    """Names as a Hindi speaker says them, in Devanagari, for Hindi lines (docs/decisions.md #33): the card's Devanagari
     alias first (metformin -> मेटफॉर्मिन), else one fast-model call (cached; 2.5 s cap, falls back to the name)."""
     out, todo = {}, []
     aliases = (card or {}).get("aliases") or {}
@@ -204,15 +235,18 @@ async def to_devanagari(names: list[str], card: dict | None = None) -> dict[str,
         import os
 
         from brain import llm
+
         fast = llm.models()[0]
         model = os.environ.get("EXPERTS_TRANSLIT_MODEL") or ("gpt-5.4-nano" if fast.startswith("gpt") else fast)
 
         async def call():  # plain text: a forced tool call echoes the Latin names back unchanged
             out = ""
-            async for ev in llm.stream(model, TRANSLIT, [{"role": "user", "content": [
-                    {"text": json.dumps(todo, ensure_ascii=False)}]}], max_tokens=200):
+            async for ev in llm.stream(
+                model, TRANSLIT, [{"role": "user", "content": [{"text": json.dumps(todo, ensure_ascii=False)}]}], max_tokens=200
+            ):
                 out += ev if isinstance(ev, str) else ""
-            return json.loads(out[out.index("["):out.rindex("]") + 1])
+            return json.loads(out[out.index("[") : out.rindex("]") + 1])
+
         try:  # measured: nano ~0.6 s, mini ~1.5 s
             got = await asyncio.wait_for(call(), 2.5)
         except Exception:
@@ -253,42 +287,54 @@ def demo_ok(card: dict, tenant: str | None) -> bool:
 async def profile_meta(tenant: str, user: str, kind: str) -> list[dict]:
     """The structured meta of her live profile facts of one kind (her file + her household's), newest first."""
     from context import make_engine
+
     eng = await asyncio.to_thread(make_engine)
 
     def read():
         rows = eng.list(tenant, user, kind=kind, limit=100)
         if rows and "meta" in rows[0]:
             return [r["meta"] for r in rows if r.get("meta")]
-        # ponytail: engine.list() returns no meta yet, so read the fact rows' meta column (asked #context for it)
+        # ponytail: engine.list() returns no meta yet, so read the fact rows' meta column
         out = []
         files = eng._files(tenant, user) if hasattr(eng, "_files") else [(user, "personal")]
         for owner, _ in files:
             for (raw,) in eng.ns(tenant, owner).db.execute(
-                    "select meta from fact where kind=? and superseded_by is null and meta is not null order by id desc",
-                    (kind,)):
+                "select meta from fact where kind=? and superseded_by is null and meta is not null order by id desc", (kind,)
+            ):
                 if m := json.loads(raw or "{}"):
                     out.append(m)
         return out
+
     return await asyncio.to_thread(read)
 
 
-VOICE = {  # DECISIONS 54: per parent, Maga speaks as her son or her daughter; Hindi self-gender follows
+VOICE = {  # docs/decisions.md #54: per parent, Maga speaks as her son or her daughter; Hindi self-gender follows
     "son": "You are Maga and speak as her son: in Hindi always use masculine forms for yourself (मैं बता सकता हूँ, "
-           "देख रहा हूँ, बताता हूँ, पूछूँगा); never सकती / रही / पूछूँगी for yourself.",
+    "देख रहा हूँ, बताता हूँ, पूछूँगा); never सकती / रही / पूछूँगी for yourself.",
     "daughter": "You are Maga and speak as her daughter: in Hindi always use feminine forms for yourself (मैं बता "
-                "सकती हूँ, कर रही हूँ, बताती हूँ, पूछूँगी); never सकता / रहा / पूछूँगा for yourself.",
+    "सकती हूँ, कर रही हूँ, बताती हूँ, पूछूँगी); never सकता / रहा / पूछूँगा for yourself.",
 }
 # How EVERY expert talks to her (shared, so cards made from the web form inherit it); overrides the card persona
-SPEAK = ("HOW TO SPEAK (these override anything above): you are Maga speaking in the FIRST PERSON straight to her "
-         "('मैं' / 'I', 'आप' / 'you'); never call yourself Maga or मगा. Plain words a 72-year-old understands: 'दर्द की "
-         "गोली' / 'pain tablet', 'BP की दवाई', 'शुगर की दवाई', 'सूजन', never jargon (NSAID, एनएसएआईडी, antihypertensive, "
-         "analgesic, hepatic, renal, contraindicated, osteoarthritis-type terms without a plain word). At most 3 short "
-         "sentences in ONE paragraph, plus one 'please ask Dr. Sharma' line when it's needed.")
+SPEAK = (
+    "HOW TO SPEAK (these override anything above): you are Maga speaking in the FIRST PERSON straight to her "
+    "('मैं' / 'I', 'आप' / 'you'); never call yourself Maga or मगा. Plain words a 72-year-old understands: 'दर्द की "
+    "गोली' / 'pain tablet', 'BP की दवाई', 'शुगर की दवाई', 'सूजन', never jargon (NSAID, एनएसएआईडी, antihypertensive, "
+    "analgesic, hepatic, renal, contraindicated, osteoarthritis-type terms without a plain word). At most 3 short "
+    "sentences in ONE paragraph, plus one 'please ask Dr. Sharma' line when it's needed."
+)
 # jargon the model still lets through -> plain words (Hindi lines first, then English)
-PLAIN = [(r"एनएसएआईडी(ज़|स)?|एन\.?एस\.?ए\.?आई\.?डी\.?", "दर्द की गोली"), (r"NSAIDs?\b(?=[^\u0900-\u097F]*[\u0900-\u097F])", "दर्द की गोली"),
-         (r"एंटी-?हाइपरटेंसिव", "BP की दवाई"), (r"एनाल्जेसिक", "दर्द की दवा"), (r"हाइपरटेंशन", "हाई BP"),
-         (r"\bNSAIDs\b", "pain tablets like ibuprofen"), (r"\bNSAID\b", "pain tablet like ibuprofen"),
-         (r"\bantihypertensives?\b", "BP tablet"), (r"\banalgesics?\b", "pain tablet"), (r"\bcontraindicated\b", "not safe")]
+PLAIN = [
+    (r"एनएसएआईडी(ज़|स)?|एन\.?एस\.?ए\.?आई\.?डी\.?", "दर्द की गोली"),
+    (r"NSAIDs?\b(?=[^\u0900-\u097F]*[\u0900-\u097F])", "दर्द की गोली"),
+    (r"एंटी-?हाइपरटेंसिव", "BP की दवाई"),
+    (r"एनाल्जेसिक", "दर्द की दवा"),
+    (r"हाइपरटेंशन", "हाई BP"),
+    (r"\bNSAIDs\b", "pain tablets like ibuprofen"),
+    (r"\bNSAID\b", "pain tablet like ibuprofen"),
+    (r"\bantihypertensives?\b", "BP tablet"),
+    (r"\banalgesics?\b", "pain tablet"),
+    (r"\bcontraindicated\b", "not safe"),
+]
 _DOC = re.compile(r"\bDr\b|डॉ|doctor", re.I)
 
 
@@ -312,10 +358,14 @@ def plain_voice(text: str, max_sentences: int = 3) -> str:
 
 _SENT = re.compile(r"[^।.!?\n]+")
 _SELF = {  # first-person forms of the WRONG gender for each speaker
-    "son": (re.compile(r"(सकती|रही|करती|बताती|देती|चाहती|पाती|लेती|समझती|देखती)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)"),
-            re.compile(r"(ूँगी|ूंगी)(?=[\s।,.!?]|$)")),
-    "daughter": (re.compile(r"(सकता|रहा|करता|बताता|देता|चाहता|पाता|लेता|समझता|देखता)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)"),
-                 re.compile(r"(ूँगा|ूंगा)(?=[\s।,.!?]|$)")),
+    "son": (
+        re.compile(r"(सकती|रही|करती|बताती|देती|चाहती|पाती|लेती|समझती|देखती)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)"),
+        re.compile(r"(ूँगी|ूंगी)(?=[\s।,.!?]|$)"),
+    ),
+    "daughter": (
+        re.compile(r"(सकता|रहा|करता|बताता|देता|चाहता|पाता|लेता|समझता|देखता)(?=\s*(हूँ|हूं)|[\s।,.!?]|$)"),
+        re.compile(r"(ूँगा|ूंगा)(?=[\s।,.!?]|$)"),
+    ),
 }
 
 
@@ -328,22 +378,35 @@ def wrong_self_gender(text: str, speaker: str = "son") -> bool:
         return True
     for sent in _SENT.findall(text):
         for m in part.finditer(sent):
-            if m.group(2) or ("मैं" in sent and not re.match(r"\s*(है|हैं)", sent[m.end():])):
+            if m.group(2) or ("मैं" in sent and not re.match(r"\s*(है|हैं)", sent[m.end() :])):
                 return True
     return False
 
 
-_F2M = {"सकती": "सकता", "रही": "रहा", "करती": "करता", "बताती": "बताता", "देती": "देता", "चाहती": "चाहता",
-        "पाती": "पाता", "लेती": "लेता", "समझती": "समझता", "देखती": "देखता", "ूँगी": "ूँगा", "ूंगी": "ूंगा"}
+_F2M = {
+    "सकती": "सकता",
+    "रही": "रहा",
+    "करती": "करता",
+    "बताती": "बताता",
+    "देती": "देता",
+    "चाहती": "चाहता",
+    "पाती": "पाता",
+    "लेती": "लेता",
+    "समझती": "समझता",
+    "देखती": "देखता",
+    "ूँगी": "ूँगा",
+    "ूंगी": "ूंगा",
+}
 _SWAP = {"son": _F2M, "daughter": {v: k for k, v in _F2M.items()}}
 
 
-@lru_cache(maxsize=None)
+@cache
 def her_voice(tenant: str | None, user: str | None, hindi: bool) -> tuple[str, bool, tuple[str, ...]]:
     """(the word Maga calls her, female?, other words the model uses for her) from brain's persona pack
     ([users.<user>] address / gender / other_words); else her name, female."""
     try:
         from brain.brain import persona
+
         u = (persona(tenant or DEMO_TENANT).get("users") or {}).get(user or "") or {}
     except Exception:
         u = {}
@@ -354,8 +417,7 @@ def her_voice(tenant: str | None, user: str | None, hindi: bool) -> tuple[str, b
 _TO_HER = {"ते हैं": "ती हैं", "रहे हैं": "रही हैं", "गे?": "गी?"}  # masculine आप-forms -> feminine (and back)
 
 
-def fix_her_voice(text: str, addr: str, female: bool = True, others: tuple[str, ...] = (),
-                  speaker: str = "son") -> str:
+def fix_her_voice(text: str, addr: str, female: bool = True, others: tuple[str, ...] = (), speaker: str = "son") -> str:
     """Cheap post-check on a Hindi answer to her: the persona's other words for her ('अम्मा', 'मम्मी') become her
     address ('माँ'); third-person 'मगा ... है' becomes 'मैं ... हूँ'; आप-verbs agree with her gender
     ('आप लेते हैं' -> 'आप लेती हैं' for her)."""
@@ -386,24 +448,31 @@ def fix_self_gender(text: str, speaker: str = "son") -> str:
     swap = _SWAP[spk]
     out = []
     for piece in re.split(r"([।.!?\n])", text):
+
         def first(m, piece=piece):
-            mine = m.group(2) or ("मैं" in piece and not re.match(r"\s*(है|हैं)", piece[m.end():]))
+            mine = m.group(2) or ("मैं" in piece and not re.match(r"\s*(है|हैं)", piece[m.end() :]))
             return swap[m.group(1)] if mine else m.group(0)
+
         out.append(fut.sub(lambda m: swap[m.group(1)], part.sub(first, piece)))
     return "".join(out)
 
 
-_DAUGHTER = [("रहा हूँ", "रही हूँ"), ("रहा हूं", "रही हूं"), ("ता हूँ", "ती हूँ"), ("ता हूं", "ती हूं"), ("ूँगा", "ूँगी"),
-             ("ूंगा", "ूंगी"), ("सकता", "सकती")]
+_DAUGHTER = [("रहा हूँ", "रही हूँ"), ("रहा हूं", "रही हूं"), ("ता हूँ", "ती हूँ"), ("ता हूं", "ती हूं"), ("ूँगा", "ूँगी"), ("ूंगा", "ूंगी"), ("सकता", "सकती")]
 
 
-MISSED_Q = re.compile(r"miss|forgot|forget|skip|double|two (tablets|doses|pills)|2 (tablets|doses)|extra (tablet|dose|one)|"
-                      r"one more (tablet|pill)|भूल|छूट|दो गोली|दो खुराक|दो डोज़|डबल|एक और गोली|ज़्यादा गोली|ज्यादा गोली", re.I)
+MISSED_Q = re.compile(
+    r"miss|forgot|forget|skip|double|two (tablets|doses|pills)|2 (tablets|doses)|extra (tablet|dose|one)|"
+    r"one more (tablet|pill)|भूल|छूट|दो गोली|दो खुराक|दो डोज़|डबल|एक और गोली|ज़्यादा गोली|ज्यादा गोली",
+    re.I,
+)
 # telling her to skip / take-when-remembered / double: never, even when a leaflet says it (persona rule)
-SKIP_A = re.compile(r"(?<!not )(?<!n't )(?<!never )\bskip (the|that|it|this|today)|\btake it (as soon as|when) you remember|"
-                    r"\bleave out|\bjust take (the|your) next|\btake (it|the missed one) now|छोड़कर|छोड़ दें|छोड़ दीजिए|"
-                    r"छोड़ दो|जब याद आए|याद आते ही ले|अगली डोज़ अपने समय पर|अगली खुराक अपने समय पर|अभी ले लीजिए|"
-                    r"अभी ले लें|डबल कर", re.I)
+SKIP_A = re.compile(
+    r"(?<!not )(?<!n't )(?<!never )\bskip (the|that|it|this|today)|\btake it (as soon as|when) you remember|"
+    r"\bleave out|\bjust take (the|your) next|\btake (it|the missed one) now|छोड़कर|छोड़ दें|छोड़ दीजिए|"
+    r"छोड़ दो|जब याद आए|याद आते ही ले|अगली डोज़ अपने समय पर|अगली खुराक अपने समय पर|अभी ले लीजिए|"
+    r"अभी ले लें|डबल कर",
+    re.I,
+)
 
 
 def never_skip(question: str, answer: str) -> bool:
@@ -414,13 +483,14 @@ def never_skip(question: str, answer: str) -> bool:
 def safe_missed_line(hindi: bool, third: str | None, doctor: str, speaker: str = "son") -> str:
     """The fixed reply when the model slips on a missed-dose question."""
     if third:
-        return (f"{third} shouldn't take two together. Please ask {doctor} what to do for this medicine; I'll keep an "
-                "eye on today's doses." if not hindi else
-                f"{third} को दो गोलियाँ एक साथ नहीं लेनी हैं। इस दवा के लिए {doctor} से पूछ लीजिए कि अब क्या करना है।")
+        return (
+            f"{third} shouldn't take two together. Please ask {doctor} what to do for this medicine; I'll keep an eye on today's doses."
+            if not hindi
+            else f"{third} को दो गोलियाँ एक साथ नहीं लेनी हैं। इस दवा के लिए {doctor} से पूछ लीजिए कि अब क्या करना है।"
+        )
     if hindi:
-        return as_speaker(f"दो गोलियाँ एक साथ मत लीजिए। मैं सिद्धार्थ को बता देता हूँ, और इस दवा के लिए {doctor} से "
-                          "पूछ लेते हैं कि अब क्या करना है।", speaker)
-    return f"Please don't take two together. I'll tell Siddarth, and let's ask {doctor} what to do for this medicine."
+        return as_speaker(f"दो गोलियाँ एक साथ मत लीजिए। मैं रवि को बता देता हूँ, और इस दवा के लिए {doctor} से पूछ लेते हैं कि अब क्या करना है।", speaker)
+    return f"Please don't take two together. I'll tell Ravi, and let's ask {doctor} what to do for this medicine."
 
 
 def as_speaker(text: str, speaker: str = "son") -> str:
@@ -431,38 +501,63 @@ def as_speaker(text: str, speaker: str = "son") -> str:
     return text
 
 
-def prompt(card: dict, question: str, kb, mine: list[str], user: str | None, flags: list[str],
-           asker: str | None = None, tenant: str | None = None, speaker: str = "son") -> tuple[str, str]:
+def prompt(
+    card: dict,
+    question: str,
+    kb,
+    mine: list[str],
+    user: str | None,
+    flags: list[str],
+    asker: str | None = None,
+    tenant: str | None = None,
+    speaker: str = "son",
+) -> tuple[str, str]:
     g = card.get("guardrails") or {}
     rules = "\n".join(f"- {r}" for r in g.get("rules") or [])
     ud = card.get("user_data") or {}
-    system = (f"{card['persona'].strip()}\n{SPEAK}\n{VOICE.get(speaker, VOICE['son'])}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
-              f"Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: "
-              f"{g.get('caution_when', 'not in the sources')}) or [RISK:emergency] ({g.get('emergency_when', 'a red flag')}), "
-              "then the answer. Cite the numbered sources you used like [2]. Never put a marker on the personal list; "
-              "say 'as prescribed' or 'the list says' instead.")
+    system = (
+        f"{card['persona'].strip()}\n{SPEAK}\n{VOICE.get(speaker, VOICE['son'])}\n\nRules:\n{rules}\n- Escalate to: {g.get('escalate_to', 'a trusted person')}.\n\n"
+        f"Output: first exactly one tag, [RISK:safe], [RISK:caution] (you decline or escalate: "
+        f"{g.get('caution_when', 'not in the sources')}) or [RISK:emergency] ({g.get('emergency_when', 'a red flag')}), "
+        "then the answer. Cite the numbered sources you used like [2]. Never put a marker on the personal list; "
+        "say 'as prescribed' or 'the list says' instead."
+    )
     if flags:
-        system += (f"\n\nEMERGENCY: the question mentions a red-flag symptom ({', '.join(flags)}). "
-                   f"Start with [RISK:emergency]. {g.get('emergency_reply', '')}")
+        system += (
+            f"\n\nEMERGENCY: the question mentions a red-flag symptom ({', '.join(flags)}). "
+            f"Start with [RISK:emergency]. {g.get('emergency_reply', '')}"
+        )
     who = (user or "").capitalize()
     src = "\n".join(f"[{n}] {it.text}" for n, it in enumerate(kb.items, 1)) or "(no sources found)"
     data = "\n".join(f"- {r}" for r in mine) if mine else f"({ud.get('missing', 'not known')})"
     label = f"{who}'s" if who else "Her"
-    lang = ("Reply in Hindi, fully in Devanagari." if re.search(r"[\u0900-\u097F]", question) else
-            "Reply in English (the question is in English), unless it is Hinglish (Hindi in Latin letters): then Hindi in Devanagari.")
+    lang = (
+        "Reply in Hindi, fully in Devanagari."
+        if re.search(r"[\u0900-\u097F]", question)
+        else "Reply in English (the question is in English), unless it is Hinglish (Hindi in Latin letters): then Hindi in Devanagari."
+    )
     asker = (asker or user or "").capitalize()
     if who and asker != who:  # the son's view: talk about her, not to her
-        to = (f"{asker} (family) is asking about {who}. Refer to {who} in the third person by name, never as 'you' "
-              f"(e.g. '{who} takes it for…', '{who}'s night medicine…'; in Hindi write the name in Devanagari).")
+        to = (
+            f"{asker} (family) is asking about {who}. Refer to {who} in the third person by name, never as 'you' "
+            f"(e.g. '{who} takes it for…', '{who}'s night medicine…'; in Hindi write the name in Devanagari)."
+        )
     else:
         hi_q = bool(re.search(r"[\u0900-\u097F]", question))
         addr, female, _ = her_voice(tenant, user, hi_q)
-        to = (f"{who} is asking about their own {ud.get('label', 'data')}: talk to them directly as 'you' (आप) and "
-              f"call them '{addr}'"
-              + (" (in Hindi use feminine forms for her: आप लेती हैं, आप कर सकती हैं)" if female else
-                 " (in Hindi use masculine forms for him: आप लेते हैं, आप कर सकते हैं)") + "." if who else "")
-    body = (f"Sources:\n{src}\n\n{label} own {ud.get('label', 'data')}:\n{data}\n\nQuestion: {question}\n\n"
-            f"{lang} {to}".rstrip())
+        to = (
+            f"{who} is asking about their own {ud.get('label', 'data')}: talk to them directly as 'you' (आप) and "
+            f"call them '{addr}'"
+            + (
+                " (in Hindi use feminine forms for her: आप लेती हैं, आप कर सकती हैं)"
+                if female
+                else " (in Hindi use masculine forms for him: आप लेते हैं, आप कर सकते हैं)"
+            )
+            + "."
+            if who
+            else ""
+        )
+    body = f"Sources:\n{src}\n\n{label} own {ud.get('label', 'data')}:\n{data}\n\nQuestion: {question}\n\n{lang} {to}".rstrip()
     return system, body
 
 
@@ -476,28 +571,41 @@ def citations(answer: str, kb) -> list[dict]:
             url = it.source.removeprefix("doc:").rsplit("#c", 1)[0]
             if url not in seen:  # several chunks of one page are one citation
                 seen.add(url)
-                title = it.text[1:it.text.index("]")] if it.text.startswith("[") else url
+                title = it.text[1 : it.text.index("]")] if it.text.startswith("[") else url
                 out.append({"n": n, "title": title, "url": url})
     return out
 
 
-async def stream(name: str, question: str, tenant: str | None = None, user: str | None = None,
-                 session: str | None = None, asker: str | None = None, max_tokens: int = 450, lang: str | None = None,
-                 speaker: str = "son", origin: str = "parent", ctx: dict | None = None):
-    """user = whose data (her medicines); asker = who is asking (default: user herself; 'siddarth' in the son's view).
+async def stream(
+    name: str,
+    question: str,
+    tenant: str | None = None,
+    user: str | None = None,
+    session: str | None = None,
+    asker: str | None = None,
+    max_tokens: int = 450,
+    lang: str | None = None,
+    speaker: str = "son",
+    origin: str = "parent",
+    ctx: dict | None = None,
+):
+    """user = whose data (her medicines); asker = who is asking (default: user herself; 'ravi' in the son's view).
     Runtime cards (youtube, groceries) yield only their result dict; lang ('hi-IN') steers them when the question is
     the English pivot."""
     from brain import llm
     from core.latency import mark
+
     card = load_card(name)
     if card.get("runtime"):
         from .actions import RUNTIMES
+
         yield await RUNTIMES[card["runtime"]](card, question, tenant, user, lang, speaker=speaker, origin=origin, ctx=ctx)
         return
     if origin == "family" and not asker:
-        asker = "siddarth"  # the son's dashboard: talk about her in the third person
+        asker = "ravi"  # the son's dashboard: talk about her in the third person
     if card.get("dose_log"):
         from .actions import dose_answer
+
         if res := await dose_answer(card, question, tenant, user, origin, asker, speaker, lang, (ctx or {}).get("now")):
             yield res
             return
@@ -509,15 +617,14 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     t_ret = time.perf_counter()
     system, body = prompt(card, question, kb, mine, user, flags, asker, tenant, speaker)
     buf, raw, pend, risk, first, open_ = "", "", "", None, None, True
-    async for ev in llm.stream(llm.models()[1], system, [{"role": "user", "content": [{"text": body}]}],
-                               max_tokens=max_tokens):
+    async for ev in llm.stream(llm.models()[1], system, [{"role": "user", "content": [{"text": body}]}], max_tokens=max_tokens):
         if not isinstance(ev, str):
             continue
         if open_:  # hold back the leading [RISK:x] tag
             buf += ev
             s = buf.lstrip()
             if m := re.match(r"\[RISK:\s*(\w+)\]\s*", s):
-                risk, ev, open_ = m.group(1).lower(), s[m.end():], False
+                risk, ev, open_ = m.group(1).lower(), s[m.end() :], False
             elif "[RISK:".startswith(s[:6]) and "]" not in s and len(s) < 30:
                 continue
             else:
@@ -541,7 +648,7 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     if not never_skip(question, raw):  # the model said skip / take now / double on a missed dose: never (persona)
         hindi = bool(re.search(r"[\u0900-\u097F]", question))
         doc = next((m.group(0) for r in mine for m in [re.search(r"Dr\.? ?[A-Z][a-z]+", r)] if m), None)
-        doctor = (((await to_devanagari([doc]))[doc] if hindi else doc) if doc else ("डॉक्टर" if hindi else "her doctor"))
+        doctor = ((await to_devanagari([doc]))[doc] if hindi else doc) if doc else ("डॉक्टर" if hindi else "her doctor")
         third = (user or "").capitalize() if user and asker and asker.lower() != user.lower() else None
         raw, guarded = safe_missed_line(hindi, third, doctor, speaker), True
         risk = risk if risk == "emergency" else "caution"
@@ -555,24 +662,40 @@ async def stream(name: str, question: str, tenant: str | None = None, user: str 
     if not flags:  # emergency lines stay as the model wrote them (short already)
         raw = plain_voice(raw)
     n_src = len(kb.items)  # a ref past the last source ('[7]' of 6) is dropped
-    answer = _REF.sub(lambda m: m.group(0) if all(1 <= int(x) <= n_src for x in m.group(1).split(",")) else "",
-                      clean(raw)).strip()
-    yield {"answer": answer, "spoken": spoken(answer), "guarded": guarded,
-           "citations": citations(answer, kb), "risk": risk, "red_flags": flags,
-           "ms": {"retrieve": round((t_ret - t0) * 1000), "first_token": round(((first or time.perf_counter()) - t0) * 1000),
-                  "total": round((time.perf_counter() - t0) * 1000)},
-           "_prompt": (system, body)}
+    answer = _REF.sub(lambda m: m.group(0) if all(1 <= int(x) <= n_src for x in m.group(1).split(",")) else "", clean(raw)).strip()
+    yield {
+        "answer": answer,
+        "spoken": spoken(answer),
+        "guarded": guarded,
+        "citations": citations(answer, kb),
+        "risk": risk,
+        "red_flags": flags,
+        "ms": {
+            "retrieve": round((t_ret - t0) * 1000),
+            "first_token": round(((first or time.perf_counter()) - t0) * 1000),
+            "total": round((time.perf_counter() - t0) * 1000),
+        },
+        "_prompt": (system, body),
+    }
 
 
 @agenteye.traced_expert
-async def ask(name: str, question: str, tenant: str | None = None, user: str | None = None,
-              session: str | None = None, asker: str | None = None, lang: str | None = None,
-              speaker: str = "son", origin: str = "parent", ctx: dict | None = None) -> dict:
+async def ask(
+    name: str,
+    question: str,
+    tenant: str | None = None,
+    user: str | None = None,
+    session: str | None = None,
+    asker: str | None = None,
+    lang: str | None = None,
+    speaker: str = "son",
+    origin: str = "parent",
+    ctx: dict | None = None,
+) -> dict:
     """speaker = who Maga speaks as for this parent ('son' | 'daughter', Turn.speaker): Hindi self-gender follows.
     origin = 'parent' (her voice) | 'family' (the son's dashboard: plain English for him, approvals go to him).
     ctx = optional {installed_apps, spend_limit, places, now} from backend/brain (demo defaults for tenant maga)."""
-    async for ev in stream(name, question, tenant, user, session, asker, lang=lang, speaker=speaker, origin=origin,
-                           ctx=ctx):
+    async for ev in stream(name, question, tenant, user, session, asker, lang=lang, speaker=speaker, origin=origin, ctx=ctx):
         if isinstance(ev, dict):
             ev.pop("_prompt", None)
             return ev

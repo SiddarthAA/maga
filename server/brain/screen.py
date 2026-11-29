@@ -4,20 +4,32 @@ The gate's fixed rules run first and override the model (phone-agents.md §2.3):
   handover = she must do it herself, we never tap (payment/bank apps, secure screens, UPI PIN, password fields)
   confirm  = ask her first, then tap on "yes" (pay/send/delete/book words or ₹ on the target, or the model's risk flag)
 """
+
 from __future__ import annotations
 
 import re
 
 PAYMENT_PKGS = {
-    "com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm", "in.org.npci.upiapp",
-    "com.dreamplug.androidapp", "com.sbi.upi", "com.sbi.lotusintouch", "com.csam.icici.bank.imobile",
-    "com.snapwork.hdfc", "com.axis.mobile", "com.msf.kbank.mobile",
-    "com.google.android.packageinstaller", "com.android.packageinstaller",  # "install this app" is a scam vector
+    "com.google.android.apps.nbu.paisa.user",
+    "com.phonepe.app",
+    "net.one97.paytm",
+    "in.org.npci.upiapp",
+    "com.dreamplug.androidapp",
+    "com.sbi.upi",
+    "com.sbi.lotusintouch",
+    "com.csam.icici.bank.imobile",
+    "com.snapwork.hdfc",
+    "com.axis.mobile",
+    "com.msf.kbank.mobile",
+    "com.google.android.packageinstaller",
+    "com.android.packageinstaller",  # "install this app" is a scam vector
 }
 CRITICAL = re.compile(
     r"\b(pay|send|transfer|confirm|place order|buy|book|checkout|subscribe|delete|remove|uninstall|clear|reset|block|"
     r"sign out|log ?out|agree|accept|allow|install|forward|request)\b|₹\s?\d|\bRs\.?\s?\d|\bINR\b|UPI|\bOTP\b|"
-    r"भुगतान|भेजें|भेजो|पुष्टि|हटाएं|हटाओ|बुक|ख़रीद|खरीद|ಪಾವತಿ|ಕಳುಹಿಸಿ|ಅಳಿಸಿ", re.I)
+    r"भुगतान|भेजें|भेजो|पुष्टि|हटाएं|हटाओ|बुक|ख़रीद|खरीद|ಪಾವತಿ|ಕಳುಹಿಸಿ|ಅಳಿಸಿ",
+    re.I,
+)
 PIN_SCREEN = re.compile(r"UPI PIN|enter (your )?PIN|ENTER \d-DIGIT|यूपीआई पिन|पिन डालें", re.I)
 SECRET_FIELD = re.compile(r"password|passcode|\bPIN\b|\bOTP\b|\bCVV\b|पासवर्ड|पिन", re.I)
 
@@ -28,7 +40,10 @@ def label(n: dict) -> str:
 
 def render(screen: dict) -> str:
     """One line per node: [id] Class "text" desc="..." click (l,t,r,b). Labels capped at 80 chars."""
-    lines = [f"app={screen.get('app', '?')}" + (" (keyboard open: type with action type; never tap keyboard keys)" if screen.get("keyboard") else "")]
+    lines = [
+        f"app={screen.get('app', '?')}"
+        + (" (keyboard open: type with action type; never tap keyboard keys)" if screen.get("keyboard") else "")
+    ]
     for n in screen.get("nodes", []):
         s = f"[{n.get('id')}] {str(n.get('cls') or '').rsplit('.', 1)[-1]}"
         if n.get("text"):
@@ -73,7 +88,11 @@ def gate(act: dict, screen: dict) -> tuple[str, str] | None:
     if act.get("action") == "type" and (target.get("password") or SECRET_FIELD.search(label(target))):
         return "handover", "password, PIN or OTP field"
     lab = label(target)
-    if act.get("action") in ("tap", "type") and (m := CRITICAL.search(lab)) and not (m.group(0).lower() == "clear" and CLEAR_OK.search(lab)):
+    if (
+        act.get("action") in ("tap", "type")
+        and (m := CRITICAL.search(lab))
+        and not (m.group(0).lower() == "clear" and CLEAR_OK.search(lab))
+    ):
         return "confirm", f"'{m.group(0)}' on the target"
     if act.get("action") == "tap" and app in RIDE_PKGS and re.search(r"\bchoose\b", lab, re.I):
         return "confirm", "'Choose' in a ride app requests the ride"  # Uber's 'Choose Auto' books it
@@ -94,7 +113,7 @@ def chrome_node(n: dict, screen: dict) -> bool:
 
 
 def target_of(n: dict) -> dict:
-    """What the app re-finds a node by if the id went stale (contracts 'Stale ids'): its label and bounds."""
+    """What the app re-finds a node by if the id went stale (docs/contracts.md 'Stale ids'): its label and bounds."""
     return {"label": str(n.get("text") or n.get("desc") or ""), **({"bounds": n["bounds"]} if n.get("bounds") else {})}
 
 
@@ -109,7 +128,7 @@ def flat(screen: dict | None) -> dict | None:
     seen = {str(n.get("id")) for n in nodes}
     keyboard = False
     for w in screen["windows"]:
-        if "systemui" in str(w.get("app") or "") and not str(w.get("type", "")).lower() in ("app", "application"):
+        if "systemui" in str(w.get("app") or "") and str(w.get("type", "")).lower() not in ("app", "application"):
             continue  # status bar, privacy chip, nav bar, heads-ups: never a node to render or tap (headsup() reads windows)
         if IME.search(f"{w.get('type', '')} {w.get('app', '')} {w.get('title', '')}"):
             keyboard = True  # ~40 key nodes ('q q', 'Swamy', 'Done') the model must never tap; brain types with ui_action type
@@ -123,14 +142,32 @@ def flat(screen: dict | None) -> dict | None:
 
 
 BLOCKERS = [  # (kind, what she'd call it, words on screen); rules first, the LLM only for what these miss
-    ("error", "a 'something went wrong' message", re.compile(r"something went wrong|an error occurred|oops|couldn'?t (load|connect)|"
-                                                          r"unable to (load|connect)|no internet|connection (error|lost)|please try again|"
-                                                          r"कुछ गड़बड़|दोबारा कोशिश", re.I)),
-    ("rating", "a 'rate your driver' sheet", re.compile(r"rate your (driver|trip|ride)|how was your (trip|ride)|rate (this|the) (ride|trip)|"
-                                                       r"tip your driver|leave a tip|add a tip|add a comment|leave a comment|compliment|"
-                                                       r"what (went well|could be better)|अपनी यात्रा को रेटिंग|रेटिंग दें", re.I)),
+    (
+        "error",
+        "a 'something went wrong' message",
+        re.compile(
+            r"something went wrong|an error occurred|oops|couldn'?t (load|connect)|"
+            r"unable to (load|connect)|no internet|connection (error|lost)|please try again|"
+            r"कुछ गड़बड़|दोबारा कोशिश",
+            re.I,
+        ),
+    ),
+    (
+        "rating",
+        "a 'rate your driver' sheet",
+        re.compile(
+            r"rate your (driver|trip|ride)|how was your (trip|ride)|rate (this|the) (ride|trip)|"
+            r"tip your driver|leave a tip|add a tip|add a comment|leave a comment|compliment|"
+            r"what (went well|could be better)|अपनी यात्रा को रेटिंग|रेटिंग दें",
+            re.I,
+        ),
+    ),
     ("update", "an 'update the app' prompt", re.compile(r"update (available|now|required)|new version (is )?available|अपडेट करें", re.I)),
-    ("promo", "an offer popup", re.compile(r"limited[- ]time offer|special offer for you|exclusive offer|try .{1,20} free|subscribe now", re.I)),
+    (
+        "promo",
+        "an offer popup",
+        re.compile(r"limited[- ]time offer|special offer for you|exclusive offer|try .{1,20} free|subscribe now", re.I),
+    ),
 ]
 DISMISS = re.compile(r"^(skip|not now|close|later|maybe later|remind me later|dismiss|no,? thanks|done|×|✕|x|बाद में|छोड़ें|बंद करें)$", re.I)
 RETRY = re.compile(r"^(retry|try again|ok|okay|reload|दोबारा कोशिश करें|ठीक है)$", re.I)

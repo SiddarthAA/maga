@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     from api import app as appmod, session, store
+
     monkeypatch.setattr(store, "PATH", tmp_path / "maga.db")
     # the tests were written against the minimal fake family (Amma + Ravi, no profile rows); the reviewer seed adds more
     monkeypatch.setitem(store.SEED, "users", [u for u in store.SEED["users"] if u["id"] != "appa"])

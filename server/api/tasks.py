@@ -1,6 +1,7 @@
-"""Family tasks (DECISIONS 55, contracts 'Family tasks'): the son asks from the web app, Maga does it on her phone,
+"""Family tasks (docs/decisions.md #55, docs/contracts.md 'Family tasks'): the son asks from the web app, Maga does it on her phone,
 the son approves the critical tap (Book/Pay). Brain runs the flow (brain.run_task) inside her live session; backend
 owns state, steps, approvals, Telegram lines, and the medicine tasks (reminders are backend's)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -23,7 +24,7 @@ log = logging.getLogger("api.tasks")
 APPROVE_TIMEOUT_S = 300
 APPROVALS: dict[str, asyncio.Future] = {}  # task id -> the son's answer
 TASKS: set[asyncio.Task] = set()
-RUNNING: dict[str, asyncio.Task] = {}      # task id -> its run(); cancelling it cancels brain's stream in her session
+RUNNING: dict[str, asyncio.Task] = {}  # task id -> its run(); cancelling it cancels brain's stream in her session
 CANCELLED: set[str] = set()
 ACTIVE = ("queued", "running", "needs_approval")
 SCREENS: OrderedDict[str, bytes] = OrderedDict()  # task id -> latest JPEG of her screen (the son watches it)
@@ -60,7 +61,7 @@ def cancel(tid: str) -> dict | None:
         fut.set_result(False)
     if (job := RUNNING.get(tid)) and not job.done():
         job.cancel()  # a family task: its run() owns her turn slot, so this stops brain and closes her card
-    elif (sid := VOICE.get(tid)):  # her voice ride: stop the turn that owns it, like a barge-in
+    elif sid := VOICE.get(tid):  # her voice ride: stop the turn that owns it, like a barge-in
         stop_voice_ride(t, sid)
     return t
 
@@ -87,6 +88,7 @@ def stop_voice_ride(t: dict, sid: str):
 def guardian_hi(tenant: str, user: str) -> str:
     """The son's name as she says it: MAGA_GUARDIAN_HI, else a Devanagari alias of the guardian, else his name."""
     import os
+
     if os.environ.get("MAGA_GUARDIAN_HI"):
         return os.environ["MAGA_GUARDIAN_HI"]
     h = (store.one("select household from users where tenant=? and id=?", tenant, user) or {}).get("household")
@@ -113,11 +115,22 @@ def update(tid: str, **vals) -> dict:
     return t
 
 
-PLACES = [(r"temple|mandir|मंदिर", "मंदिर", "the temple"), (r"hospital|अस्पताल", "अस्पताल", "the hospital"),
-          (r"clinic|doctor|डॉक्टर", "डॉक्टर", "the doctor"), (r"market|bazaar|बाज़ार", "बाज़ार", "the market"),
-          (r"station", "स्टेशन", "the station"), (r"airport", "हवाई अड्डे", "the airport"), (r"\bhome\b|घर", "घर", "home")]
-ITEMS = [(r"milk|doodh|दूध", "दूध", "milk"), (r"atta|flour|आटा", "आटा", "atta"), (r"vegetable|sabzi|सब्ज़ी", "सब्ज़ी", "vegetables"),
-         (r"fruit|फल", "फल", "fruit"), (r"rice|chawal|चावल", "चावल", "rice")]
+PLACES = [
+    (r"temple|mandir|मंदिर", "मंदिर", "the temple"),
+    (r"hospital|अस्पताल", "अस्पताल", "the hospital"),
+    (r"clinic|doctor|डॉक्टर", "डॉक्टर", "the doctor"),
+    (r"market|bazaar|बाज़ार", "बाज़ार", "the market"),
+    (r"station", "स्टेशन", "the station"),
+    (r"airport", "हवाई अड्डे", "the airport"),
+    (r"\bhome\b|घर", "घर", "home"),
+]
+ITEMS = [
+    (r"milk|doodh|दूध", "दूध", "milk"),
+    (r"atta|flour|आटा", "आटा", "atta"),
+    (r"vegetable|sabzi|सब्ज़ी", "सब्ज़ी", "vegetables"),
+    (r"fruit|फल", "फल", "fruit"),
+    (r"rice|chawal|चावल", "चावल", "rice"),
+]
 
 
 def title(t: dict, lang: str = "hi-IN") -> str:
@@ -143,7 +156,7 @@ def title(t: dict, lang: str = "hi-IN") -> str:
 
 
 def banner(t: dict):
-    """Her phone shows 'सिद्धार्थ की ओर से: <title>' and, at needs_approval, 'सिद्धार्थ से पूछ रहा हूँ…'."""
+    """Her phone shows 'रवि की ओर से: <title>' and, at needs_approval, 'रवि से पूछ रहा हूँ…'."""
     for s in list(session.CONNECTED.get((t["tenant"], t["user"]), ())):
         s.spawn(s.send(type="task", id=t["id"], title=title(t, s.speak_lang), state=t["state"]))
 
@@ -162,12 +175,24 @@ def create(v, tenant: str, user: str, expert: str, request: str, asker: str) -> 
     tid = f"t-{secrets.token_hex(5)}"
     now = time.time()
     live = [s for s in session.CONNECTED.get((tenant, user), ())]
-    store.insert("tasks", id=tid, tenant=tenant, user=user, expert=expert, request=request, asker=asker,
-                 state="queued" if live else "offline", steps=[], created=now, updated=now)
+    store.insert(
+        "tasks",
+        id=tid,
+        tenant=tenant,
+        user=user,
+        expert=expert,
+        request=request,
+        asker=asker,
+        state="queued" if live else "offline",
+        steps=[],
+        created=now,
+        updated=now,
+    )
     if not live:
         w = store.who(tenant, user)
-        step(tid, f"{w['name']}'s phone isn't connected to Maga right now, so nothing was done. Try again when "
-                  f"{w['her']} Maga app is open.")
+        step(
+            tid, f"{w['name']}'s phone isn't connected to Maga right now, so nothing was done. Try again when {w['her']} Maga app is open."
+        )
         return get(tid)
     t = asyncio.create_task(run(v, live[0], tid))
     TASKS.add(t)
@@ -192,6 +217,7 @@ async def run(v, s, tid: str, action: str | None = None):
         if action == "cancel_ride":  # the son asked to cancel a booked ride: brain drives Cancel ride -> reason -> Confirm
             task |= {"action": "cancel_ride", "result": {"trip": trip_of(t)}}
         from . import family
+
         family.log_expert_use(t["tenant"], t["user"], t["expert"], t["request"], "family")
         declined = []
 
@@ -204,8 +230,9 @@ async def run(v, s, tid: str, action: str | None = None):
             fut = APPROVALS[tid] = loop.create_future()
             update(tid, state="needs_approval", approval={"question": question, "detail": detail, "fare": detail.get("fare")})
             step(tid, f"Waiting for your OK: {question}")
-            tell_son(get(tid), f"Maga needs your OK for {store.who(t['tenant'], t['user'])['name']}: {question} "
-                               f"Open Maga for Family to approve.")
+            tell_son(
+                get(tid), f"Maga needs your OK for {store.who(t['tenant'], t['user'])['name']}: {question} Open Maga for Family to approve."
+            )
             try:
                 ok = bool(await asyncio.wait_for(fut, APPROVE_TIMEOUT_S))
             except TimeoutError:
@@ -220,8 +247,16 @@ async def run(v, s, tid: str, action: str | None = None):
             update(tid, state="running" if ok else "declined")
             return ok
 
-        turn = Turn(tenant=t["tenant"], user=t["user"], session=s.id, text=t["request"], lang=s.home_lang,
-                    ts=time.time(), native="", speaker=s.voice)
+        turn = Turn(
+            tenant=t["tenant"],
+            user=t["user"],
+            session=s.id,
+            text=t["request"],
+            lang=s.home_lang,
+            ts=time.time(),
+            native="",
+            speaker=s.voice,
+        )
         update(tid, state="running")
         await s.family_task(f(turn, task, lambda text: step(tid, text), ask_family))
         if tid in CANCELLED:
@@ -240,8 +275,11 @@ async def run(v, s, tid: str, action: str | None = None):
         if action == "cancel_ride":  # Uber didn't confirm the cancel: the ride is still booked
             update(tid, state="booked", error=reason or "Maga couldn't cancel the ride.")
             step(tid, f"Maga couldn't cancel the ride: {reason or 'Uber did not confirm it.'}")
-            tell_son(get(tid), f"Maga couldn't cancel {store.who(t['tenant'], t['user'])['name']}'s ride: "
-                               f"{reason or 'Uber did not confirm it.'} It is still booked.")
+            tell_son(
+                get(tid),
+                f"Maga couldn't cancel {store.who(t['tenant'], t['user'])['name']}'s ride: "
+                f"{reason or 'Uber did not confirm it.'} It is still booked.",
+            )
             return
         if end == "cancelled":
             update(tid, state="cancelled", result=reason)
@@ -251,8 +289,11 @@ async def run(v, s, tid: str, action: str | None = None):
             return
         if end == "failed" or (end != "done" and not res):  # stuck, missing app, nothing found...
             update(tid, state="failed", error=reason or "Maga stopped before it was finished.")
-            tell_son(get(tid), f"Maga couldn't finish this for {store.who(t['tenant'], t['user'])['name']}: "
-                               f"{reason or 'it stopped before it was finished.'}")
+            tell_son(
+                get(tid),
+                f"Maga couldn't finish this for {store.who(t['tenant'], t['user'])['name']}: "
+                f"{reason or 'it stopped before it was finished.'}",
+            )
             return
         final = reason or (res if not out else None) or "Done."
         update(tid, state="done", result=final)
@@ -261,8 +302,13 @@ async def run(v, s, tid: str, action: str | None = None):
         if tid not in CANCELLED:
             raise  # her session went away, not the son
         ride_hi = t.get("expert") == "ride" and s.home_lang.startswith("hi")  # same words as Stop on her own voice ride
-        s.spawn(s.announce(f"ठीक है {session.address(t['tenant'], t['user'], 'hi-IN')}, {guardian_hi(t['tenant'], t['user'])} ने गाड़ी रोक दी है।"
-                           if ride_hi else s.fixed("cancelled", "ठीक है, मैंने रोक दिया।")))
+        s.spawn(
+            s.announce(
+                f"ठीक है {session.address(t['tenant'], t['user'], 'hi-IN')}, {guardian_hi(t['tenant'], t['user'])} ने गाड़ी रोक दी है।"
+                if ride_hi
+                else s.fixed("cancelled", "ठीक है, मैंने रोक दिया।")
+            )
+        )
     except Exception as e:
         log.exception("family task %s failed", tid)
         if tid not in CANCELLED:
@@ -280,10 +326,16 @@ def trip_text(trip: dict) -> str:
     """'Uber Auto to the temple, about ₹142. Driver Ramesh Kumar, car KA 01 AB 1234, OTP 4271, arriving in 4 min.'"""
     head = " ".join(x for x in (trip.get("vehicle"), f"to {trip['place']}" if trip.get("place") else "") if x)
     head += f", {trip['fare']}" if trip.get("fare") else ""
-    tail = ", ".join(x for x in (f"Driver {trip['driver']}" if trip.get("driver") else "",
-                                 f"car {trip['plate']}" if trip.get("plate") else "",
-                                 f"OTP {trip['otp']}" if trip.get("otp") else "",  # the son's own family ride: he needs it
-                                 f"arriving in {trip['eta']}" if trip.get("eta") else "") if x)
+    tail = ", ".join(
+        x
+        for x in (
+            f"Driver {trip['driver']}" if trip.get("driver") else "",
+            f"car {trip['plate']}" if trip.get("plate") else "",
+            f"OTP {trip['otp']}" if trip.get("otp") else "",  # the son's own family ride: he needs it
+            f"arriving in {trip['eta']}" if trip.get("eta") else "",
+        )
+        if x
+    )
     return ". ".join(x for x in (head, tail) if x) + ("." if head or tail else "")
 
 
@@ -326,14 +378,26 @@ def begin_voice(tenant: str, user: str, expert: str, request: str) -> dict:
     """Her own voice started a ride: the same task row as a family task (asker = her), so the dashboard shows it live."""
     tid = f"t-{secrets.token_hex(5)}"
     now = time.time()
-    store.insert("tasks", id=tid, tenant=tenant, user=user, expert=expert or "ride", request=request[:500], asker=user,
-                 state="queued", steps=[], created=now, updated=now)
+    store.insert(
+        "tasks",
+        id=tid,
+        tenant=tenant,
+        user=user,
+        expert=expert or "ride",
+        request=request[:500],
+        asker=user,
+        state="queued",
+        steps=[],
+        created=now,
+        updated=now,
+    )
     update(tid, state="running")
     return get(tid)
 
 
 def hooks() -> dict:
     """brain.task_hooks (brain b23a3e6): her voice ride becomes a task row the son sees live, like his own requests."""
+
     async def start(turn, task):
         t = begin_voice(turn.tenant, turn.user, task.get("expert") or "ride", task.get("request") or turn.native or turn.text)
         task["id"] = t["id"]
@@ -356,11 +420,22 @@ def hooks() -> dict:
             update(t["id"], state=state, result=reason)
         if reason and state != "booked":
             step(t["id"], reason)
+
     return {"start": start, "end": end}
 
 
-RESULT_WORDS = {"driver": "Driver {}", "car": "car {}", "plate": "car {}", "vehicle": "{}", "trip": "{}", "eta": "arriving in {}",
-                "fare": "fare {}", "total": "total {}", "order": "{}", "title": "{}"}
+RESULT_WORDS = {
+    "driver": "Driver {}",
+    "car": "car {}",
+    "plate": "car {}",
+    "vehicle": "{}",
+    "trip": "{}",
+    "eta": "arriving in {}",
+    "fare": "fare {}",
+    "total": "total {}",
+    "order": "{}",
+    "title": "{}",
+}
 
 
 def _text(r) -> str:
@@ -390,8 +465,12 @@ async def medicine(v, s, t: dict):
     r = proactive.remind_now(v, t["tenant"], t["user"], med)
     w = store.who(t["tenant"], t["user"])
     step(t["id"], f"Maga is reminding {w['name']} to take {r.label} now.")
-    update(t["id"], state="done", result=f"Maga reminded {w['name']} to take {r.label}. You'll hear from Maga if "
-                                         f"{w['she'].lower()} {w['has']}n't taken it in 30 minutes.")
+    update(
+        t["id"],
+        state="done",
+        result=f"Maga reminded {w['name']} to take {r.label}. You'll hear from Maga if "
+        f"{w['she'].lower()} {w['has']}n't taken it in 30 minutes.",
+    )
 
 
 def approve(tid: str, approved: bool) -> dict | None:

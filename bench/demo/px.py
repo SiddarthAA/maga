@@ -1,12 +1,13 @@
 """Pixel test driver (bench/demo/pixel-r1.md). Only ever talks to Sid's Pixel, never emulator-5554.
 
-    PY=server/.venv/bin/python
-    $PY bench/demo/px.py clips                 # synthesize bench/demo/clips/*.pcm (Polly Kajal, hi-IN)
-    $PY bench/demo/px.py say <clip>            # push + play a clip as her mic
-    $PY bench/demo/px.py ui                    # top activity + visible texts (uiautomator)
-    $PY bench/demo/px.py deny                  # answer pending permission dialogs with "Don't allow"
-    $PY bench/demo/px.py last [n]              # last n episodes (her words + Maga's replies)
+PY=server/.venv/bin/python
+$PY bench/demo/px.py clips                 # synthesize bench/demo/clips/*.pcm (Polly Kajal, hi-IN)
+$PY bench/demo/px.py say <clip>            # push + play a clip as her mic
+$PY bench/demo/px.py ui                    # top activity + visible texts (uiautomator)
+$PY bench/demo/px.py deny                  # answer pending permission dialogs with "Don't allow"
+$PY bench/demo/px.py last [n]              # last n episodes (her words + Maga's replies)
 """
+
 from __future__ import annotations
 
 import json
@@ -56,7 +57,7 @@ PHRASES = {  # name: Hindi text (her voice)
     "ride_en": ("Please book me an auto to the temple.", "en-IN"),
     "hinglish": ("Maga, mujhe temple jaana hai, ek auto book kar do please.", "en-IN"),
     "ramble": "अरे सुनो, आज सुबह से बहुत थकान है, कल रात नींद भी ठीक से नहीं आई, और फिर वो पड़ोस वाली लक्ष्मी आई थी, "
-              "उसने बताया कि मंदिर में आज भजन है, तो सोच रही हूँ कि जाऊँ, पर घुटने में भी दर्द है, तो कोई गाड़ी बुला दोगे क्या?",
+    "उसने बताया कि मंदिर में आज भजन है, तो सोच रही हूँ कि जाऊँ, पर घुटने में भी दर्द है, तो कोई गाड़ी बुला दोगे क्या?",
     "stop_it": "रुको, रहने दो।",
     "what_doing": "तुम अभी क्या कर रहे हो?",
     # round 3
@@ -75,8 +76,11 @@ PHRASES = {  # name: Hindi text (her voice)
     "q_kal_raat": "कल रात की ली थी?",
     "both_taken": "मैंने सुबह और रात दोनों ले लीं।",
     "greet": "नमस्ते मगा, कैसे हो?",
-    "ramble_hinglish": ("Arre Maga, aaj subah se bahut thakaan hai, kal raat neend bhi nahi aayi, aur Lakshmi bata rahi thi ki "
-                        "mandir mein aaj bhajan hai, toh socha jaaun, but knee mein bhi pain hai, kya karun batao?", "en-IN"),
+    "ramble_hinglish": (
+        "Arre Maga, aaj subah se bahut thakaan hai, kal raat neend bhi nahi aayi, aur Lakshmi bata rahi thi ki "
+        "mandir mein aaj bhajan hai, toh socha jaaun, but knee mein bhi pain hai, kya karun batao?",
+        "en-IN",
+    ),
 }
 
 
@@ -88,6 +92,7 @@ def _sarvam(text: str, lang: str = "hi-IN") -> bytes:
     """Fallback when ~/.aws is expired: Sarvam's female voice (kavya) through the voice package, keys from .env."""
     import asyncio
     import os
+
     for line in (MAIN / ".env").read_text().splitlines():
         k, _, v = line.partition("=")
         if k.strip() and not k.startswith("#") and v:
@@ -98,6 +103,7 @@ def _sarvam(text: str, lang: str = "hi-IN") -> bytes:
 
     async def go():
         return b"".join([b async for b in SarvamTTS()._api(text, lang, "kavya_hi_conversational")])
+
     return asyncio.run(go())
 
 
@@ -110,8 +116,10 @@ def make_clips() -> None:
             continue
         try:
             import boto3
+
             r = boto3.client("polly", region_name="us-west-2").synthesize_speech(
-                Text=text, VoiceId="Kajal", Engine="neural", LanguageCode=lang, OutputFormat="pcm", SampleRate="16000")
+                Text=text, VoiceId="Kajal", Engine="neural", LanguageCode=lang, OutputFormat="pcm", SampleRate="16000"
+            )
             pcm = r["AudioStream"].read()
         except Exception as e:  # ExpiredToken on 2026-11-22
             print("polly failed:", type(e).__name__, "-> sarvam kavya")
@@ -139,9 +147,17 @@ def nodes() -> list[dict]:
     out = []
     for m in re.finditer(r"<node [^>]*>", x):
         n = m.group(0)
-        g = lambda k: (re.search(fr'{k}="([^"]*)"', n) or [None, ""])[1]
-        out.append({"text": g("text"), "desc": g("content-desc"), "id": g("resource-id"), "pkg": g("package"),
-                    "click": g("clickable") == "true", "b": [int(v) for v in re.findall(r"\d+", g("bounds"))]})
+        g = lambda k: (re.search(rf'{k}="([^"]*)"', n) or [None, ""])[1]
+        out.append(
+            {
+                "text": g("text"),
+                "desc": g("content-desc"),
+                "id": g("resource-id"),
+                "pkg": g("package"),
+                "click": g("clickable") == "true",
+                "b": [int(v) for v in re.findall(r"\d+", g("bounds"))],
+            }
+        )
     return out
 
 
@@ -173,22 +189,39 @@ def last(n: int = 3) -> None:
         print("---")
 
 
-FR = Path(__import__("os").environ.get("PX_FRAMES", "/tmp/claude-1000/-home-sidd-Desktop-sidd-builders-26-sidd/"
-                                       "3b73443e-f081-487e-a14e-4c9f69a72943/scratchpad/pxt/frames3.jsonl"))
+FR = Path(
+    __import__("os").environ.get(
+        "PX_FRAMES",
+        "/tmp/pxt/frames3.jsonl",
+    )
+)
 LAT = MAIN / "bench/logs/latency.jsonl"
 RUNS = HERE / __import__("os").environ.get("PX_RUNS", "pixel-r3.jsonl")
 MEANINGFUL = {"say", "tool", "tool_result", "confirm", "state", "transcript", "task", "alert", "confirm_done"}
 
 
-def watch(tag: str, clip: str | None, answer: str = "no", then: list[str] = (), timeout: float = 150, quiet: float = 14,
-          start: str = "") -> dict:
+def watch(
+    tag: str, clip: str | None, answer: str = "no", then: list[str] = (), timeout: float = 150, quiet: float = 14, start: str = ""
+) -> dict:
     """Play a clip (or nothing: a family task / remind-now started elsewhere), follow the session frames, answer a confirm
     with `answer` (never yes), answer Maga's questions with the `then` clips, and stop once it goes quiet."""
     off, t0 = FR.stat().st_size, time.time()
     if clip:
         say(clip)
-    rec = {"tag": tag, "clip": clip, "start": start or top(), "t0": round(t0, 1), "heard": [], "said": [], "tools": [],
-           "confirms": [], "alerts": [], "tasks": [], "blocked": [], "answered": []}
+    rec = {
+        "tag": tag,
+        "clip": clip,
+        "start": start or top(),
+        "t0": round(t0, 1),
+        "heard": [],
+        "said": [],
+        "tools": [],
+        "confirms": [],
+        "alerts": [],
+        "tasks": [],
+        "blocked": [],
+        "answered": [],
+    }
     labels, then, pend, last_m, state = {}, list(then), None, time.time(), None
     while time.time() - t0 < timeout:
         with FR.open() as f:
@@ -207,13 +240,17 @@ def watch(tag: str, clip: str | None, answer: str = "no", then: list[str] = (), 
                 print(f"{ts:6.1f} !!! BLOCKED a tap on {fr.get('label')!r}; reading the screen, then HOME")
                 print("        screen:", " | ".join([(n["text"] or n["desc"])[:60] for n in nodes() if n["text"] or n["desc"]][:40]))
                 adb("shell", "input", "keyevent", "KEYCODE_HOME")
-            elif ty == "screen" or (ty == "tool_result" and isinstance(m.get("data"), dict) and (m["data"].get("nodes") or m["data"].get("windows"))):
+            elif ty == "screen" or (
+                ty == "tool_result" and isinstance(m.get("data"), dict) and (m["data"].get("nodes") or m["data"].get("windows"))
+            ):
                 sc = m if ty == "screen" else m["data"]
                 ns = list(sc.get("nodes") or []) + [n for w in sc.get("windows") or [] for n in w.get("nodes") or []]
                 labels = {str(n.get("id")): (n.get("text") or n.get("desc") or "")[:40] for n in ns}
                 if sc.get("id") != "push":
-                    print(f"{ts:6.1f}   screen {sc.get('app')} {len(ns)} nodes, windows="
-                          f"{[(w.get('type'), (w.get('title') or '')[:20]) for w in sc.get('windows') or []]}")
+                    print(
+                        f"{ts:6.1f}   screen {sc.get('app')} {len(ns)} nodes, windows="
+                        f"{[(w.get('type'), (w.get('title') or '')[:20]) for w in sc.get('windows') or []]}"
+                    )
             elif ty == "transcript" and m.get("final"):
                 rec["heard"].append(m.get("text"))
                 print(f"{ts:6.1f} HER  {m.get('text')}")
@@ -224,7 +261,9 @@ def watch(tag: str, clip: str | None, answer: str = "no", then: list[str] = (), 
                 a = dict(m.get("args") or {})
                 if "node_id" in a:
                     a["label"] = labels.get(str(a["node_id"]), "?")
-                rec["tools"].append({"t": round(ts, 1), "name": m.get("name"), "args": {k: v for k, v in (m.get("args") or {}).items()}})  # no screen labels: they hold her addresses
+                rec["tools"].append(
+                    {"t": round(ts, 1), "name": m.get("name"), "args": {k: v for k, v in (m.get("args") or {}).items()}}
+                )  # no screen labels: they hold her addresses
                 print(f"{ts:6.1f} TOOL {m.get('name')} {json.dumps(a, ensure_ascii=False)[:160]}")
             elif ty == "tool_result":
                 print(f"{ts:6.1f}   res ok={m.get('ok')} {json.dumps(m.get('data'), ensure_ascii=False)[:120]}")
@@ -282,13 +321,13 @@ def watch(tag: str, clip: str | None, answer: str = "no", then: list[str] = (), 
 def family(tag: str, request: str, expert: str = "ride", cancel_after: float | None = None, timeout: float = 150) -> dict:
     """The son's side: POST a family task, follow it, decline any approval (never approve), optionally cancel it."""
     import threading
+
     w: dict = {}
     th = threading.Thread(target=lambda: w.update(watch(tag, None, "none", (), timeout, 16, top())), daemon=True)
     th.start()
     time.sleep(0.5)
     t0 = time.time()
-    task = httpx.post(f"{API}/tenants/{T}/users/{U}/tasks", json={"expert": expert, "request": request, "asker": "siddarth"},
-                      timeout=20).json()
+    task = httpx.post(f"{API}/tenants/{T}/users/{U}/tasks", json={"expert": expert, "request": request, "asker": "ravi"}, timeout=20).json()
     tid = task.get("task") or task.get("id")
     print("task", tid, task)
     seen, shots, st = 0, [], {}
@@ -312,8 +351,13 @@ def family(tag: str, request: str, expert: str = "ride", cancel_after: float | N
     print("final:", {k: v for k, v in st.items() if k != "steps"})
     print("screens:", shots[:3], f"... {len(shots)} polls, {sum(1 for s in shots if s[1] == 200)} images")
     th.join(timeout)
-    rec = {"tag": tag, "task": {k: v for k, v in st.items() if k != "steps"}, "steps": [s.get("text") for s in st.get("steps", [])],
-           "screens": len(shots), "images": sum(1 for s in shots if s[1] == 200)}
+    rec = {
+        "tag": tag,
+        "task": {k: v for k, v in st.items() if k != "steps"},
+        "steps": [s.get("text") for s in st.get("steps", [])],
+        "screens": len(shots),
+        "images": sum(1 for s in shots if s[1] == 200),
+    }
     with RUNS.open("a") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return rec
@@ -321,6 +365,7 @@ def family(tag: str, request: str, expert: str = "ride", cancel_after: float | N
 
 if __name__ == "__main__":
     import argparse
+
     if len(sys.argv) > 1 and sys.argv[1] == "family":
         family(sys.argv[2], sys.argv[3], cancel_after=float(sys.argv[4]) if len(sys.argv) > 4 else None)
         sys.exit()
@@ -335,11 +380,12 @@ if __name__ == "__main__":
         ap.add_argument("--quiet", type=float, default=14)
         ap.add_argument("--start", default="")
         g = ap.parse_args()
-        if any(a not in ("no", "none", "taken", "not_now", "stop_it", "silence", "noise", "haan_place", "kitna", "auto_not_cab", "ruko")
-               for a in g.answer.split(",")):
+        if any(
+            a not in ("no", "none", "taken", "not_now", "stop_it", "silence", "noise", "haan_place", "kitna", "auto_not_cab", "ruko")
+            for a in g.answer.split(",")
+        ):
             sys.exit("never answer yes")
         watch(g.tag, g.clip if g.clip != "-" else None, g.answer, g.then, g.t, g.quiet, g.start)
         sys.exit()
     cmd, *rest = sys.argv[1:] or ["ui"]
-    {"clips": make_clips, "say": lambda: say(rest[0]), "ui": ui, "deny": deny,
-     "last": lambda: last(int(rest[0]) if rest else 3)}[cmd]()
+    {"clips": make_clips, "say": lambda: say(rest[0]), "ui": ui, "deny": deny, "last": lambda: last(int(rest[0]) if rest else 3)}[cmd]()

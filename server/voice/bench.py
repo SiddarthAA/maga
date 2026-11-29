@@ -4,6 +4,7 @@
     cd server && uv run --env-file ../.env python -m voice.bench tts [--fresh]
 Clips are synthesized once with Polly (Kajal, hi-IN, 16 kHz) into server/data/voice_clips/ and reused.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -38,10 +39,17 @@ def clip(cid: str, ssml: str) -> bytes:
     path = CLIPS / f"{cid}.pcm"
     if not path.exists():
         import boto3
+
         CLIPS.mkdir(parents=True, exist_ok=True)
         r = boto3.client("polly", region_name="us-west-2").synthesize_speech(
-            Text=f"<speak>{ssml}</speak>", TextType="ssml", VoiceId="Kajal", Engine="neural",
-            LanguageCode="hi-IN", OutputFormat="pcm", SampleRate="16000")
+            Text=f"<speak>{ssml}</speak>",
+            TextType="ssml",
+            VoiceId="Kajal",
+            Engine="neural",
+            LanguageCode="hi-IN",
+            OutputFormat="pcm",
+            SampleRate="16000",
+        )
         path.write_bytes(b"\0" * 9600 + r["AudioStream"].read() + b"\0" * int(32000 * TAIL_S))
     return path.read_bytes()
 
@@ -56,20 +64,21 @@ def norm(s: str) -> str:
 
 async def run_stt(keyterms: bool, only: list[str]):
     from . import make_stt
+
     stt, rows = make_stt(), []
     for cid, ssml, keys, want in SET:
         if only and cid not in only:
             continue
         pcm = clip(cid, ssml)
-        last = max(i for i in range(0, len(pcm), 320) if peak(pcm[i:i + 320]) >= LOUD)
-        first = min(i for i in range(0, len(pcm), 320) if peak(pcm[i:i + 320]) >= LOUD)
+        last = max(i for i in range(0, len(pcm), 320) if peak(pcm[i : i + 320]) >= LOUD)
+        first = min(i for i in range(0, len(pcm), 320) if peak(pcm[i : i + 320]) >= LOUD)
         t0 = time.perf_counter() + 0.05
         speech_on, speech_off = t0 + first / 32000, t0 + last / 32000
 
         async def paced():  # real time: one 100 ms frame per 100 ms
             for k, i in enumerate(range(0, len(pcm), 3200)):
                 await asyncio.sleep(max(0, t0 + k * 0.1 - time.perf_counter()))
-                yield pcm[i:i + 3200]
+                yield pcm[i : i + 3200]
 
         fp, finals = None, []
         async for t in stt.stream(paced(), "hi-IN", session=f"bench-{cid}", keyterms=KEYTERMS if keyterms else None):
@@ -81,19 +90,34 @@ async def run_stt(keyterms: bool, only: list[str]):
         nat = " ".join(f.text for f, _ in finals)
         eng = " ".join(f.english or "" for f, _ in finals)
         hits = sum(any(k in eng.lower() for k in key.split("|")) for key in keys)
-        rows.append(dict(id=cid, first_partial=fp, final=finals[0][1] if finals else None, n_finals=len(finals),
-                         want=want, sim=difflib.SequenceMatcher(None, norm(plain(ssml)), norm(nat)).ratio(),
-                         hits=hits, keys=len(keys), native=nat, english=eng))
+        rows.append(
+            dict(
+                id=cid,
+                first_partial=fp,
+                final=finals[0][1] if finals else None,
+                n_finals=len(finals),
+                want=want,
+                sim=difflib.SequenceMatcher(None, norm(plain(ssml)), norm(nat)).ratio(),
+                hits=hits,
+                keys=len(keys),
+                native=nat,
+                english=eng,
+            )
+        )
         r = rows[-1]
-        print(f"{cid} first_partial={r['first_partial'] or -1:.0f}ms final_after_speech={r['final'] or -1:.0f}ms "
-              f"finals={r['n_finals']}/{want} sim={r['sim']:.2f} keys={hits}/{len(keys)}\n   hi: {nat}\n   en: {eng}")
+        print(
+            f"{cid} first_partial={r['first_partial'] or -1:.0f}ms final_after_speech={r['final'] or -1:.0f}ms "
+            f"finals={r['n_finals']}/{want} sim={r['sim']:.2f} keys={hits}/{len(keys)}\n   hi: {nat}\n   en: {eng}"
+        )
     fps = [r["first_partial"] for r in rows if r["first_partial"]]
     fin = [r["final"] for r in rows if r["final"] and r["n_finals"] == 1 and r["id"] not in ("c10",)]
-    print(f"\nSTT keyterms={keyterms}: first partial p50 {statistics.median(fps or [0]):.0f} ms; "
-          f"final after end of speech p50 {statistics.median(fin):.0f} ms (max {max(fin):.0f}); "
-          f"native similarity mean {statistics.mean(r['sim'] for r in rows):.2f}; "
-          f"English keywords {sum(r['hits'] for r in rows)}/{sum(r['keys'] for r in rows)}; "
-          f"turns not split {sum(r['n_finals'] == r['want'] for r in rows)}/{len(rows)}")
+    print(
+        f"\nSTT keyterms={keyterms}: first partial p50 {statistics.median(fps or [0]):.0f} ms; "
+        f"final after end of speech p50 {statistics.median(fin):.0f} ms (max {max(fin):.0f}); "
+        f"native similarity mean {statistics.mean(r['sim'] for r in rows):.2f}; "
+        f"English keywords {sum(r['hits'] for r in rows)}/{sum(r['keys'] for r in rows)}; "
+        f"turns not split {sum(r['n_finals'] == r['want'] for r in rows)}/{len(rows)}"
+    )
 
 
 REPLIES = [
@@ -108,13 +132,15 @@ REPLIES = [
 async def llm_like(text: str):  # ~4-char tokens every 25 ms, like a streaming LLM
     for i in range(0, len(text), 4):
         await asyncio.sleep(0.025)
-        yield text[i:i + 4]
+        yield text[i : i + 4]
 
 
 async def run_tts(fresh: bool):
     from . import common, make_tts
+
     if fresh:  # measure the API again without spending the shared cache
         import tempfile
+
         common.CACHE = Path(tempfile.mkdtemp())
     tts = make_tts()
     await tts.warm("hi-IN")
@@ -139,5 +165,5 @@ async def run_tts(fresh: bool):
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "stt"
-    only = [a for a in sys.argv[2:] if not a.startswith("--")]   # e.g. c01 c05
+    only = [a for a in sys.argv[2:] if not a.startswith("--")]  # e.g. c01 c05
     asyncio.run(run_stt("--keyterms" in sys.argv, only) if what == "stt" else run_tts("--fresh" in sys.argv))
