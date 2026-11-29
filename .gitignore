@@ -39,3 +39,6 @@ media/story/web.png
 media/story/lines.json
 # a commercial brand font, not used by any stage (do not redistribute)
 media/**/architype*
+
+# Local archive: Desktop leftovers, release files, the pre-scrub history backup. Never committed.
+/archive/
