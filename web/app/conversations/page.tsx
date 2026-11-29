@@ -1,29 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, APPS, clock, dayName, loadTraces, useParents, type Memory, type Trace } from "@/lib/maga";
+import { api, clock, dayName, loadTraces, useParents, type Memory, type Trace } from "@/lib/maga";
 import { cn } from "@/lib/utils";
+import { episodeLines, type Line } from "../day";
 import { Chip, PageTitle, ParentTabs } from "../ui";
 import { WhatMagaLookedAt } from "../xray";
-
-// "Action: opened com.google.android.apps.maps (failed: blocked by family settings)" -> plain words
-function action(t: string) {
-  const fail = t.match(/\(failed: ([^)]+)\)/);
-  t = t.replace(/\s*\((ok|failed[^)]*)\)\s*$/, "").replace(/com\.[\w.]+/g, (pkg) => APPS[pkg] ?? (/maps/.test(pkg) ? "Maps" : pkg.split(".").at(-1)!));
-  t = t.replace(/^alerted the family\s*(\((info|attention|critical)\))?\s*:?\s*/i, "Told Siddarth: ").replace(/\s*\((info|attention|critical)\)/gi, "");
-  t = t.replace(/^media pause$/, "Paused the video").replace(/^media play$/, "Resumed the video").replace(/^media next$/, "Next video");
-  t = t[0].toUpperCase() + t.slice(1);
-  return fail ? `${t.replace(/^Opened/, "Couldn't open")}: ${fail[1].replace("family settings", "your settings")}` : t;
-}
-type Line = { who: "her" | "maga" | "action"; text: string };
-function parse(text: string, user: string): Line[] {
-  return text.split("\n").slice(1).map((l): Line | null => {
-    const m = l.match(/^([^:]{1,20}):\s*(.*)$/);
-    if (!m) return null;
-    const who = m[1].toLowerCase();
-    if (who === "action") return { who: "action", text: action(m[2]) };
-    return { who: who === "maga" ? "maga" : who === user || who === "her" ? "her" : "her", text: m[2] };
-  }).filter((x): x is Line => !!x && !!x.text);
-}
 
 const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").trim();
 /** Pair each Maga reply with the context trace of the question it answered: same words if we can, else in order. */
@@ -42,9 +23,10 @@ export default function Conversations() {
   const { parent } = useParents();
   const [eps, setEps] = useState<Memory[] | null>(null);
   const [traces, setTraces] = useState<Trace[]>([]);
+  const [shown, setShown] = useState(parent);
+  if (shown !== parent) { setShown(parent); setEps(null); } // another parent: back to loading (React's "adjust state on a prop change")
   useEffect(() => {
     if (!parent) return;
-    setEps(null);
     loadTraces(parent.id, 200).then((t) => setTraces(t ?? []));
     api<Memory[]>(`/users/${parent.id}/memory?kind=episode&limit=20`).then((m) => setEps((m ?? []).filter((x) => x.kind === "episode").sort((a, b) => b.ts - a.ts)));
   }, [parent]);
@@ -55,7 +37,7 @@ export default function Conversations() {
       {eps?.length === 0 && <p className="panel p-6 text-muted-foreground">No conversations yet. When {parent?.name} talks to Maga, the conversation appears here.</p>}
       <div className="space-y-6">
         {eps?.map((e, n) => {
-          const lines = parse(e.text, parent!.id);
+          const lines = episodeLines(e.text);
           const from = eps[n + 1]?.ts ?? e.ts - 3 * 3600;
           const tr = traceFor(lines, traces.filter((t) => t.ts > from && t.ts <= e.ts + 120));
           return (

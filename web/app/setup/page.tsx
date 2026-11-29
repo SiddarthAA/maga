@@ -62,7 +62,7 @@ export default function Setup() {
   const [lang, setLang] = useState("hi-IN");
   const [mode, setMode] = useState<"instruct" | "auto">("instruct");
   const [meds, setMeds] = useState<MedIn[]>([{ name: "", dose: "", time: "08:00", food: "after breakfast", purpose: "" }]);
-  const [people, setPeople] = useState<PersonIn[]>([{ name: "Siddarth", relation: "son", phone: "" }]);
+  const [people, setPeople] = useState<PersonIn[]>([{ name: "Ravi", relation: "son", phone: "" }]);
   const [places, setPlaces] = useState<PlaceIn[]>([{ name: "", address: "", aliases: "" }]);
   const [paired, setPaired] = useState<{ id: string; name: string; direct?: boolean } | null>(null);
   const [error, setError] = useState("");

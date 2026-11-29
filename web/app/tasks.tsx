@@ -2,38 +2,26 @@
 import { useEffect, useRef, useState } from "react";
 import { Car, Check, LoaderCircle, Pill, PlayCircle, ShoppingBasket, Square } from "lucide-react";
 import {
-  answerTask, askedBy, cancelTask, clock, getTask, pronoun, TENANT, tripOf, WATCH, listTasks, LIVE, normOnboarding, api, useParents,
+  answerTask, askedBy, cancelTask, clock, getTask, tripOf, WATCH, listTasks, LIVE, normOnboarding, api, useParents,
   type OnboardStep, type Parent, type Task,
 } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { Chip } from "./ui";
 import { TripCard } from "@/components/trip";
 
+// each expert's icon and the words on its approval buttons
 const EXPERT = {
-  ride: { icon: Car, label: "Book a ride", yes: "Book it", no: "Not now" },
-  youtube: { icon: PlayCircle, label: "Play something", yes: "Go ahead", no: "Don't" },
-  medicine: { icon: Pill, label: "Remind her medicine", yes: "Go ahead", no: "Not now" },
-  groceries: { icon: ShoppingBasket, label: "Order groceries", yes: "Order it", no: "Don't order" },
+  ride: { icon: Car, yes: "Book it", no: "Not now" },
+  youtube: { icon: PlayCircle, yes: "Go ahead", no: "Don't" },
+  medicine: { icon: Pill, yes: "Go ahead", no: "Not now" },
+  groceries: { icon: ShoppingBasket, yes: "Order it", no: "Don't order" },
 } as const;
 type Expert = keyof typeof EXPERT;
-const PREFILL: Record<Expert, (n: string) => string> = {
-  ride: (n) => `Book ${n} an auto to the temple`,
-  youtube: (n) => `Play Hanuman Chalisa on ${n}'s phone`,
-  medicine: (n) => `Remind ${n} about the next medicine now`,
-  groceries: (n) => `Order ${n}'s usual milk and atta`,
-};
-/** Which expert a free-text request is for. */
-export const guess = (t: string): Expert | null =>
-  /\b(ride|cab|auto|taxi|uber|ola|rapido|temple|clinic|drop|take (her|him) to)\b/i.test(t) ? "ride"
-  : /\b(play|bhajan|video|youtube|song|music|chalisa)\b/i.test(t) ? "youtube"
-  : /\b(remind|medicine|tablet|dose|dawai|metformin|pill)\b/i.test(t) ? "medicine"
-  : /\b(order|grocer|milk|atta|blinkit|zepto|vegetables|buy)\b/i.test(t) ? "groceries" : null;
 
 const STATE_WORDS: Record<Task["state"], [string, "ok" | "check" | "alert" | "quiet"]> = {
   queued: ["Sending to her phone", "quiet"], running: ["Working on her phone", "check"], needs_approval: ["Waiting for your OK", "check"],
   done: ["Done", "ok"], booked: ["Booked", "ok"], ride_cancelled: ["Ride cancelled", "quiet"], declined: ["You said not now", "quiet"], failed: ["Didn't work", "alert"], offline: ["Her phone is offline", "alert"], cancelled: ["Stopped", "quiet"],
 };
-/** A finished task's result in plain words: a ride reads as a sentence, anything else as labelled parts. */
 /** Brain's step and question text, made calm: no empty 'About .', no doubled words ('Clear text Clear text'), no raw '(failed)'. */
 export function tidy(t: string): { text: string; failed: boolean } {
   let x = String(t ?? "").replace(/\s*About\s*(₹\s*)?\.(?=\s|$)/g, "").replace(/\s+/g, " ").trim();
@@ -55,6 +43,7 @@ function approvalLine(a: Task["approval"]): string {
   return [what, fare && `Fare ${fare}`].filter(Boolean).join(". ");
 }
 
+/** A finished task's result in plain words: a ride reads as a sentence, anything else as labelled parts. */
 const resultText = (r: unknown): string => {
   if (r && typeof r === "object" && !Array.isArray(r)) {
     const o = r as Record<string, unknown>;
@@ -68,7 +57,7 @@ const plain = (r: unknown): string =>
   : Object.entries(r as Record<string, unknown>).filter(([, v]) => v != null && v !== "").map(([k, v]) => `${k[0].toUpperCase()}${k.slice(1).replace(/_/g, " ")}: ${typeof v === "object" ? plain(v) : v}`).join(", ");
 
 /** The approval panel: the one moment the son decides (Book, Pay). */
-export function Approval({ t, name, onAnswered, compact }: { t: Task; name: string; onAnswered: () => void; compact?: boolean }) {
+function Approval({ t, name, onAnswered, compact }: { t: Task; name: string; onAnswered: () => void; compact?: boolean }) {
   const [busy, setBusy] = useState(false);
   const words = EXPERT[t.expert as Expert] ?? { yes: "Yes, go ahead", no: "No" };
   const answer = async (yes: boolean) => { setBusy(true); await answerTask(t.id, yes); setBusy(false); onAnswered(); };
@@ -111,7 +100,8 @@ function LiveScreen({ id, name, live }: { id: string; name: string; live: boolea
       <div className="rounded-[30px] bg-[#0d1020] p-[6px] shadow-[0_24px_50px_-24px_rgba(31,37,71,.6)]">
         <div className="relative overflow-hidden rounded-[24px] bg-secondary" style={{ aspectRatio: "9 / 19.5" }}>
           {src
-            ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={src} alt={`${name}'s phone screen during this task`} className="absolute inset-0 size-full object-cover object-top" />
+            ? // eslint-disable-next-line @next/next/no-img-element -- a live frame from the backend, swapped every second; next/image would cache and resize it
+              <img src={src} alt={`${name}'s phone screen during this task`} className="absolute inset-0 size-full object-cover object-top" />
             : <span className="absolute inset-0 grid place-content-center gap-2 p-4 text-center text-[13px] text-muted-foreground">{live ? <><LoaderCircle className="mx-auto size-5 animate-spin text-highlight" aria-hidden />Waiting for her screen</> : "No screen for this task"}</span>}
         </div>
       </div>
@@ -140,17 +130,16 @@ function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled
   const [lost, setLost] = useState(false);
   const [stopping, setStopping] = useState(false);
   const settled = useRef(false);
-  const load = async () => {
-    const x = await getTask(id);
+  const load = () => getTask(id).then((x) => {
     if (!x) { setLost(true); return; }
     setT(x);
     if (!WATCH.includes(x.state) && !settled.current) { settled.current = true; onSettled(); }
-  };
+  });
   useEffect(() => {
     load();
     const timer = setInterval(() => { if (!settled.current) load(); }, 1000);
     return () => clearInterval(timer);
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps -- one poll per task; load and onSettled are new each render
   if (lost && !t) return <p className="mt-6 text-[15px] text-bad">Lost track of this task. It may still finish on her phone; it will show under Recent.</p>;
   if (!t) return <div className="mt-6 h-40 animate-pulse rounded-xl bg-secondary" />;
   const live = LIVE.includes(t.state);
@@ -185,82 +174,6 @@ function TaskCard({ id, name, onSettled }: { id: string; name: string; onSettled
       </div>
       {(t.state === "booked" || t.state === "ride_cancelled" || (t.state === "done" && tripOf(t))) && <div className="mt-6"><TripCard t={t} name={name} onChanged={() => { settled.current = false; load(); }} /></div>}
       {t.state === "needs_approval" && <div className="mt-6"><Approval t={t} name={name} onAnswered={load} /></div>}
-    </section>
-  );
-}
-
-/** Today: 'Ask Maga to do something for Amma', the live task, and recent tasks. */
-export function FamilyTasks({ p }: { p: Parent }) {
-  const [text, setText] = useState("");
-  const [picked, setPicked] = useState<Expert | null>(null);
-  const [active, setActive] = useState<string | null>(null);
-  const [recent, setRecent] = useState<Task[] | null>(null);
-  const [err, setErr] = useState("");
-  const [sending, setSending] = useState(false);
-  const expert = picked ?? guess(text);
-  // a task still in flight (e.g. started before he navigated away, or approved from the banner) comes back as the live card
-  const loadRecent = () => listTasks(p.id, 6).then((l) => {
-    setRecent(l);
-    const live = l?.find((t) => LIVE.includes(t.state));
-    if (live) setActive((a) => a ?? live.id);
-  });
-  useEffect(() => {
-    setActive(null); setText(""); setPicked(null); loadRecent();
-    const timer = setInterval(loadRecent, 5000);
-    return () => clearInterval(timer);
-  }, [p.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const send = async () => {
-    if (!expert) { setErr("Say what kind of help it is: a ride, something to play, a medicine reminder or groceries."); return; }
-    setErr(""); setSending(true);
-    // fetch directly so the backend's own reason (e.g. her phone is offline) reaches the son
-    const res = await fetch(`/api/v1/tenants/${TENANT}/users/${p.id}/tasks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expert, request: text.trim(), asker: "siddarth" }) }).catch(() => null);
-    const body = await res?.json().catch(() => null);
-    setSending(false);
-    const id = res?.ok && body ? (body.task ?? body.id) : null;
-    if (!id) { setErr(typeof body?.detail === "string" ? `${body.detail}.` : `Couldn't reach ${p.name}'s phone through the backend. Check that it's running, then try again.`); return; }
-    setActive(id); setText(""); setPicked(null); loadRecent();
-  };
-
-  return (
-    <section aria-labelledby="ask">
-      <h2 id="ask" className="font-display text-[22px] font-semibold">Ask Maga to do something for {p.name}</h2>
-      <p className="mt-1 text-[15px] text-muted-foreground">Maga tells {p.name} first, does it on {pronoun(p).her} phone, and asks you before it books or pays.</p>
-      <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send(); }}>
-        <input className="input flex-1" value={text} onChange={(e) => { setText(e.target.value); setPicked(null); }} placeholder={`For example: book ${p.name} an auto to the temple`} aria-label={`What should Maga do for ${p.name}?`} />
-        <button className="btn-primary" disabled={!text.trim() || sending}>{sending ? "Sending…" : "Ask Maga"}</button>
-      </form>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {(["ride", "medicine"] as Expert[]).map((k) => {
-          const { icon: Icon } = EXPERT[k], label = k === "medicine" ? `Remind ${pronoun(p).him} of medicine` : EXPERT[k].label;
-          return (
-            <button key={k} onClick={() => { setPicked(k); setText(PREFILL[k](p.name)); setErr(""); }} aria-pressed={expert === k}
-              className={cn("inline-flex min-h-10 items-center gap-2 rounded-full px-4 text-[15px] ring-1 transition-colors", expert === k ? "bg-foreground text-background ring-foreground" : "bg-card ring-border hover:bg-secondary")}>
-              <Icon className="size-4" aria-hidden />{label}
-            </button>
-          );
-        })}
-      </div>
-      {err && <p role="alert" className="mt-2 text-[15px] text-bad">{err}</p>}
-      {active && <TaskCard key={active} id={active} name={p.name} onSettled={loadRecent} />}
-      {!!recent?.length && (
-        <div className="mt-6">
-          <h3 className="text-[13px] text-muted-foreground">Recent</h3>
-          <ul className="rows mt-1">
-            {recent.filter((t) => t.id !== active).slice(0, 5).map((t) => {
-              const Icon = EXPERT[t.expert as Expert]?.icon ?? Check;
-              const [words, tone] = STATE_WORDS[t.state] ?? ["", "quiet"];
-              return (
-                <li key={t.id} className="flex items-center gap-3 py-2.5 text-[15px]">
-                  <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <button className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => setActive(t.id)}>{t.request}</button>
-                  <Chip tone={tone}>{words}</Chip>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
     </section>
   );
 }
@@ -315,7 +228,6 @@ export function OnboardingTicks({ p, hideWhenDone }: { p: Parent; hideWhenDone?:
     </section>
   );
 }
-
 
 /** Her recent tasks (the son's and her own voice rides), newest first; one in flight or booked opens as the live card. */
 export function RecentTasks({ p }: { p: Parent }) {

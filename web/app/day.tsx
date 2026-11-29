@@ -1,5 +1,5 @@
 "use client";
-// Shared pieces of a parent's day (v3): the status sentence, the glowing day path, medicine rings and 'Maga did today'.
+// Shared pieces of a parent's day: the status sentence, the glowing day path, medicine rings and 'Maga did today'.
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Car, Check, ChevronDown, MessageCircle, Music, Phone, Pill, ShieldAlert, X } from "lucide-react";
@@ -9,7 +9,7 @@ import {
 } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 
-export const minOf = (ts: number) => { const d = new Date(ts * 1000 + 5.5 * 3600 * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+const minOf = (ts: number) => { const d = new Date(ts * 1000 + 5.5 * 3600 * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 export const late = (x: Slot) => x.status === "taken" && !!x.ts && minOf(x.ts) - hhmm(x.time) > 60;
 
 /** The status sentence, computed from doses and alerts (deterministic), and the reason under it. */
@@ -23,7 +23,6 @@ export function sentence(p: Parent, day: Day, s: Slot[]): { st: Status; head: st
   if (st === "check") return { st, head: `${p.name} is fine, with one thing to check.`, sub: open ? `${She} hasn't marked ${her} ${clockOf(open.time)} ${open.med.name} as taken yet.` : "There's an alert worth a look.", reason: open };
   return { st, head: `${p.name} is doing well today.`, sub: s.length ? `${She}'s taken every medicine due so far.` : "Nothing needs you right now." };
 }
-export const STATUS_WORD: Record<Status, string> = { ok: "Doing well", check: "One thing to check", alert: "Needs you" };
 
 // ---------- the glowing day path: 6 AM to 11 PM ----------
 const START = 6 * 60, END = 23 * 60;
@@ -128,8 +127,9 @@ export function MedRing({ s, size = 132 }: { s: Slot[]; size?: number }) {
 }
 
 // ---------- 'Maga did today' ----------
-type Line = { who: "her" | "maga" | "action"; text: string };
-function parse(text: string): Line[] {
+export type Line = { who: "her" | "maga" | "action"; text: string };
+/** An episode's text ('Conversation at …' then 'Amma: …', 'Maga: …', 'Action: …' lines) as lines, actions in plain words. */
+export function episodeLines(text: string): Line[] {
   return text.split("\n").slice(1).flatMap((l): Line[] => {
     const m = l.match(/^([^:]{1,20}):\s*(.*)$/);
     if (!m || !m[2]) return [];
@@ -144,7 +144,7 @@ export function rowsOf(day: Day, traces: Trace[], him: string): Row[] {
   const midnight = istNow().midnight;
   const eps = day.memories.filter((m) => m.kind === "episode").sort((a, b) => a.ts - b.ts);
   const rows: Row[] = eps.map((e, i) => {
-    const lines = parse(e.text);
+    const lines = episodeLines(e.text);
     const act = lines.find((l) => l.who === "action" && !/^She (said|didn)/.test(l.text));
     const doses = day.doses.filter((d) => d.ts >= midnight && Math.abs(d.ts - e.ts) < 20 * 60 && d.status === "taken");
     const part = minOf(e.ts) < 12 * 60 ? "morning" : minOf(e.ts) < 17 * 60 ? "afternoon" : "night";
@@ -152,7 +152,7 @@ export function rowsOf(day: Day, traces: Trace[], him: string): Row[] {
     const from = eps[i - 1]?.ts ?? e.ts - 3 * 3600;
     const trace = [...traces].filter((t) => t.ts > from && t.ts <= e.ts + 120).sort((a, b) => b.ts - a.ts)[0];
     const expert = doses.length || /medicine|tablet|dose/i.test(title) ? "health" : /youtube|played/i.test(title) ? "youtube" : /uber|ride|auto|cab|booked/i.test(title) ? "ride" : undefined;
-    return { ts: e.ts, title, lines, trace, expert, icon: doses.length ? Check : expert === "youtube" ? Music : expert === "ride" ? Car : /scam|kyc|told siddarth/i.test(title) ? ShieldAlert : MessageCircle, tone: doses.length ? "ok" : undefined };
+    return { ts: e.ts, title, lines, trace, expert, icon: doses.length ? Check : expert === "youtube" ? Music : expert === "ride" ? Car : /scam|kyc|told ravi/i.test(title) ? ShieldAlert : MessageCircle, tone: doses.length ? "ok" : undefined };
   });
   day.alerts.filter((a) => !rows.some((r) => Math.abs(r.ts - a.ts) < 15 * 60))
     .forEach((a) => rows.push({ ts: a.ts, title: isScam(a) ? "Stopped a scam message" : a.text, icon: ShieldAlert, tone: a.severity === "info" ? undefined : "alert" }));

@@ -195,15 +195,15 @@ export default function MemoryPage() {
   const [guardian, setGuardian] = useState("");
   useEffect(() => { api<{ name: string }[]>("/users?role=guardian").then((x) => setGuardian(x?.[0]?.name ?? "")); }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => {
     if (!parent) return;
-    const live = await api<Graph>(`/users/${parent.id}/memory/graph`);
-    setG(live?.nodes?.length ? live : await buildGraph(parent));
+    api<Graph>(`/users/${parent.id}/memory/graph`).then(async (live) => setG(live?.nodes?.length ? live : await buildGraph(parent)));
   }, [parent]);
-  useEffect(() => { setG(undefined); load(); }, [load]);
+  const [shown, setShown] = useState(parent);
+  if (shown !== parent) { setShown(parent); setG(undefined); setTraces(null); } // another parent: back to loading
+  useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (!parent) return;
-    setTraces(null);
     api<Memory[]>(`/users/${parent.id}/memory?kind=episode&limit=50`).then((e) => setEpisodes((e ?? []).filter((x) => x.kind === "episode")));
     loadTraces(parent.id, 20).then((l) => {
       const list = (l ?? []).sort((a, b) => b.ts - a.ts);

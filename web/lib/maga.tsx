@@ -1,8 +1,10 @@
 "use client";
 // Client helpers: the backend proxy, shared parent state, and the day model behind Today.
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 export const TENANT = process.env.NEXT_PUBLIC_MAGA_TENANT || "maga"; // an e2e build points at a test tenant
+/** The son using this app, sent as `asker` so Maga talks about her, not to her. The seed family's guardian (server/api/store.py). */
+export const GUARDIAN = "ravi";
 const T = `/api/v1/tenants/${TENANT}`;
 
 /** Calls the backend through our proxy. Returns null on any failure, so pages can feature-detect. */
@@ -34,12 +36,10 @@ const ParentCtx = createContext<Ctx>({ parents: null, setCurrent: () => {}, stat
 /** The family's parents, which one is open (remembered per browser), and a status per parent for the switcher. */
 export function ParentProvider({ children }: { children: ReactNode }) {
   const [parents, setParents] = useState<Parent[] | null>(null);
-  const [current, setCurrentState] = useState<string>("amma");
+  // read once on the client (the server has no localStorage); nothing renders from it until parents load, so no mismatch
+  const [current, setCurrentState] = useState(() => { try { return localStorage.getItem("maga.parent") || "amma"; } catch { return "amma"; } });
   const [status, setStatus] = useState<Record<string, Status>>({});
-  useEffect(() => {
-    try { const saved = localStorage.getItem("maga.parent"); if (saved) setCurrentState(saved); } catch {}
-    api<Parent[]>("/users?role=elder").then((p) => setParents(p ?? []));
-  }, []);
+  useEffect(() => { api<Parent[]>("/users?role=elder").then((p) => setParents(p ?? [])); }, []);
   useEffect(() => {
     if (!parents?.length) return;
     const { midnight } = istNow();
@@ -57,6 +57,10 @@ export function ParentProvider({ children }: { children: ReactNode }) {
 }
 export const useParents = () => useContext(ParentCtx);
 
+const noSubscribe = () => () => {};
+/** A value only the browser should compute (the clock in IST): "" while prerendering and hydrating, then the real one. */
+export const useBrowserValue = (get: () => string) => useSyncExternalStore(noSubscribe, get, () => "");
+
 /** Everything Today needs about one parent's day. */
 export type Day = { meds: Med[]; doses: Dose[]; alerts: Alert[]; memories: Memory[]; settings: Settings };
 export async function loadDay(user: string, since: number): Promise<Day> {
@@ -73,7 +77,7 @@ export async function loadDay(user: string, since: number): Promise<Day> {
 export type Slot = { med: Med; time: string; status: "taken" | "missed" | "due" | "unmarked"; ts?: number };
 // Dose days follow the context engine (2dc0600): IST, and a dose belongs to the day it was due.
 const IST_OFF = 5.5 * 3600;
-const dayIdx = (ts: number) => Math.floor((ts + IST_OFF) / 86400);
+export const dayIdx = (ts: number) => Math.floor((ts + IST_OFF) / 86400);
 /** [due day, slot time] a dose belongs to: the nearest scheduled time on its day or the day before, logged up to 3 h early. */
 export function dueOf(ts: number, times: string[]): [number, string] | null {
   let best: [number, number, string] | null = null;
@@ -120,11 +124,6 @@ export function istNow() {
   return { midnight, minutes: (+parts.hour % 24) * 60 + +parts.minute, weekday: parts.weekday as string };
 }
 export const hhmm = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
-export const timeWords = (t: string) => {
-  const [h, m] = t.split(":").map(Number);
-  const part = h < 12 ? "in the morning" : h < 17 ? "in the afternoon" : h < 20 ? "in the evening" : "tonight";
-  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${part}`;
-};
 
 export const APPS: Record<string, string> = {
   "com.google.android.youtube": "YouTube", "com.google.android.dialer": "Phone", "com.google.android.apps.photos": "Photos",
@@ -133,7 +132,7 @@ export const APPS: Record<string, string> = {
   "com.phonepe.app": "PhonePe", "com.google.android.apps.nbu.paisa.user": "Google Pay",
 };
 
-/** One context retrieval the engine served (GET /users/{u}/context-traces, contracts Round 6). */
+/** One context retrieval the engine served (GET /users/{u}/context-traces; docs/contracts.md, Round-6 shapes). */
 export type TraceItem = { id: string; kind: string; text: string; score: number; scope: string; why: string };
 export type Trace = { id: string; ts: number; query: string; intent: string; budget: number; used_tokens: number; latency_ms: number; items: TraceItem[]; skipped: number; known_facts?: number; known_tokens?: number };
 export const WHY: Record<string, string> = {
@@ -141,7 +140,7 @@ export const WHY: Record<string, string> = {
 };
 export const loadTraces = (user: string, limit = 50) => api<Trace[]>(`/users/${user}/context-traces?limit=${limit}`);
 
-/** Family tasks (contracts 'Family tasks'): the son asks, Maga does it on her phone, he approves Book/Pay. */
+/** Family tasks (docs/contracts.md, 'Family tasks'): the son asks, Maga does it on her phone, he approves Book/Pay. */
 export type TaskState = "queued" | "running" | "needs_approval" | "done" | "booked" | "ride_cancelled" | "declined" | "failed" | "offline" | "cancelled";
 export type Task = {
   id: string; user: string; expert: string; request: string; state: TaskState; ts?: number; created?: number; asker?: string;
@@ -150,12 +149,12 @@ export type Task = {
 export const LIVE: TaskState[] = ["queued", "running", "needs_approval"];
 /** States worth polling: live ones, plus a booked ride (its OTP arrives later, and it can still be cancelled). */
 export const WATCH: TaskState[] = [...LIVE, "booked"];
-/** A booked ride's trip (contracts 'Ride lifecycle'): read from Uber's screen after Request. */
+/** A booked ride's trip (docs/contracts.md, 'Ride lifecycle'): read from Uber's screen after Request. */
 export type Trip = { vehicle?: string; place?: string; fare?: string | number; driver?: string; plate?: string; otp?: string | number; eta?: string };
 export const tripOf = (t: Task): Trip | null => { const r = t.result as { trip?: Trip } | null; return r && typeof r === "object" && r.trip && typeof r.trip === "object" ? r.trip : null; };
 export const cancelRide = (id: string) => api(`/v1/tasks/${encodeURIComponent(id)}/cancel_ride`, "POST", {});
 /** "Amma asked" for rides she booked by voice, "You asked" for the son's. */
-export const askedBy = (t: Task, p?: Parent) => (t.asker && p && t.asker === p.id ? `${p.name} asked` : t.asker && t.asker !== "siddarth" && t.asker === t.user ? "She asked" : "You asked");
+export const askedBy = (t: Task, p?: Parent) => (t.asker && p && t.asker === p.id ? `${p.name} asked` : t.asker && t.asker === t.user ? "She asked" : "You asked");
 /** A place without geocode tail: 'Sri Venkateswara Temple, 15th Cross, Malleswaram, Bengaluru 560003, India' -> 'Sri Venkateswara Temple, Malleswaram'. */
 export function placeName(p?: string) {
   if (!p) return "";
@@ -187,7 +186,7 @@ export function normOnboarding(raw: unknown): OnboardStep[] | null {
   }).filter((s) => s.key);
 }
 
-/** The daily brief (contracts: GET /users/{u}/brief): a sentence about her day plus 0-2 nudges with their evidence. */
+/** The daily brief (GET /users/{u}/brief, docs/contracts.md): a sentence about her day plus 0-2 nudges with their evidence. */
 export type Brief = { brief: string; nudges: { text: string; why?: string; action?: { label: string; kind: "call" | "remind" | "ask"; arg?: string } }[]; ts?: number; source?: string };
 export const loadBrief = (user: string) => api<Brief>(`/users/${user}/brief`);
 
@@ -213,8 +212,8 @@ export function actionWords(t: string) {
       : tool[1].replace(/_/g, " ");
   }
   t = t.replace(/\s*\((ok|failed[^)]*)\)\s*$/, "").replace(/com\.[\w.]+/g, (pkg) => APPS[pkg] ?? (/maps/.test(pkg) ? "Maps" : pkg.split(".").at(-1)!));
-  t = t.replace(/^alerted the family\s*(\((info|attention|critical)\))?\s*:?\s*/i, "Told Siddarth: ").replace(/\s*\((info|attention|critical)\)/gi, "");
-  t = t.replace(/^media pause$/, "Paused the video").replace(/^media play$/, "Resumed the video").replace(/^asked '([^']+)' -> yes$/, "She said yes").replace(/^asked '([^']+)' -> no.*$/, "She didn't answer");
+  t = t.replace(/^alerted the family\s*(\((info|attention|critical)\))?\s*:?\s*/i, "Told you: ").replace(/\s*\((info|attention|critical)\)/gi, "");
+  t = t.replace(/^media pause$/, "Paused the video").replace(/^media play$/, "Resumed the video").replace(/^media next$/, "Next video").replace(/^asked '([^']+)' -> yes$/, "She said yes").replace(/^asked '([^']+)' -> no.*$/, "She didn't answer");
   t = t[0].toUpperCase() + t.slice(1);
   return fail ? `${t.replace(/^Opened/, "Couldn't open")}: ${fail[1].replace("family settings", "your settings")}` : t;
 }

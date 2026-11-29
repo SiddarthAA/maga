@@ -3,16 +3,14 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, clock, clockOf, dueOf, istNow, loadBrief, loadDay, loadTraces, pronoun, slots, useParents, type Brief, type Day, type Dose, type Trace } from "@/lib/maga";
+import { api, clock, clockOf, dayIdx, dueOf, istNow, loadBrief, loadDay, loadTraces, pronoun, slots, useParents, type Brief, type Day, type Dose, type Trace } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { DayPath, DidRow, late, MedRing, rowsOf, sentence } from "../../day";
 import { RecentTasks } from "../../tasks";
 
-const dayIdx = (ts: number) => Math.floor((ts + 5.5 * 3600) / 86400);
-
 /** Seven days of doses: the share of scheduled slots marked taken, per day (a slot belongs to the day it was due). */
 function Adherence({ day, week }: { day: Day; week: Dose[] }) {
-  const today = dayIdx(Date.now() / 1000);
+  const today = dayIdx(istNow().midnight); // the clock is read in render like the rest of the day view; the 30 s poll re-renders it
   const days = Array.from({ length: 7 }, (_, i) => today - 6 + i).map((d) => {
     let due = 0, taken = 0;
     for (const m of day.meds) for (const t of m.times) {
@@ -48,9 +46,11 @@ function ParentPage() {
   const [traces, setTraces] = useState<Trace[]>([]);
   const [week, setWeek] = useState<Dose[]>([]);
   const [note, setNote] = useState("");
+  const [shown, setShown] = useState(id);
+  if (shown !== id) { setShown(id); setDay(null); setBrief(undefined); } // another parent: back to loading
   useEffect(() => {
     if (!id) return;
-    setCurrent(id); setDay(null); setBrief(undefined);
+    setCurrent(id);
     const mid = istNow().midnight;
     const load = () => loadDay(id, mid).then(setDay);
     load();
@@ -59,7 +59,7 @@ function ParentPage() {
     api<Dose[]>(`/users/${id}/doses?since=${mid - 7 * 86400}`).then((d) => setWeek(d ?? []));
     const t = setInterval(load, 30_000);
     return () => clearInterval(t);
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps -- setCurrent is a new function each render; this runs per parent
 
   if (parents && !parent) return <p className="mt-10 text-muted-foreground">There&apos;s no one called that here. <Link href="/" className="underline">Go home</Link>.</p>;
   if (!parent || !day) return <div className="mt-8 max-w-[960px] space-y-4"><Skeleton className="h-14 w-2/3" /><Skeleton className="h-5 w-1/2" /><Skeleton className="h-32 w-full rounded-3xl" /></div>;

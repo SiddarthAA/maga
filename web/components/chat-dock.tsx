@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { ArrowUp, Car, Pill, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, TENANT, useParents, type Med, type Parent, type Row } from "@/lib/maga";
+import { api, GUARDIAN, TENANT, useParents, type Med, type Parent, type Row } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 import { ChatTask } from "./chat/task";
 import { RIDE_EVENT } from "./demo-flow";
@@ -18,7 +18,7 @@ const KEY = "maga.chat";
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 /** A do-request's expert, 'call' (not something Maga can do from here), or null for a question. */
-export function expertOf(t: string): Expert | "call" | null {
+function expertOf(t: string): Expert | "call" | null {
   if (/^(did|does|do|has|have|had|is|was|are|were|what|what's|whats|when|where|which|who|why|how|any|tell me)\b/i.test(t.trim())) return null;
   if (/\b(book|ride|cab|auto|taxi|uber|ola|rapido|drop (her|him))\b/i.test(t)) return "ride";
   if (/\b(play|put on)\b/i.test(t)) return "youtube";
@@ -88,7 +88,7 @@ function Dock() {
     setBusy(true);
     if (expert) {
       const res = await fetch(`/api/v1/tenants/${TENANT}/users/${p.id}/tasks`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expert, request: t, asker: "siddarth" }),
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expert, request: t, asker: GUARDIAN }),
       }).catch(() => null);
       const body = await res?.json().catch(() => null);
       const id = res?.ok ? (body?.task ?? body?.id) : null;
@@ -96,7 +96,7 @@ function Dock() {
       return say(id ? { task: { id: String(id), name: p.name } }
         : { text: typeof body?.detail === "string" ? `${body.detail}.` : `I couldn't reach ${p.name}'s phone just now. Try again in a moment.` });
     }
-    const r = await api<{ answer: string; trace_id?: string }>(`/users/${p.id}/ask`, "POST", { question: t, asker: "siddarth" });
+    const r = await api<{ answer: string; trace_id?: string }>(`/users/${p.id}/ask`, "POST", { question: t, asker: GUARDIAN });
     setBusy(false);
     say(r?.answer ? { text: r.answer, trace: r.trace_id ? { id: r.trace_id, user: p.id } : undefined } : { text: "I can't answer questions yet; try asking me to do something." });
   }

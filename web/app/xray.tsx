@@ -16,7 +16,7 @@ const WHY_HINT: Record<string, string> = {
 const cap = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 const n = (v: number) => v.toLocaleString("en-IN");
 const ms = (v: number) => (v < 1 ? "under 1" : n(Math.round(v)));
-export const knownOf = (t: Trace) => t.known_facts ?? t.items.length + t.skipped;
+const knownOf = (t: Trace) => t.known_facts ?? t.items.length + t.skipped;
 
 export function WhyChip({ why }: { why: string }) {
   const w = WHY_WORD[why] ?? why;
@@ -33,7 +33,7 @@ export function TraceNumbers({ t, className }: { t: Trace; className?: string })
 }
 
 /** Tokens read against the budget: a thin bar so "a few hundred, not everything" is visible at a glance. */
-export function TokenBar({ used, budget, className }: { used: number; budget: number; className?: string }) {
+function TokenBar({ used, budget, className }: { used: number; budget: number; className?: string }) {
   const pct = budget ? Math.min(100, (used / budget) * 100) : 0;
   return (
     <div className={className}>

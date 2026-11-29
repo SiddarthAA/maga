@@ -3,9 +3,9 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, clock, istNow, loadBrief, loadDay, loadTraces, pronoun, slots, useParents, type Brief, type Day, type Parent, type Trace } from "@/lib/maga";
+import { api, clock, istNow, loadBrief, loadDay, loadTraces, pronoun, slots, STATUS_WORDS, useBrowserValue, useParents, type Brief, type Day, type Parent, type Trace } from "@/lib/maga";
 import { cn } from "@/lib/utils";
-import { DayPath, ExpertTag, MedRing, rowsOf, sentence, STATUS_WORD } from "./day";
+import { DayPath, ExpertTag, MedRing, rowsOf, sentence } from "./day";
 import { ParentAvatar, STATUS_DOT } from "./ui";
 
 const greeting = () => { const h = Number(new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false })); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
@@ -26,7 +26,7 @@ function ParentCard({ p, day, brief, traces }: { p: Parent; day?: Day; brief?: B
             <h2 className="font-display text-[34px] leading-none">{p.name}</h2>
             <ArrowUpRight className="size-5 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" aria-hidden />
           </div>
-          <p className={cn("mt-2 inline-flex items-center gap-2 text-[15px] font-medium", st === "alert" ? "text-bad" : st === "check" ? "text-warn" : "text-good")}><span className={cn("dot", STATUS_DOT[st])} aria-hidden />{STATUS_WORD[st]}</p>
+          <p className={cn("mt-2 inline-flex items-center gap-2 text-[15px] font-medium", st === "alert" ? "text-bad" : st === "check" ? "text-warn" : "text-good")}><span className={cn("dot", STATUS_DOT[st])} aria-hidden />{STATUS_WORDS[st]}</p>
           {st !== "ok" && <p className="mt-1 text-[14px]">{sub}</p>}
         </div>
       </div>
@@ -50,14 +50,11 @@ function ParentCard({ p, day, brief, traces }: { p: Parent; day?: Day; brief?: B
 export default function Home() {
   const { parents } = useParents();
   const [guardian, setGuardian] = useState("");
-  const [hello, setHello] = useState("");
+  const hello = useBrowserValue(greeting); // the hour is the browser's, so it waits for hydration
   const [days, setDays] = useState<Record<string, Day>>({});
   const [briefs, setBriefs] = useState<Record<string, Brief | null>>({});
   const [traces, setTraces] = useState<Record<string, Trace[]>>({});
-  useEffect(() => {
-    setHello(greeting());
-    api<{ name: string }[]>("/users?role=guardian").then((g) => setGuardian(g?.[0]?.name ?? ""));
-  }, []);
+  useEffect(() => { api<{ name: string }[]>("/users?role=guardian").then((g) => setGuardian(g?.[0]?.name ?? "")); }, []);
   useEffect(() => {
     if (!parents?.length) return;
     const mid = istNow().midnight;
@@ -72,7 +69,8 @@ export default function Home() {
   const worst = states.find((x) => x.st === "alert") ?? states.find((x) => x.st === "check");
   // everyone by name: whoever needs him first, then one thing to check, then doing well
   const order = { alert: 0, check: 1, ok: 2 } as const;
-  const family = !parents || states.length < parents.length ? ""
+  // no sentence until every parent's day is in (and none at all for an empty family, which has no states[0])
+  const family = !parents?.length || states.length < parents.length ? ""
     : states.every((x) => x.st === "ok") ? `${states.length > 1 ? `${states.slice(0, -1).map((x) => x.p.name).join(", ")} and ${states.at(-1)!.p.name} are` : `${states[0].p.name} is`} doing fine today.`
     : [...states].sort((a, b) => order[a.st] - order[b.st]).map((x) => x.st === "alert" ? x.head : x.st === "check" ? `${x.p.name} has one thing to check.` : `${x.p.name} is doing well.`).join(" ");
   // the latest few things Maga did across the family

@@ -4,11 +4,11 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Maga for Family. Calm, warm care: sand surfaces, deep warm ink, one saffron accent,
-   sage for "all good", amber for "worth a look", soft red only for alerts. Light only.
+/* Maga for Family. Calm care: white and mint surfaces, forest ink, one apple-green accent,
+   leaf green for "all good", amber for "worth a look", tomato only for alerts. Light only.
    Primitives -> semantic tokens below; components use the semantic names only. */
 :root {
-  /* v3 primitives (context/design/web-v3.md): white + apple green, forest ink */
+  /* primitives: white + apple green, forest ink */
   --white: #ffffff;
   --mint: #f7faf4;
   --mint-2: #eef5e8;

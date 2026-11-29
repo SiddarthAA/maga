@@ -5,7 +5,7 @@ import {
   BookOpen, Car, CalendarCheck, Dumbbell, FileText, Flame, Globe, HeartPulse, Landmark, PlayCircle, Receipt, ShieldCheck, ShoppingBasket, Sparkles, TrainFront, Wallet,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { api, APPS, TENANT, useParents } from "@/lib/maga";
+import { api, APPS, GUARDIAN, TENANT, useParents } from "@/lib/maga";
 import { cn } from "@/lib/utils";
 
 export type Icon = typeof HeartPulse;
@@ -15,7 +15,7 @@ export type ExpertRow = {
   sources?: Record<string, string[] | string>; may_do?: string[]; never?: string[];
   eval?: { base: Record<string, number>; expert: Record<string, number>; n: number };
 };
-export type Bar = [label: string, before: number | null, after: number, unit?: "%" | "of"];
+type Bar = [label: string, before: number | null, after: number, unit?: "%" | "of"];
 export type Expert = {
   name: string; title: string; icon: Icon; promise: string; does: string[]; never: string[];
   stat?: { big: string; label: string }; proof?: { note: string; bars: Bar[] }; sample?: string; userMade?: boolean;
@@ -127,7 +127,7 @@ export function AskExpert({ e }: { e: Expert }) {
   const name = parents?.find((p) => p.id === who)?.name ?? "her";
   const ask = async () => {
     setBusy(true); setRes(null);
-    const r = await api<Answer>(`/v1/experts/${e.name}/ask`, "POST", { question: q, tenant: TENANT, user: who, asker: "siddarth" });
+    const r = await api<Answer>(`/v1/experts/${e.name}/ask`, "POST", { question: q, tenant: TENANT, user: who, asker: GUARDIAN });
     setRes(r ?? "error"); setBusy(false);
   };
   const plan = res && res !== "error" ? planSteps(res.plan) : [];

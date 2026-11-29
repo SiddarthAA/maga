@@ -10,9 +10,10 @@ export default function Remembers() {
   const { parent } = useParents();
   const [traces, setTraces] = useState<Trace[] | null | undefined>(undefined);
   const [estimate, setEstimate] = useState(0);
+  const [shown, setShown] = useState(parent);
+  if (shown !== parent) { setShown(parent); setTraces(undefined); } // another parent: back to loading
   useEffect(() => {
     if (!parent) return;
-    setTraces(undefined);
     loadTraces(parent.id, 20).then((t) => setTraces(t && [...t].sort((a, b) => b.ts - a.ts)));
     // fallback only, for traces without known_tokens: a rough size of everything Maga keeps (~4 characters per token)
     api<Memory[]>(`/users/${parent.id}/memory?limit=1000`).then((m) => setEstimate(Math.round((m ?? []).reduce((n, x) => n + x.text.length, 0) / 4)));

@@ -1,17 +1,17 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { BookHeart, House, SlidersHorizontal, Sparkles } from "lucide-react";
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger, useSidebar,
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { DemoPill } from "@/components/demo-flow";
-import { STATUS_WORDS, hindiName, useParents, type Parent, type Status } from "@/lib/maga";
+import { STATUS_WORDS, dayName, hindiName, useBrowserValue, useParents, type Parent, type Status } from "@/lib/maga";
 
-// v3 rail: Home, then each parent, then Memory, Experts, Settings. Older pages still work by link.
+// The rail: Home, then each parent, then Memory, Experts, Settings. Pages not in the rail still work by link.
 const NAV = [["/memory", "Memory", BookHeart], ["/experts", "Experts", Sparkles], ["/settings", "Settings", SlidersHorizontal]] as const;
 const ACTIVE = "data-active:bg-card data-active:font-medium data-active:text-foreground data-active:shadow-[var(--glow)]";
 
@@ -78,7 +78,7 @@ export function AppSidebar() {
 }
 
 /** The parent switcher: a small pill toggle with a status dot each, at the top of the content. */
-export function ParentPills() {
+function ParentPills() {
   const { parents, parent, setCurrent, status } = useParents();
   return (
     <div role="tablist" aria-label="Parent" className="inline-flex rounded-full bg-secondary p-1">
@@ -94,8 +94,7 @@ export function ParentPills() {
 
 export function TopBar() {
   const path = usePathname();
-  const [today, setToday] = useState("");
-  useEffect(() => setToday(new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" })), []);
+  const today = useBrowserValue(() => dayName(Date.now() / 1000));
   return (
     <header className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-4 pt-4 sm:px-8 sm:pt-6">
       <SidebarTrigger className="-ml-1 md:hidden" aria-label="Open menu" />

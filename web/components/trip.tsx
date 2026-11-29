@@ -5,7 +5,8 @@ import { Car, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cancelRide, placeName, tripOf, type Task } from "@/lib/maga";
 
-const fare = (f: unknown) => (typeof f === "number" ? `₹${f}` : typeof f === "string" && /\d/.test(f) ? (/₹/.test(f) ? f : `₹${f}`) : "");
+/** A fare as '₹142', from a number or a string that has digits; "" otherwise. */
+export const fare = (f: unknown) => (typeof f === "number" ? `₹${f}` : typeof f === "string" && /\d/.test(f) ? (/₹/.test(f) ? f : `₹${f}`) : "");
 
 export function TripCard({ t, name, onChanged }: { t: Task; name: string; onChanged: () => void }) {
   const trip = tripOf(t) ?? {};

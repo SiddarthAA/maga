@@ -4,12 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { Check, LoaderCircle, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { answerTask, cancelTask, getTask, LIVE, tripOf, WATCH, type Task } from "@/lib/maga";
-import { TripCard } from "@/components/trip";
+import { fare, TripCard } from "@/components/trip";
 import { cn } from "@/lib/utils";
 
 /** Brain's text made calm: no empty 'About .', no raw '(failed)'. */
 const tidy = (t: unknown) => String(t ?? "").replace(/\s*About\s*(₹\s*)?\.(?=\s|$)/g, "").replace(/\s*\((failed|error|ok)[^)]*\)\s*$/i, "").replace(/\s+/g, " ").trim();
-const fare = (f: unknown) => (typeof f === "number" ? `₹${f}` : typeof f === "string" && /\d/.test(f) ? (/₹/.test(f) ? f : `₹${f}`) : "");
 
 /** 'Book Uber Auto to Sri Venkateswara Temple, about ₹142?' from whatever the approval carries. */
 function question(t: Task) {
@@ -76,17 +75,16 @@ export function ChatTask({ id, name }: { id: string; name: string }) {
   const [lost, setLost] = useState(false);
   const [busy, setBusy] = useState(false);
   const done = useRef(false);
-  const load = async () => {
-    const x = await getTask(id);
+  const load = () => getTask(id).then((x) => {
     if (!x) { setLost(true); return; }
     setT(x);
     done.current = !WATCH.includes(x.state); // a booked ride keeps updating: the OTP arrives, or it gets cancelled
-  };
+  });
   useEffect(() => {
-    load(); // eslint-disable-line react-hooks/set-state-in-effect -- polling a live task is the point
+    load();
     const timer = setInterval(() => { if (!done.current) load(); }, 1000);
     return () => clearInterval(timer);
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps -- one poll per task; load is new each render
 
   if (!t) return lost
     ? <p className="text-[14px] text-muted-foreground">I lost track of this task. It may still finish on {name}&rsquo;s phone.</p>
