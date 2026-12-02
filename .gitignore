@@ -42,3 +42,6 @@ media/**/architype*
 
 # Local archive: Desktop leftovers, release files, the pre-scrub history backup. Never committed.
 /archive/
+
+# Local film work (codex-vid/). Never committed.
+/codex-vid/
